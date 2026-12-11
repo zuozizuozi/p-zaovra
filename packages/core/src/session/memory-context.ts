@@ -7,7 +7,9 @@ import type { Database } from "../database/database"
 import { MemoryTaskContext } from "../memory/task-context"
 import { Hash } from "../util/hash"
 import { SessionContextEpoch } from "./context-epoch"
+import { SystemContext } from "../system-context/index"
 import { SessionMessage } from "./message"
+import { SessionOwnership } from "./ownership"
 import type { SessionSchema } from "./schema"
 import { SessionMessageTable } from "./sql"
 
@@ -17,6 +19,8 @@ export const load = Effect.fn("SessionMemoryContext.load")(function* (
   memory: MemoryTaskContext.Interface,
   sessionID: SessionSchema.ID,
 ) {
+  // Tidy tasks read through scoped tools, including after promotion or restart.
+  if ((yield* SessionOwnership.Current)?.memoryTidy) return SystemContext.empty
   const rows = yield* db
     .select()
     .from(SessionMessageTable)

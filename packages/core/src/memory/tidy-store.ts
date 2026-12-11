@@ -5,7 +5,7 @@ import { and, desc, eq, gt, isNull, sql } from "drizzle-orm"
 import { Cause, Clock, Context, Effect, Layer, Schema } from "effect"
 import { isSqlError, type SqlError } from "effect/unstable/sql/SqlError"
 import { EffectDrizzleQueryError } from "drizzle-orm/effect-core/errors"
-import type { Memory } from "@zaovra-ai/schema/memory"
+import { Memory } from "@zaovra-ai/schema/memory"
 import { Database } from "../database/database"
 import { makeGlobalNode } from "../effect/app-node"
 import type { ModelV2 } from "../model"
@@ -66,6 +66,33 @@ export class Service extends Context.Service<Service, Interface>()("@zaovra/Memo
 const integer = (value: number) => Number.isSafeInteger(value) && value >= 0
 const modelKey = (model: { id: string; providerID: string; variant?: string }) =>
   JSON.stringify([model.providerID, model.id, model.variant ?? "default"])
+
+/** A historical tidy session never falls back to ordinary cross-layer reads. */
+export function readScoped<A>(
+  store: Interface,
+  input: {
+    sessionID: SessionSchema.ID
+    directory: string
+    project: Memory.Scope
+    target?: Memory.Scope
+  },
+  read: (only: Memory.Scope | undefined) => Effect.Effect<A>,
+) {
+  return Effect.gen(function* () {
+    const run = yield* store.forSession(input.sessionID)
+    if (!run) return yield* read(undefined)
+    if (
+      run.directory !== input.directory ||
+      (run.scope !== input.project && run.scope !== Memory.Scope.user) ||
+      (input.target !== undefined && input.target !== run.scope)
+    )
+      return yield* new Rejected({ reason: "unauthorized" })
+    return yield* store.guarded(
+      { sessionID: input.sessionID, scope: run.scope, enabled: true },
+      read(run.scope),
+    )
+  })
+}
 
 export const tokenLimit = (run: Run) => run.budget_resume?.tokens ?? run.token_limit
 export const utcDay = (now: number) => new Date(now).toISOString().slice(0, 10)

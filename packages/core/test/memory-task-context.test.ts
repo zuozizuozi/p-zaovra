@@ -30,6 +30,7 @@ import { SessionExecution } from "../src/session/execution"
 import { SessionInput } from "../src/session/input"
 import { SessionMemoryContext } from "../src/session/memory-context"
 import { SessionMessage } from "../src/session/message"
+import { SessionOwnership } from "../src/session/ownership"
 import { SessionRunner } from "../src/session/runner"
 import { node } from "../src/session/runner/llm"
 import { SessionRunnerModel } from "../src/session/runner/model"
@@ -320,6 +321,48 @@ test("task search ranks L1 and L2, labels unchecked notes, excludes other scopes
       }),
     )
     .finally(() => app.dispose())
+})
+
+test("tidy dispatches do not inherit the ordinary index or task matches across reopen", async () => {
+  await using temp = await tmpdir()
+  const state = { enabled: true, taskSearch: true }
+  const claim = { id: "fixture", check: Effect.void, memoryTidy: { runID: "fixture" } }
+  const first = runtime(temp.path, state)
+  const id = await first
+    .runPromise(
+      Effect.gen(function* () {
+        const h = yield* setup
+        for (const scope of [h.scope, Memory.Scope.user]) {
+          yield* h.store.write({
+            scope,
+            kind: "practice",
+            text: "sqlite migration private marker " + scope,
+            origin: "user",
+            status: "verified",
+          })
+        }
+        const ordinary = yield* h.sessions.create({ location: { directory: h.here.directory } })
+        expect((yield* h.prepare(ordinary.id)).baseline).toContain("private marker")
+        const session = yield* h.sessions.create({ location: { directory: h.here.directory } })
+        yield* h.prompt(session.id, "sqlite migration")
+        const start = yield* h.prepare(session.id).pipe(Effect.provideService(SessionOwnership.Current, claim))
+        expect(start.baseline).not.toContain("private marker")
+        expect(yield* h.source(session.id)).toBeUndefined()
+        return session.id
+      }).pipe(Effect.scoped),
+    )
+    .finally(() => first.dispose())
+  const second = runtime(temp.path, state)
+  await second
+    .runPromise(
+      Effect.gen(function* () {
+        const h = yield* setup
+        const resumed = yield* h.prepare(id).pipe(Effect.provideService(SessionOwnership.Current, claim))
+        expect(resumed.baseline).not.toContain("private marker")
+        expect(yield* h.source(id)).toBeUndefined()
+      }).pipe(Effect.scoped),
+    )
+    .finally(() => second.dispose())
 })
 
 test("real runner attaches task search before the very first provider request", async () => {
