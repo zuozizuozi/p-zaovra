@@ -168,16 +168,21 @@ function answerText(value: unknown, chat: boolean) {
 async function boundedJson(response: Response) {
   const reader = response.body?.getReader()
   if (!reader) return undefined
-  const decoder = new TextDecoder("utf-8", { fatal: true })
+  const chunks: Uint8Array[] = []
   let bytes = 0
-  let text = ""
   try {
     while (true) {
       const chunk = await reader.read()
-      if (chunk.done) return JSON.parse(text + decoder.decode()) as unknown
+      if (chunk.done) break
       bytes += chunk.value.length
       if (bytes > 1_048_576) return undefined
-      text += decoder.decode(chunk.value, { stream: true })
+      chunks.push(chunk.value)
+    }
+    // Only complete bodies can be classified as malformed model responses.
+    try {
+      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))) as unknown
+    } catch {
+      return undefined
     }
   } finally {
     await reader.cancel().catch(() => undefined)
@@ -250,7 +255,8 @@ export async function sendModel<A>(
       },
       policy.maxSends,
     )
-    let response: Response
+    let response: Response | undefined
+    let raw: unknown
     try {
       response = await fetch(target, {
         method: "POST",
@@ -260,13 +266,13 @@ export async function sendModel<A>(
         redirect: "error",
         keepalive: false,
       })
+      raw = await boundedJson(response)
     } catch {
-      journal.finish(physical, { outcome: "uncertain" })
+      journal.finish(physical, { outcome: "uncertain", status: response?.status })
       if (host.signal?.aborted) throw new HistoryPaused("host-stopped")
       if (journal.consecutiveUncertain()) throw new HistoryPaused("transport-outage")
       throw new Error("send-outcome-uncertain")
     }
-    const raw = await boundedJson(response).catch(() => undefined)
     const usage = metering(raw, chat)
     const declaration = verifyModel(policy, raw, credential)
     const status = response.status
