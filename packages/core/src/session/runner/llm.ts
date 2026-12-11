@@ -21,6 +21,7 @@ import {
   LLMEvent,
   Message,
   SystemPart,
+  compatibleTools,
   isContextOverflowFailure,
   providerEventError,
   type ProviderErrorEvent,
@@ -990,7 +991,8 @@ const layer = Layer.effect(
           ? undefined
           : yield* tools.materialize(agent.info?.permissions, excludedMemory, !tidyAllowed)
       const memoryNoteAllowed = yield* memoryWriting.allowed(session.id)
-      const deliveryTools = ToolProfile.select(
+      const explicitTools = !!agent.info && ("tools" in agent.info.request.body || "tool_choice" in agent.info.request.body)
+      const candidates = ToolProfile.select(
         (toolMaterialization?.definitions ?? []).filter(
           (tool) =>
             (tool.name !== "memory_note" || memoryNoteAllowed) &&
@@ -1006,10 +1008,13 @@ const layer = Layer.effect(
             !deliveryReview && toolMaterialization?.definitions.some((tool) => tool.name === "tool_search")
               ? yield* ToolProfile.recalled(db, session.id)
               : [],
-          explicit: !!agent.info && ("tools" in agent.info.request.body || "tool_choice" in agent.info.request.body),
+          explicit: explicitTools,
           repair: deliveryReview,
         },
       )
+      const compatible = yield* compatibleTools(model, candidates, explicitTools)
+      const deliveryTools = compatible.tools
+      for (const reason of compatible.blocked.values()) yield* Effect.logWarning(reason)
       let deliveryToolCalls = 0
       const promptCacheKey = /^ses_[0-9a-f]{64}$/.test(session.id)
         ? session.id.slice(4)
@@ -1516,6 +1521,14 @@ const layer = Layer.effect(
                             yield* SessionOwnership.check
                             // Check after the tool concurrency permit is acquired:
                             // a queued call may outlive the advertised grant.
+                            // The provider can still recall a now-incompatible tool from history.
+                            const unsupported = compatible.blocked.get(event.name)
+                            if (unsupported)
+                              return {
+                                inputRejected: true,
+                                errorMetadata: { phase: "input", reason: "unsupported-tool-schema" },
+                                result: { type: "error" as const, value: unsupported },
+                              }
                             const allowed = yield* tidyTools.allowed(session.id)
                             if (
                               allowed &&
