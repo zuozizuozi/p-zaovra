@@ -145,6 +145,62 @@ for (const layer of ["project", "user"] as const)
       }),
     ))
 
+for (const layer of ["project", "user"] as const)
+  test(`tidy searches and page reads stay in the ${layer} layer and stop on cancellation`, () =>
+    withMemory((h) =>
+      Effect.gen(function* () {
+        const scope = layer === "user" ? Memory.Scope.user : h.project
+        const other = layer === "user" ? "project" : "user"
+        const note = yield* h.store.write({
+          scope,
+          origin: "user",
+          status: "verified",
+          kind: "practice",
+          text: "migration visible marker",
+        })
+        const hidden = yield* h.store.write({
+          scope: layer === "user" ? h.project : Memory.Scope.user,
+          origin: "user",
+          status: "verified",
+          kind: "practice",
+          text: "migration private marker",
+        })
+        if (!note || !hidden) throw new Error("missing scope fixtures")
+        const run = yield* h.grant(scope)
+        const search = (sessionID: SessionV2.ID) =>
+          h.captured.settle({
+            sessionID,
+            ...toolIdentity,
+            call: { type: "tool-call", id: randomUUID(), name: "memory_search", input: { query: "migration" } },
+          })
+        const published = yield* h.page(run.session_id, {
+          action: "publish",
+          layer,
+          title: "Migration guide",
+          summary: "Migration steps",
+          body: "Verified migration instructions",
+          sources: [MemoryPages.source(note)],
+        })
+        expect(published.result.type).not.toBe("error")
+        const page = (yield* h.pages.list(scope))[0]!
+        for (const action of ["list", "read"]) {
+          const input = { action, id: page.id }
+          expect((yield* h.page(run.session_id, { ...input, layer })).result.type).not.toBe("error")
+          expect((yield* h.page(run.session_id, { ...input, layer: other })).result.type).toBe("error")
+        }
+        const found = JSON.stringify((yield* search(run.session_id)).output?.structured)
+        expect(found).toContain(note.id)
+        expect(found).toContain(page.id)
+        expect(found).not.toContain(hidden.id)
+        const ordinary = yield* h.create()
+        expect(JSON.stringify((yield* search(ordinary.id)).output?.structured)).toContain(hidden.id)
+        yield* h.tidy.finish(run.id, "cancelled")
+        expect((yield* search(run.session_id)).result.type).toBe("error")
+        expect((yield* h.page(run.session_id, { action: "list", layer })).result.type).toBe("error")
+        expect((yield* h.page(run.session_id, { action: "read", id: page.id, layer })).result.type).toBe("error")
+      }),
+    ))
+
 for (const boundary of ["cancel", "delete", "model", "disabled"] as const)
   test(`an already materialized memory_review rechecks ${boundary} before changing notes`, () =>
     withMemory((h, settings) =>

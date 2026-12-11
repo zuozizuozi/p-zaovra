@@ -5,6 +5,7 @@ import { Memory } from "@zaovra-ai/schema/memory"
 import { Config } from "../config"
 import { makeLocationNode } from "../effect/app-node"
 import { Location } from "../location"
+import { SessionOwnership } from "../session/ownership"
 import { SystemContext } from "../system-context/index"
 import { SystemContextRegistry } from "../system-context/registry"
 import { MemoryRecorder } from "./recorder"
@@ -143,8 +144,11 @@ const layer = Layer.effectDiscard(
     )
     yield* registry.register({
       key: SystemContext.Key.make("memory/index-source"),
-      load: Effect.succeed(
-        SystemContext.make({
+      // Do not inject an ordinary two-layer index into a single-layer tidy run.
+      // Evaluate per dispatch, never while the location-wide registry is built.
+      load: Effect.gen(function* () {
+        if ((yield* SessionOwnership.Current)?.memoryTidy) return SystemContext.empty
+        return SystemContext.make({
           key: SystemContext.Key.make("memory/index"),
           codec: Schema.toCodecJson(Schema.Array(Schema.String)),
           // SessionContextEpoch owns the admitted snapshot. Another Session must
@@ -154,8 +158,8 @@ const layer = Layer.effectDiscard(
           baseline: (index) => render("Project memory", index, limits, options?.modelTools),
           update: (_previous, index) =>
             render("Project memory, replacing the earlier copy", index, limits, options?.modelTools),
-        }),
-      ),
+        })
+      }),
     })
   }),
 )
