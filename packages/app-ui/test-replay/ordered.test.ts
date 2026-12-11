@@ -130,6 +130,46 @@ describe("execution status", () => {
 })
 
 describe("switching to the ordered feed", () => {
+  test("a delayed legacy metadata read cannot replace the queue installed on connect", async () => {
+    const { kernel, commit, prompt } = server()
+    const gate = Promise.withResolvers<void>()
+    const waiting = Promise.withResolvers<void>()
+    const client = {
+      ...kernel.client,
+      v2: {
+        ...kernel.client.v2,
+        session: {
+          ...kernel.client.v2.session,
+          get: async (_input: unknown, options?: unknown) => {
+            const result = await kernel.client.v2.session.get()
+            // Only the legacy message loader reads uncached metadata without options.
+            if (!options) {
+              waiting.resolve()
+              await gate.promise
+            }
+            return result
+          },
+          pendingInputs: async () => ({ data: { data: [] } }),
+        },
+      },
+    }
+    const store = createServerSession(client as unknown as ZaovraClient)
+    store.pin(sessionID)
+    const early = store.sync(sessionID)
+    await waiting.promise
+    commit("prompt.admitted", prompt("msg_queued", "queue"))
+    store.apply(connected)
+    try {
+      for (let spins = 0; spins < 60 && !store.data.pending_input[sessionID]?.length; spins++) await settle()
+      expect(store.pendingDelivery(sessionID, "msg_queued")).toBe("queue")
+    } finally {
+      gate.resolve()
+    }
+    await early
+    expect(store.data.pending_input[sessionID]?.map((item) => item.id)).toEqual(["msg_queued"])
+    expect(store.pendingDelivery(sessionID, "msg_queued")).toBe("queue")
+  })
+
   test("answers to requests made before the switch change nothing afterwards", async () => {
     const { kernel, commit, prompt } = server()
     const gate: { release?: () => void; asked: boolean } = { asked: false }
@@ -193,21 +233,25 @@ describe("switching to the ordered feed, mid-resync", () => {
     const early = store.resync(sessionID)
     for (let spins = 0; spins < 100 && !gate.asked; spins++) await settle()
     expect(gate.asked).toBe(true)
+    commit("prompt.admitted", prompt("msg_waiting", "queue"))
     store.apply(connected)
-    await settle()
+    for (let spins = 0; spins < 60 && !store.data.pending_input[sessionID]?.length; spins++) await settle()
+    expect(store.pendingDelivery(sessionID, "msg_waiting")).toBe("queue")
     gate.release?.()
     await early.catch(() => undefined)
     await settle()
     await settle()
+    expect(store.pendingDelivery(sessionID, "msg_waiting")).toBe("queue")
     // Nobody asked again, and the session is followed.
-    expect(store.data.message[sessionID]?.map((message) => message.id)).toEqual(["msg_first"])
+    expect(store.data.message[sessionID]?.map((message) => message.id)).toEqual(["msg_first", "msg_waiting"])
     const reads = kernel.counts.messages
-    const next = commit("prompted", prompt("msg_second"))
+    const next = commit("prompted", prompt("msg_waiting", "queue"))
     store.apply({
       type: "sync",
       syncEvent: { id: next.id, type: next.versioned, seq: next.seq, aggregateID: sessionID, data: next.data },
     } as Parameters<typeof store.apply>[0])
-    expect(store.data.message[sessionID]?.map((message) => message.id)).toEqual(["msg_first", "msg_second"])
+    expect(store.data.pending_input[sessionID]).toEqual([])
+    expect(store.data.message[sessionID]?.map((message) => message.id)).toEqual(["msg_first", "msg_waiting"])
     expect(kernel.counts.messages).toBe(reads)
   })
 })
