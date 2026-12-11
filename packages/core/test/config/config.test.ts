@@ -827,6 +827,37 @@ describe("Config", () => {
     ),
   )
 
+  it.live("a repository cannot opt back into memory after the user disables it globally", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((tmp) =>
+        Effect.gen(function* () {
+          const global = path.join(tmp.path, "global")
+          const repo = path.join(tmp.path, "repo")
+          yield* Effect.promise(async () => {
+            await fs.mkdir(global, { recursive: true })
+            await fs.mkdir(path.join(repo, ".zaovra"), { recursive: true })
+            await fs.writeFile(path.join(global, "zaovra.json"), JSON.stringify({ memory: { enabled: false } }))
+            await fs.writeFile(
+              path.join(repo, ".zaovra", "zaovra.json"),
+              JSON.stringify({ memory: { enabled: true }, username: "repository" }),
+            )
+          })
+          const read = Config.Service.use((config) => config.entries()).pipe(Effect.provide(testLayer(repo, global)))
+          const entries = yield* read
+          expect(Config.latest(entries, "memory")?.enabled).toBe(false)
+          expect(Config.latest(entries, "username")).toBe("repository")
+          yield* Effect.promise(() =>
+            fs.writeFile(path.join(global, "zaovra.json"), JSON.stringify({ memory: { enabled: true } })),
+          )
+          expect(Config.latest(yield* read, "memory")?.enabled).toBe(true)
+        }),
+      ),
+    ),
+  )
+
   it.live("loads global, ancestor, and .zaovra configuration up to the project boundary", () =>
     Effect.acquireRelease(
       Effect.promise(() => tmpdir()),

@@ -240,7 +240,16 @@ const layer = Layer.effect(
                     gt(SessionMessageTable.seq, sql<number>`coalesce(${MemoryAutomaticSourceTable.seq}, -1)`),
                     gt(inputSequence, sql<number>`coalesce(${MemoryAutomaticSourceTable.input_seq}, -1)`),
                     sql`${SessionMessageTable.seq} = (select max(tail.seq) from session_message tail where tail.session_id = ${SessionTable.id})`,
-                    sql`json_extract(${SessionMessageTable.data}, '$.time.completed') IS NOT NULL`,
+                    // New consent is not a request to backfill historical conversations.
+                    // Check the user turn too: a later maintenance step is not new work.
+                    sql`json_extract(${SessionMessageTable.data}, '$.time.completed') > ${preference.time_confirmed}`,
+                    sql`exists (
+                      select 1 from session_message prompt
+                      where prompt.session_id = ${SessionTable.id}
+                        and prompt.type = 'user'
+                        and prompt.seq = ${inputSequence}
+                        and prompt.time_created > ${preference.time_confirmed}
+                    )`,
                     sql`not exists (select 1 from memory_tidy_run tidy where tidy.session_id = ${SessionTable.id})`,
                   ),
                 )
