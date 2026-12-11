@@ -62,6 +62,9 @@ for (const scenario of [
   "daily-budget",
   "count-missing",
   "automatic-count-lost",
+  "automatic-count-local",
+  "automatic-count-transient",
+  "resume-minimum",
   "automatic-credential-during-count",
   "count-invalid",
   "count-redirect",
@@ -112,6 +115,7 @@ for (const scenario of [
           await state.duringCount()
           if (scenario === "count-missing" || scenario === "automatic-count-lost")
             return Response.json({ error: "unsupported" }, { status: 404 })
+          if (scenario === "automatic-count-transient") return new Response(null, { status: 503 })
           if (scenario === "count-redirect")
             return new Response(null, { status: 307, headers: { location: "/unadmitted" } })
           return Response.json({
@@ -194,7 +198,21 @@ for (const scenario of [
             const here = yield* Location.Service
             const events = yield* EventV2.Service
             const source = yield* sessions.create({ model: selected, location: { directory: here.directory } })
-            const timestamp = yield* DateTime.now
+            const place = {
+              directory: here.directory,
+              project: here.project.id,
+              scope: yield* memory.scope({ directory: here.directory, project: here.project.id }),
+            }
+            const { db } = yield* Database.Service
+            const binding = (yield* MemoryTidyCount.binding(selected, current.model))!
+            yield* MemoryTidyCount.remember(db, place.directory, binding, true).pipe(Effect.orDie)
+            const { preference } = yield* automatic.confirm(
+              place,
+              { requestID: "automatic", model: selected, tokens: 500, dailyTokens: 1000 },
+              true,
+              binding,
+            )
+            const timestamp = DateTime.makeUnsafe(preference.time_confirmed + 1)
             const assistantMessageID = SessionMessage.ID.create()
             yield* events.publish(SessionEvent.Prompted, {
               sessionID: source.id,
@@ -218,20 +236,6 @@ for (const scenario of [
               cost: 0,
               tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
             })
-            const place = {
-              directory: here.directory,
-              project: here.project.id,
-              scope: yield* memory.scope({ directory: here.directory, project: here.project.id }),
-            }
-            const { db } = yield* Database.Service
-            const binding = (yield* MemoryTidyCount.binding(selected, current.model))!
-            yield* MemoryTidyCount.remember(db, place.directory, binding, true).pipe(Effect.orDie)
-            yield* automatic.confirm(
-              place,
-              { requestID: "automatic", model: selected, tokens: 500, dailyTokens: 1000 },
-              true,
-              binding,
-            )
             const run = yield* automatic.claim(
               place,
               "automatic",
@@ -305,7 +309,7 @@ for (const scenario of [
             ...(scenario === "overlay"
               ? { http: HttpOptions.make({ body: { tools: [{ type: "web_search" }] } }) }
               : {}),
-            ...(scenario === "remote-image"
+            ...(scenario === "remote-image" || scenario === "automatic-count-local"
               ? {
                   http: HttpOptions.make({
                     body: {
@@ -321,6 +325,47 @@ for (const scenario of [
                 }
               : {}),
           })
+          if (scenario === "resume-minimum") {
+            yield* store.reserve({
+              sessionID,
+              scope: run!.scope,
+              enabled: true,
+              attemptID: "prior",
+              tokens: 480,
+            })
+            yield* store.settle("prior", 480)
+            const attempt = Effect.gen(function* () {
+              const bounded = yield* guard.prepare(sessionID, request)
+              expect(bounded.generation?.maxTokens).toBe(20)
+              yield* guard.wrap(sessionID, bounded, llm.stream(bounded)).pipe(Stream.runDrain)
+            })
+            const failed = yield* attempt.pipe(
+              Effect.provideService(SessionOwnership.Current, {
+                id: "first",
+                check: Effect.void,
+                memoryTidy: { runID: run!.id },
+              }),
+              Effect.exit,
+            )
+            expect(Exit.isFailure(failed)).toBe(true)
+            expect(state.generated).toHaveLength(0)
+            const pause = (yield* store.get(run!.id))!.budget_pause!
+            expect(pause.minimumTokens).toBe(600)
+            yield* attempt.pipe(
+              Effect.provideService(SessionOwnership.Current, {
+                id: "approved",
+                check: Effect.void,
+                memoryTidy: { runID: run!.id, checkpoint: pause.id, tokens: pause.minimumTokens },
+              }),
+            )
+            expect(state.counted).toHaveLength(2)
+            expect(state.generated).toHaveLength(1)
+            expect(state.generated[0]?.max_output_tokens).toBe(20)
+            expect(state.charges).toEqual([600])
+            expect((yield* store.usage({ runID: run!.id })).charged).toBe(495)
+            expect((yield* store.get(run!.id))!.budget_pause).toBeNull()
+            return
+          }
           const outcome = yield* Effect.gen(function* () {
             if (scenario === "runner" || scenario === "runner-unbounded") {
               const runner = yield* SessionRunner.Service
@@ -416,10 +461,10 @@ for (const scenario of [
             const binding = (yield* MemoryTidyCount.binding(selected, current.model))!
             expect(yield* MemoryTidyCount.verified(db, run!.directory, binding)).toBe(false)
           }
-          if (scenario === "automatic-count-lost") {
+          if (["automatic-count-lost", "automatic-count-local", "automatic-count-transient"].includes(scenario)) {
             const { db } = yield* Database.Service
             const binding = (yield* MemoryTidyCount.binding(selected, current.model))!
-            expect(yield* MemoryTidyCount.verified(db, run!.directory, binding)).toBe(false)
+            expect(yield* MemoryTidyCount.verified(db, run!.directory, binding)).toBe(scenario !== "automatic-count-lost")
           }
           if (Exit.isFailure(outcome) && scenario === "count-invalid")
             expect(Cause.pretty(outcome.cause)).toContain("输入计数无效")
@@ -430,9 +475,15 @@ for (const scenario of [
           expect(state.redirects).toBe(0)
           expect(state.generated).toHaveLength(sent ? 1 : 0)
           expect(state.counted).toHaveLength(
-            ["ordinary", "unsupported", "remote-image", "overlay", "summary-revoked", "no-host-claim"].includes(
-              scenario,
-            )
+            [
+              "ordinary",
+              "unsupported",
+              "remote-image",
+              "automatic-count-local",
+              "overlay",
+              "summary-revoked",
+              "no-host-claim",
+            ].includes(scenario)
               ? 0
               : 1,
           )

@@ -99,16 +99,17 @@ test("production tidy retains execution across listener close, isolates director
   try {
     const automatic = new URL("/api/memory/automatic", first.url)
     automatic.searchParams.set("location[directory]", a)
-    const enabled = await fetch(automatic, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ...confirmation, requestID: "automatic-lifetime" }),
-    })
-    expect((await enabled.json()).data).toMatchObject({
-      enabled: true,
-      generation: "automatic-lifetime",
-      currentRun: null,
-    })
+    const confirm = () =>
+      fetch(automatic, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...confirmation, requestID: "automatic-lifetime" }),
+      })
+    const unverified = await confirm()
+    expect(unverified.status, await unverified.clone().text()).toBe(409)
+    expect((await unverified.json()).reason).toBe("count")
+    expect(await (await fetch(automatic)).json()).toEqual({ data: null })
+    expect([counts, sends]).toEqual([0, 0])
     const prepared = await call(first.url, a, "", confirmation)
     expect(prepared.status, await prepared.clone().text()).toBe(200)
     const task = (await prepared.json()).data
@@ -129,6 +130,19 @@ test("production tidy retains execution across listener close, isolates director
     }
     expect(sends).toBe(1)
     expect(counts).toBe(1)
+    // A manual run has now verified input counting on this exact route.
+    const enabled = await confirm()
+    expect(enabled.status, await enabled.clone().text()).toBe(200)
+    expect((await enabled.json()).data).toMatchObject({
+      enabled: true,
+      countVerified: true,
+      generation: "automatic-lifetime",
+      currentRun: null,
+    })
+    const other = new URL(automatic)
+    other.searchParams.set("location[directory]", b)
+    expect((await (await fetch(other)).json()).data).toBeNull()
+    expect([counts, sends]).toEqual([1, 1])
     await first.stop(true)
     const live = (await (await call(second.url, a, "/" + task.id)).json()).data
     expect(live.executing).toBe(true)
@@ -141,8 +155,10 @@ test("production tidy retains execution across listener close, isolates director
     await web.dispose()
     reopened = open()
     const automaticAfter = await reopened.handler(new Request(automatic))
+    expect(automaticAfter.status, await automaticAfter.clone().text()).toBe(200)
     expect((await automaticAfter.json()).data).toMatchObject({
       enabled: true,
+      countVerified: true,
       generation: "automatic-lifetime",
       currentRun: null,
     })
@@ -167,7 +183,7 @@ test("production tidy retains execution across listener close, isolates director
     expect(cancelled.state).toBe("cancelled")
     expect(cancelled.usage).toEqual(live.usage)
     await read("/" + task.id + "/start", {})
-    expect(sends).toBe(1)
+    expect([counts, sends]).toEqual([1, 1])
   } finally {
     await first.stop(true)
     await second.stop(true)

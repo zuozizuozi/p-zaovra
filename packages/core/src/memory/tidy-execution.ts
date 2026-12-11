@@ -153,10 +153,17 @@ const layer = Layer.effect(
           request.model.route.defaults.limits?.output ??
           4096
         if (!Number.isSafeInteger(requested) || requested <= 0) return yield* denied("整理模型的输出上限无效。")
-        // This is an explicit output ceiling, not an estimate of input tokens.
-        // Admission still counts the complete final input and reserves both.
+        // The checkpoint minimum already includes the input and the old output
+        // ceiling. Only headroom above it may expand that ceiling on this attempt.
+        // Admission still recounts the complete input and reserves both.
+        const pause = run.budget_pause
+        const prior = MemoryTidyStore.tokenLimit(run) - charged
+        const ceiling =
+          pause?.budget === "run" && pause.minimumTokens && prior > 0
+            ? prior + (limit - pause.minimumTokens)
+            : remaining
         return LLM.updateRequest(request, {
-          generation: { ...request.generation, maxTokens: Math.min(requested, remaining) },
+          generation: { ...request.generation, maxTokens: Math.min(requested, remaining, ceiling) },
         })
       }),
       wrap: (sessionID, request, stream) =>
@@ -185,12 +192,12 @@ const layer = Layer.effect(
                   if (limit === undefined) return yield* denied("整理断点需要当前任务的明确续做授权。")
                   const output = MemoryTidyBudget.wireLimit(request, attempt.request, limit)
                   if (!output) return yield* denied("整理请求缺少有效输出上限，或包含未授权的线路/服务端操作。")
-                  const counted = yield* count(http, attempt.request).pipe(
-                    Effect.tapError(() =>
-                      binding
-                        ? MemoryTidyCount.remember(db, run.directory, binding, false).pipe(Effect.orDie)
-                        : Effect.void,
-                    ),
+                  const counted = yield* count(
+                    http,
+                    attempt.request,
+                    binding
+                      ? MemoryTidyCount.remember(db, run.directory, binding, false).pipe(Effect.orDie)
+                      : Effect.void,
                   )
                   // Counting is asynchronous. Recheck revocation, the selected
                   // model and current config before recording the reservation.
@@ -248,6 +255,7 @@ export const node = makeLocationNode({
 const count = Effect.fn("MemoryTidyExecution.count")(function* (
   http: HttpClient.HttpClient,
   wire: HttpClientRequest.HttpClientRequest,
+  unsupported: Effect.Effect<unknown>,
 ) {
   if (wire.body._tag !== "Uint8Array") return yield* denied("无法核对整理请求的完整输入。")
   const parsed = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)(new TextDecoder().decode(wire.body.body))
@@ -291,6 +299,9 @@ const count = Effect.fn("MemoryTidyExecution.count")(function* (
   )
   return yield* Effect.gen(function* () {
     const response = yield* http.execute(counting)
+    // A rejected payload or transient outage blocks this generation, but
+    // only a missing or unsupported count endpoint revokes prior verification.
+    if ([404, 405, 410, 501].includes(response.status)) yield* unsupported
     if (response.status !== 200)
       return yield* denied(`模型线路的输入计数接口返回 HTTP ${response.status}，未发送生成请求。`)
     const value = yield* response.json
