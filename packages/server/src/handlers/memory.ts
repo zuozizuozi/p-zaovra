@@ -1,7 +1,6 @@
 import { waitForReadiness } from "../location"
 import { MemoryTidyExecution } from "@zaovra-ai/core/memory/tidy-execution"
 import { Location } from "@zaovra-ai/core/location"
-import { Database } from "@zaovra-ai/core/database/database"
 import { MemoryStore } from "@zaovra-ai/core/memory/store"
 import { MemoryPages } from "@zaovra-ai/core/memory/pages"
 import { MemoryTidy } from "@zaovra-ai/core/memory/tidy"
@@ -187,12 +186,9 @@ export const MemoryHandler = HttpApiBuilder.group(Api, "server.memory", (handler
         "memory.clear",
         Effect.fn(function* (ctx) {
           const store = yield* MemoryStore.Service
-          const pages = yield* MemoryPages.Service
-          const database = yield* Database.Service
-          const target = yield* scope(ctx.query.layer)
-          yield* database.db
-            .transaction(() => store.clear(target).pipe(Effect.andThen(pages.clear(target))))
-            .pipe(Effect.orDie)
+          // Clearing notes invalidates their sources. Pages, including user edits,
+          // have their own explicit deletion action.
+          yield* store.clear(yield* scope(ctx.query.layer))
           return HttpApiSchema.NoContent.make()
         }),
       )

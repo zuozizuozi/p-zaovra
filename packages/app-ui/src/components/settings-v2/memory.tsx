@@ -103,16 +103,10 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
     const revision = ++pendingConfig.revision
     const target = serverSdk().scope
     const sync = serverSync()
-    const previous = sync.data.config.memory
     setState({ saving: true, configError: false })
     try {
-      await sync.updateConfig({
-        memory: {
-          ...previous,
-          ...patch,
-          ...(patch.index ? { index: { ...previous?.index, ...patch.index } } : {}),
-        },
-      })
+      // Send only the changed leaf. Other windows may have since disabled memory.
+      await sync.updateConfig({ memory: patch })
     } catch {
       if (revision === pendingConfig.revision && target === serverSdk().scope) setState("configError", true)
     } finally {

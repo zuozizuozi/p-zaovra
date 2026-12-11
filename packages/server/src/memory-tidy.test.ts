@@ -199,7 +199,7 @@ test("memory task HTTP and generated client preserve confirmation, stop and scop
     expect((await client.v2.memory.listTidy({}, { throwOnError: true })).data.data.map((run) => run.id)).toEqual([
       prepared.id,
     ])
-    const page = await runtime.runPromise(
+    const { page, automatic } = await runtime.runPromise(
       Effect.gen(function* () {
         const pages = yield* MemoryPages.Service
         const memory = yield* MemoryStore.Service
@@ -214,7 +214,7 @@ test("memory task HTTP and generated client preserve confirmation, stop and scop
           text: "HTTP page source",
         })
         if (!note) throw new Error("source missing")
-        return yield* pages.publish(
+        const page = yield* pages.publish(
           { sessionID: run.session_id, scope: run.scope, enabled: true },
           {
             title: "HTTP guide",
@@ -223,10 +223,22 @@ test("memory task HTTP and generated client preserve confirmation, stop and scop
             sources: [MemoryPages.source(note)],
           },
         )
+        const automatic = yield* pages.publish(
+          { sessionID: run.session_id, scope: run.scope, enabled: true },
+          {
+            title: "Second guide",
+            summary: "Another summary",
+            body: "Automatically maintained",
+            sources: [MemoryPages.source(note)],
+          },
+        )
+        return { page, automatic }
       }),
     )
     const view = { ...page, sources: [...page.sources] }
-    expect((await client.v2.memory.listPages({}, { throwOnError: true })).data.data).toEqual([view])
+    expect((await client.v2.memory.listPages({}, { throwOnError: true })).data.data).toEqual(
+      expect.arrayContaining([view, automatic]),
+    )
     expect((await client.v2.memory.getPage({ id: page.id }, { throwOnError: true })).data.data).toEqual(view)
     expect(
       (await client.v2.memory.getPage({ id: page.id, layer: "user" }, { throwOnError: true })).data.data,
@@ -247,9 +259,18 @@ test("memory task HTTP and generated client preserve confirmation, stop and scop
     expect((await staleEdit.json()).reason).toBe("conflict")
     await client.v2.memory.removePage({ id: page.id, layer: "user" }, { throwOnError: true })
     expect((await client.v2.memory.getPage({ id: page.id }, { throwOnError: true })).data.data).toEqual(edited)
+    await client.v2.memory.clear({ layer: "user" }, { throwOnError: true })
+    expect((await client.v2.memory.getPage({ id: page.id }, { throwOnError: true })).data.data).toEqual(edited)
     await client.v2.memory.clear({}, { throwOnError: true })
-    expect((await client.v2.memory.listPages({}, { throwOnError: true })).data.data).toEqual([])
     expect((await client.v2.memory.list({}, { throwOnError: true })).data.data).toEqual([])
+    for (const preserved of [edited, automatic]) {
+      expect((await client.v2.memory.getPage({ id: preserved.id }, { throwOnError: true })).data.data).toEqual({
+        ...preserved,
+        status: "stale",
+      })
+      await client.v2.memory.removePage({ id: preserved.id }, { throwOnError: true })
+    }
+    expect((await client.v2.memory.listPages({}, { throwOnError: true })).data.data).toEqual([])
     for (const enabled of [undefined, false]) {
       state.enabled = enabled
       const disabled = await fetch(new URL(`/api/memory/tidy/${prepared.id}/start`, server.url), { method: "POST" })
