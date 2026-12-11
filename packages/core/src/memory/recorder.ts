@@ -67,6 +67,14 @@ export function standingInstructions(text: string) {
   const sentences = Array.from(input.matchAll(/[\s\S]+?(?:[。！？!?\n]|(?<=\.)\s+|$)/g))
   return sentences
     .flatMap((sentence, index) => {
+      // A clipped qualifier can reverse the meaning of a durable instruction.
+      if (
+        text.length > input.length &&
+        sentence.index + sentence[0].length === input.length &&
+        !/[。！？!?\n]$|\.\s+$/.test(sentence[0]) &&
+        !(input.endsWith(".") && /\s/.test(text[input.length]))
+      )
+        return []
       const instruction = sentence[0].trim()
       if (instruction.length < 4 || instruction.length > 200 || !standing.test(instruction)) return []
       const next = sentences[index + 1]
