@@ -12,6 +12,8 @@ import { Identifier } from "@/utils/id"
 /** Mounted per server/directory: a confirmation never follows a later settings target. */
 export function MemoryTidyPanel(props: { directory: string; disabled: boolean; projectFrozen: boolean }) {
   const language = useLanguage()
+  // A consumed checkpoint cannot authorize a second dispatch after a restart.
+  const needsRestart = (task: MemoryTidyTask) => task.resumedTokenLimit !== undefined && !task.budgetPause
   const models = useModels()
   const client = useServerSDK()().client.v2.memory
   const location = { directory: props.directory }
@@ -335,7 +337,9 @@ export function MemoryTidyPanel(props: { directory: string; disabled: boolean; p
                     ? "settings.memory.task.running"
                     : task.usage.unknown > 0
                       ? "settings.memory.task.pausedUnknown"
-                      : "settings.memory.task.paused"
+                      : needsRestart(task)
+                        ? "settings.memory.task.restartRequired"
+                        : "settings.memory.task.paused"
                   : task.state === "completed"
                     ? "settings.memory.task.completed"
                     : task.state === "cancelled"
@@ -380,7 +384,7 @@ export function MemoryTidyPanel(props: { directory: string; disabled: boolean; p
                 )}
               </Show>
               <div class="flex gap-2">
-                <Show when={!task.executing && task.usage.unknown === 0}>
+                <Show when={!task.executing && task.usage.unknown === 0 && !needsRestart(task)}>
                   <ButtonV2
                     variant="neutral"
                     disabled={

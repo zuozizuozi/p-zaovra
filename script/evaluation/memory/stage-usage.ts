@@ -62,7 +62,10 @@ export function createStageUsage(log: (record: object) => void) {
     close() {
       current?.[Symbol.dispose]()
     },
-    summarize(stages: readonly { stage: number; status: "not-run" | "completed" | "failed" }[]) {
+    summarize(
+      stages: readonly { stage: number; status: "not-run" | "completed" | "failed" }[],
+      includesSeparateTidy = false,
+    ) {
       if (current) throw new Error("evaluation-usage-stage-active")
       const perStage = stages.map(({ stage, status }) => {
         const selected = requests.filter((request) => request.stage === stage)
@@ -78,21 +81,24 @@ export function createStageUsage(log: (record: object) => void) {
         version: 1,
         runID,
         basis: "provider-terminal-usage",
+        scope: "ordinary-sessions",
         stages: perStage,
         fullChain: summarize(
           requests,
           perStage.every((stage) => stage.eligibleForCostComparison) ? "completed" : "failed",
+          includesSeparateTidy,
         ),
         laterStages: summarize(
           requests.filter((request) => request.stage > 1),
           perStage.slice(1).every((stage) => stage.eligibleForCostComparison) ? "completed" : "failed",
+          includesSeparateTidy,
         ),
       }
     },
   }
 }
 
-function summarize(requests: readonly Request[], outcome: "not-run" | "completed" | "failed") {
+function summarize(requests: readonly Request[], outcome: "not-run" | "completed" | "failed", excludesTidy = false) {
   const reported = requests.flatMap(({ usage }) => (usage.status === "reported" ? [usage] : []))
   const unknownRequests = requests.length - reported.length
   const totals = {
@@ -117,6 +123,8 @@ function summarize(requests: readonly Request[], outcome: "not-run" | "completed
     unknownRequests,
     observed,
     // An exact partial subtotal still does not cover an interrupted task.
-    eligibleForCostComparison: outcome === "completed" && observed !== null && unknownRequests === 0,
+    // Stage four can include another model and unpriced input-count calls.
+    // Its ordinary subtotal is still useful, but cannot stand in for the whole chain.
+    eligibleForCostComparison: !excludesTidy && outcome === "completed" && observed !== null && unknownRequests === 0,
   }
 }

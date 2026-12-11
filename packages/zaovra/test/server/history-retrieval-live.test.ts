@@ -478,6 +478,38 @@ test("unverified upstream models contribute costs without producing any answer r
   }
 })
 
+test("an answer needs a handle issued to this question, while abstention needs none", async () => {
+  await using temporary = await tmpdir()
+  const material = await fixture(temporary.path)
+  const drafts = path.join(temporary.path, "drafts.json")
+  await fixtureDrafts(material.input, drafts)
+  const upstream = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const wire = (await req.json()) as Native
+      const action = wire.model === "qa-both"
+        ? { action: "abstain" }
+        : { action: "answer", answer: "7", citations: wire.model === "qa-pages" ? ["foreign"] : [] }
+      return succeed(wire.messages ? "chat" : "responses", action, { input: 9, output: 3 }, wire.model)
+    },
+  })
+  try {
+    const host = setup(path.join(temporary.path, "campaign"), upstream.port!, 3)
+    const result = await answerHistoryLive(host, { ...material, drafts })
+    for (const arm of ["search", "pages", "both"]) {
+      const directory = path.join(result.output, arm)
+      expect(await Bun.file(path.join(directory, "answers.json")).json()).toEqual([])
+      const run = await Bun.file(path.join(directory, "run.json")).json()
+      expect(run.slots.map((slot: { status: string }) => slot.status)).toEqual([
+        arm === "both" ? "abstained" : "invalid-answer",
+      ])
+    }
+  } finally {
+    await upstream.stop(true)
+  }
+})
+
 test("invalid answers retain only a diagnostic category and never resend on replay", async () => {
   await using temporary = await tmpdir()
   const cases = [
@@ -597,6 +629,49 @@ test("lookup-first is a distinct prompt condition and preserves a model's immedi
     await expect(answerHistoryLive(host, inputs, "autonomous", 2)).rejects.toThrow("evaluation-input-or-route-plan-changed")
     await expect(answerHistoryLive(host, inputs)).rejects.toThrow("evaluation-input-or-route-plan-changed")
     expect(prompts).toHaveLength(6)
+  } finally {
+    await upstream.stop(true)
+  }
+})
+
+test("stalled HTTP 200 bodies trip the outage limit without resending uncertain requests", async () => {
+  await using temporary = await tmpdir()
+  let sent = 0
+  const upstream = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      await req.text()
+      if (++sent === 1) return new Response("{")
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"model":"gen-model",'))
+        },
+      }))
+    },
+  })
+  try {
+    const host = setup(temporary.path, upstream.port!, 6)
+    const policy = resolveRequest({
+      ...host.request({ phase: "generation", document: "doc-1" }),
+      timeoutMs: 500,
+    }, "loopback")
+    const invoke = (slot: string) => withJournal(host.root, host.cap, (journal) =>
+      sendModel(journal, host, policy, { slot, step: 0, system: "test", data: {} }, (value) => value),
+    )
+    await expect(invoke("malformed")).rejects.toThrow("upstream-model-")
+    await expect(invoke("first")).rejects.toThrow("send-outcome-uncertain")
+    await expect(invoke("second")).rejects.toThrow("transport-outage")
+    await expect(invoke("first")).rejects.toThrow("recorded-uncertain")
+    await expect(invoke("second")).rejects.toThrow("recorded-uncertain")
+    expect(sent).toBe(3)
+    await withJournal(host.root, host.cap, async (journal) => {
+      expect(journal.accounting().sends.map((row) => [row.status, row.outcome])).toEqual([
+        [200, "model-rejected"],
+        [200, "uncertain"],
+        [200, "uncertain"],
+      ])
+    })
   } finally {
     await upstream.stop(true)
   }
