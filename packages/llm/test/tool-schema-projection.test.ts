@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
-import { LLM } from "../src"
+import { compatibleTools, LLM } from "../src"
 import { AnthropicMessages, Gemini, OpenAIChat } from "../src/protocols"
 import { AmazonBedrock } from "../src/providers"
 import { ToolSchemaProjection } from "../src/protocols/utils/tool-schema"
@@ -230,6 +230,31 @@ describe("tool schema projections", () => {
       expect(
         prepared.body.toolConfig.tools.flatMap((tool) => (tool.toolSpec ? [tool.toolSpec.inputSchema.json] : [])),
       ).toMatchObject([{ type: "object" }, { type: "object" }])
+    }),
+  )
+
+  it.effect("only optional advertisements drop unsupported tools before preparing a mixed request", () =>
+    Effect.gen(function* () {
+      const model = Gemini.route
+        .with({ endpoint: { baseURL: "https://gemini.test/v1beta/" }, auth: Auth.header("x-goog-api-key", "test") })
+        .model({ id: "gemini-3-flash" })
+      const mixed = LLM.request({
+        model,
+        prompt: "Answer normally.",
+        tools: [
+          { name: "broken", description: "Unresolved", inputSchema: { anyOf: [{ $ref: "#/$defs/Missing" }] } },
+          { name: "healthy", description: "Keep", inputSchema: { type: "object", properties: {} } },
+        ],
+      })
+      const selected = yield* compatibleTools(model, mixed.tools, false)
+      expect(selected.tools.map((tool) => tool.name)).toEqual(["healthy"])
+      expect(selected.blocked.get("broken")).toContain("unresolved local schema reference")
+      const prepared = yield* LLMClient.prepare(LLM.updateRequest(mixed, { tools: [...selected.tools] }))
+      expect(JSON.stringify(prepared.body)).toContain("healthy")
+      expect(JSON.stringify(prepared.body)).not.toContain("broken")
+      const failure = yield* compatibleTools(model, mixed.tools, true).pipe(Effect.flip)
+      expect(failure.reason.message).toContain('Tool "broken"')
+      expect(mixed.tools).toHaveLength(2)
     }),
   )
 

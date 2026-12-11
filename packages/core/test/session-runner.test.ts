@@ -3727,6 +3727,45 @@ describe("SessionRunnerLLM", () => {
     }),
   )
 
+  it.effect("an incompatible tool cannot block conversation or run from a stale provider call", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const applicationTools = yield* ApplicationTools.Service
+      const session = yield* SessionV2.Service
+      const calls: string[] = []
+      yield* applicationTools.register({
+        incompatible_fixture: Tool.make({
+          description: "Unsupported schema fixture",
+          input: Schema.Struct({}),
+          inputJsonSchema: { type: "object", anyOf: [{ $ref: "#/$defs/Missing" }] },
+          output: Schema.Struct({}),
+          execute: () => Effect.sync(() => {
+            calls.push("incompatible")
+            return {}
+          }),
+        }),
+      })
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Echo a short message" }), resume: false })
+      responses = [
+        [
+          LLMEvent.stepStart({ index: 0 }),
+          LLMEvent.toolCall({ id: "call-stale", name: "incompatible_fixture", input: {} }),
+          LLMEvent.toolCall({ id: "call-valid", name: "echo", input: { text: "still available" } }),
+          LLMEvent.stepFinish({ index: 0, reason: "tool-calls" }),
+          LLMEvent.finish({ reason: "tool-calls" }),
+        ],
+        [],
+      ]
+      yield* session.resume(sessionID)
+      expect(requests.length).toBeGreaterThan(1)
+      expect(requests[0]!.tools.map((tool) => tool.name)).toContain("echo")
+      expect(requests[0]!.tools.map((tool) => tool.name)).not.toContain("incompatible_fixture")
+      expect(calls).toEqual([])
+      expect(executions).toContain("still available")
+      expect(JSON.stringify(requests[1]!.messages)).toContain("unresolved local schema reference")
+    }),
+  )
+
   it.effect("advertises and executes a globally attached application tool", () =>
     Effect.gen(function* () {
       yield* setup

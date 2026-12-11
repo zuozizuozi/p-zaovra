@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import type { JsonSchema, ModelToolSchemaCompatibility, ToolDefinition } from "../../schema"
+import type { JsonSchema, Model, ModelToolSchemaCompatibility, ToolDefinition } from "../../schema"
 import { isRecord } from "../../utils/record"
 import { ProviderShared } from "../shared"
 import { GeminiToolSchema } from "./gemini-tool-schema"
@@ -216,6 +216,39 @@ const lower = <A>(
         : Effect.die(cause),
     ),
   )
+
+// Only the session runner opts into filtering its optional advertisements.
+// Direct protocol requests and explicit tool configurations remain strict.
+export const compatibleTools = Effect.fn("LLM.compatibleTools")(function* (
+  model: Model,
+  candidates: readonly ToolDefinition[],
+  explicit: boolean,
+) {
+  const protocol = model.route.protocol
+  const blocked = new Map<string, string>()
+  if (!["openai-chat", "openai-responses", "anthropic-messages", "bedrock-converse", "gemini"].includes(protocol))
+    return { tools: candidates, blocked }
+  for (const tool of candidates) {
+    // For object-root protocols only root references and referenced union
+    // branches can fail projection. Avoid a second traversal for common tools.
+    const schema = tool.inputSchema
+    if (
+      protocol !== "gemini" &&
+      !model.compatibility?.toolSchema &&
+      typeof schema.$ref !== "string" &&
+      !Array.isArray(schema.anyOf)
+    )
+      continue
+    const result = yield* lower(tool, model.compatibility?.toolSchema, (_definition, schema) => {
+      const root = objectRoot(schema)
+      if (protocol === "gemini") GeminiToolSchema.convert(root)
+    }).pipe(Effect.match({ onFailure: (error) => error, onSuccess: () => undefined }))
+    if (!result) continue
+    if (explicit) return yield* result
+    blocked.set(tool.name, result.reason.message)
+  }
+  return { tools: blocked.size ? candidates.filter((tool) => !blocked.has(tool.name)) : candidates, blocked }
+})
 
 export const ToolSchemaProjection = {
   lower,
