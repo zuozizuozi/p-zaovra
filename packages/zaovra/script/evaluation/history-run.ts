@@ -215,6 +215,7 @@ export async function evaluate(options: Options, factory: ResponderFactory, live
             if (
               !decision.answer.trim() ||
               decision.answer.length > limits.answerChars ||
+              decision.citations.length === 0 ||
               decision.citations.length > owned.size ||
               !decision.citations.every((handle) => owned.has(handle))
             ) {

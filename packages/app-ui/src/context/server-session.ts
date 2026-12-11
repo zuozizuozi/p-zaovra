@@ -583,11 +583,14 @@ export function createServerSession(client: ZaovraClient, options?: { retry?: ty
     )
 
   const fetchMessages = async (sessionID: string, limit: number, before?: string, onAttempt?: () => void) => {
+    // The metadata request itself can span the switch to the ordered feed.
+    // Never adopt its replacement generation after an await.
+    const active = generation(sessionID)
     const session =
       v2Info.get(sessionID) ?? (await (options?.retry ?? retry)(() => client.v2.session.get({ sessionID }))).data?.data
+    if (generations.get(sessionID) !== active || capable) return
     if (!session) throw sessionNotFoundError(sessionID)
     v2Info.set(sessionID, session)
-    const active = generation(sessionID)
     const version = eventVersion.get(sessionID)
     const pending = (options?.retry ?? retry)(() => client.v2.session.pendingInputs({ sessionID })).then((response) => {
       if (!response.data) throw new Error(`Unable to load pending inputs: ${sessionID}`)
@@ -624,8 +627,8 @@ export function createServerSession(client: ZaovraClient, options?: { retry?: ty
       pages.push(response.data)
       return response.data
     }
-    const first = await loadPage(before)
-    const pendingInputs = await pending
+    const [first, pendingInputs] = await Promise.all([loadPage(before), pending])
+    if (generations.get(sessionID) !== active || capable) return
     const oldest = first.data.reduce<SessionMessage | undefined>(
       (result, item) =>
         !result ||
@@ -652,6 +655,7 @@ export function createServerSession(client: ZaovraClient, options?: { retry?: ty
     let cursor = first.cursor.next
     for (let page = first; !cachedParent && !page.data.some((item) => item.type === "user") && cursor; ) {
       page = await loadPage(cursor)
+      if (generations.get(sessionID) !== active || capable) return
       cursor = page.cursor.next
     }
     const carried = unresolvedHistory.get(sessionID)
@@ -814,6 +818,7 @@ export function createServerSession(client: ZaovraClient, options?: { retry?: ty
     let applied = false
     try {
       const page = await fetchMessages(sessionID, limit, before, () => resetMessageLoad(sessionID, load))
+      if (!page) return
       const first = page.session.reduce<Message | undefined>(
         (oldest, message) => (!oldest || cmpMessage(message, oldest) < 0 ? message : oldest),
         undefined,
@@ -2123,6 +2128,7 @@ export function createServerSession(client: ZaovraClient, options?: { retry?: ty
       const active = generation(sessionID)
       const version = eventVersion.get(sessionID)
       const session = await resolve(sessionID, { force: true })
+      if (generations.get(sessionID) !== active) return
       if (capable) {
         // Questions and permission requests are not sequenced, so they are read again. The transcript
         // only needs what it missed, and status is ordered by its own version.

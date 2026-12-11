@@ -241,6 +241,17 @@ for (const scenario of ["http-404", "valid-count"] as const) {
           const stage = await Bun.file(path.join(root, "stage-4", "session.json")).json()
           expect(stage.stopped.remaining).toEqual([])
           expect(result.counts.completed).toBe(5)
+          expect(result.tidyUsage).toMatchObject({
+            generation: { known: 50 },
+            countRequests: 2,
+            countBilling: "unknown",
+          })
+          expect(result.stageUsage?.scope).toBe("ordinary-sessions")
+          expect(result.stageUsage?.fullChain.observed?.total).toBe(
+            calls.filter((call) => call === "user-generation").length * 25,
+          )
+          expect(result.stageUsage?.fullChain.eligibleForCostComparison).toBe(false)
+          expect(result.stageUsage?.laterStages.eligibleForCostComparison).toBe(false)
           expect(calls.slice(calls.indexOf("tidy-count"), calls.indexOf("tidy-count") + 5)).toEqual([
             "tidy-count",
             "tidy-generation",

@@ -71,11 +71,19 @@ const layer = Layer.effectDiscard(
               const target = input.layer === "user" ? Memory.Scope.user : scope
               if (Config.latest(yield* config.entries(), "memory")?.enabled !== true)
                 return yield* new Tool.Failure({ message: "Memory is disabled." })
+              const lookup = <A>(read: Effect.Effect<A>) =>
+                MemoryTidyStore.readScoped(
+                  tidy,
+                  { sessionID: context.sessionID, directory: location.directory, project: scope, target },
+                  () => read,
+                ).pipe(
+                  Effect.mapError(() => new Tool.Failure({ message: "Page access requires the current tidy grant." })),
+                )
               if (input.action === "list") {
-                return { pages: MemoryPages.lookup(yield* pages.list(target), input.query) }
+                return { pages: MemoryPages.lookup(yield* lookup(pages.list(target)), input.query) }
               }
               if (input.action === "read") {
-                const page = input.id ? yield* pages.get(target, input.id) : undefined
+                const page = input.id ? yield* lookup(pages.get(target, input.id)) : undefined
                 if (!page) return yield* new Tool.Failure({ message: "Page not found in this memory layer." })
                 return { page }
               }

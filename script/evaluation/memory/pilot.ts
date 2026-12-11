@@ -364,13 +364,20 @@ export async function runEvaluationChain(
     }
   }
   const tidyEvidence = Bun.file(path.join(input.root, "stage-4", "tidy.json"))
+  const tidyReport = tidy && (await tidyEvidence.exists()) ? await tidyEvidence.json() : undefined
   const result = {
     ...manifest,
     ...(tidy
       ? {
-          tidyOutcome: (await tidyEvidence.exists())
-            ? { evidence: "stage-4/tidy.json", status: (await tidyEvidence.json()).status }
+          tidyOutcome: tidyReport
+            ? { evidence: "stage-4/tidy.json", status: tidyReport.status }
             : { status: "not-run" },
+          tidyUsage: {
+            model: tidyModel,
+            generation: tidyReport?.terminal?.usage ?? null,
+            countRequests: tidyReport?.transport?.counts?.length ?? null,
+            countBilling: tidyReport?.transport?.countBilling ?? "unknown",
+          },
         }
       : {}),
     stages,
@@ -382,7 +389,7 @@ export async function runEvaluationChain(
       notRun: stages.filter((stage) => stage.status === "not-run").length,
     },
     usage: { status: "unknown", total: null, reserve: "retain" },
-    ...(stageUsage ? { stageUsage: stageUsage.summarize(stages) } : {}),
+    ...(stageUsage ? { stageUsage: stageUsage.summarize(stages, Boolean(tidy)) } : {}),
     completedAt: new Date().toISOString(),
   }
   await writeFile(path.join(input.root, "result.json"), JSON.stringify(result, null, 2), { flag: "wx" })

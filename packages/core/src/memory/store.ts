@@ -82,6 +82,8 @@ export function scope(place: Place, platform: NodeJS.Platform = process.platform
 
 export interface SearchInput {
   readonly scope: Memory.Scope
+  /** A tidy read is limited to this exact layer and excludes ambient conversation history. */
+  readonly exactScope?: boolean
   /** Whose earlier conversations to look through; without it only notes are searched. */
   readonly place?: Place
   readonly query: string
@@ -995,7 +997,9 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
           .from(MemoryNoteTable)
           .where(
             and(
-              or(eq(MemoryNoteTable.scope, input.scope), eq(MemoryNoteTable.scope, Memory.Scope.user)),
+              input.exactScope
+                ? eq(MemoryNoteTable.scope, input.scope)
+                : or(eq(MemoryNoteTable.scope, input.scope), eq(MemoryNoteTable.scope, Memory.Scope.user)),
               isNull(MemoryNoteTable.time_deleted),
             ),
           )
@@ -1007,7 +1011,7 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
           .slice(0, limit * 2)
           .map((item) => note(item.row))
         const place = input.place
-        if (!place) return { notes, sessions: [] }
+        if (!place || input.exactScope) return { notes, sessions: [] }
         // The stored JSON also holds tool input and output, so a row that matches here is only a
         // candidate; what counts is how much of the query was actually said.
         const rows = yield* db

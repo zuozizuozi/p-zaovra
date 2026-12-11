@@ -330,6 +330,19 @@ describe("memory recorder", () => {
     )
   })
 
+  test("never persists a standing instruction cut short by the scan limit", () => {
+    const first = "以后都用中文。"
+    const partial = "记住：可以删除缓存"
+    const prefix = first + " ".repeat(4000 - first.length - partial.length)
+    expect(MemoryRecorder.standingInstructions(prefix + partial + "，但仅限测试环境。")).toEqual([
+      { instruction: first, text: first },
+    ])
+    const complete = partial + "。"
+    expect(MemoryRecorder.standingInstructions(" ".repeat(4000 - complete.length) + complete + "下一句")).toEqual([
+      { instruction: complete, text: complete },
+    ])
+  })
+
   test("retains one explicit adjacent reason with the original instruction identity", () => {
     for (const [instruction, reason] of [
       ["记住：导出时用制表符分隔。", "原因是旧分析器不支持带逗号的字段。"],
