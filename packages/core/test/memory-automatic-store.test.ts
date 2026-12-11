@@ -1,6 +1,7 @@
 import { expect } from "bun:test"
 import { eq } from "drizzle-orm"
 import { DateTime, Effect } from "effect"
+import { TestClock } from "effect/testing"
 import { BackgroundJob } from "../src/background-job"
 import { Database } from "../src/database/database"
 import { AppNodeBuilder } from "../src/effect/app-node-builder"
@@ -83,6 +84,7 @@ const host = Effect.gen(function* () {
     })
   const turn = (sessionID: SessionSchema.ID, user = true) =>
     Effect.gen(function* () {
+      yield* TestClock.adjust("1 millis")
       const timestamp = yield* DateTime.now
       if (user)
         yield* events.publish(SessionEvent.Prompted, {
@@ -231,6 +233,26 @@ it.effect("automatic consent is off by default; stale confirmations cannot re-en
     expect((yield* h.confirm(confirmation)).preference.enabled).toBe(false)
     expect((yield* h.confirm({ ...confirmation, tokens: 201 }).pipe(Effect.flip)).reason).toBe("conflict")
     expect((yield* h.confirm({ ...confirmation, requestID: "new" }).pipe(Effect.flip)).reason).toBe("conflict")
+  }),
+)
+
+it.effect("consent and its replacement exclude old turns even after assistant-only maintenance", () =>
+  Effect.gen(function* () {
+    const h = yield* host
+    const source = yield* h.create()
+    yield* h.turn(source)
+    yield* TestClock.adjust("1 millis")
+    yield* h.confirm(confirmation)
+    expect(yield* h.claim()).toBeUndefined()
+    yield* h.turn(source, false)
+    expect(yield* h.claim()).toBeUndefined()
+    yield* h.turn(source)
+    yield* h.confirm({ ...confirmation, requestID: "renewed", expected: confirmation.requestID })
+    expect(yield* h.claim("renewed")).toBeUndefined()
+    yield* h.turn(source)
+    yield* h.confirm({ ...confirmation, requestID: "renewed", expected: confirmation.requestID })
+    expect((yield* h.claim("renewed"))?.state).toBe("active")
+    expect(yield* h.claim("renewed")).toBeUndefined()
   }),
 )
 

@@ -38,6 +38,7 @@ export const dict = {
   "settings.memory.task.resumeDay": "The daily limit renews after {{day}} (UTC). Continue this task after it renews.",
   "settings.memory.task.resumeLimit": "New total token limit for this task (includes tokens already used)",
   "settings.memory.task.confirmResume": "Approve new limit and continue",
+  "settings.memory.task.restartRequired": "Resume approval already used. Cancel this task and confirm a new one.",
   "settings.memory.task.pausedUnknown": "Paused while usage is unconfirmed",
   "settings.memory.task.stop": "Cancel task",
   "session.revert.planChanged":

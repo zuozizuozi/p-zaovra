@@ -113,6 +113,15 @@ for (const scenario of ["complete", "yield", "disable", "brief-background", "mis
         expect(binding).toBeDefined()
         yield* MemoryTidyCount.remember(database.db, directory, binding!, true)
         yield* automatic.confirm(directory, { requestID: "consent", model, tokens: 200, dailyTokens: 1000 })
+        yield* TestClock.adjust("1 millis")
+        yield* events.publish(SessionEvent.Prompted, {
+          sessionID: source.id,
+          timestamp: yield* DateTime.now,
+          messageID: SessionMessage.ID.create(),
+          prompt: { text: "New work after consent" },
+          delivery: "steer",
+        })
+        yield* finish(source.id)
         if (scenario === "missing-config" || scenario === "empty-config") {
           state.memory = scenario === "missing-config" ? undefined : {}
           yield* automatic.tick

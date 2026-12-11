@@ -1,4 +1,5 @@
 export { LLMClient } from "./route/client"
+export { compatibleTools } from "./protocols/utils/tool-schema"
 export { Auth } from "./route/auth"
 export { Provider } from "./provider"
 export { isContextOverflow, isContextOverflowFailure, providerEventError } from "./provider-error"

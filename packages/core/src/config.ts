@@ -160,6 +160,17 @@ export class Directory extends Schema.Class<Directory>("Config.Directory")({
 export type Entry = Document | Directory
 
 export function latest<K extends keyof Info>(entries: readonly Entry[], key: K): Info[K] | undefined {
+  // The first directory marker closes the host's global configuration.
+  // Project files may narrow consent, but cannot undo an explicit global off.
+  if (key === "memory") {
+    const boundary = entries.findIndex((entry) => entry.type === "directory")
+    if (boundary > 0) {
+      const global = entries
+        .slice(0, boundary)
+        .findLast((entry): entry is Document => entry.type === "document" && entry.info.memory?.enabled !== undefined)
+      if (global?.info.memory?.enabled === false) return global.info[key]
+    }
+  }
   return entries
     .filter((entry): entry is Document => entry.type === "document")
     .findLast((entry) => entry.info[key] !== undefined)?.info[key]

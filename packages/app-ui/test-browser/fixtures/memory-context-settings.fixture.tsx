@@ -1,4 +1,5 @@
 import { afterEach, expect, mock, test } from "bun:test"
+import { mergeDeep } from "remeda"
 import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import { MemoryRouter, Route } from "@solidjs/router"
@@ -45,8 +46,10 @@ async function mount(
 ) {
   const [server, setServer] = createSignal("a")
   changeServer = setServer
+  const saved = new Map<string, typeof initial>()
   const endpoints = Object.fromEntries(
     ["a", "b"].map((name) => {
+      saved.set(name, initial)
       const [config, setConfig] = createSignal(initial)
       const client = createZaovraClient({
         baseUrl: `http://${name}.invalid`,
@@ -56,11 +59,14 @@ async function mount(
           if (request.method === "GET" && (path === "/api/memory" || path === "/api/memory/pages"))
             return Response.json({ data: [] })
           if (request.method === "PATCH" && path === "/global/config") {
-            const body = await request.json()
+            const body = (await request.json()) as typeof initial
             calls.push({ server: name, body })
             if (hold) await hold
             if (fail) return Response.json({ message: "save failed" }, { status: 503 })
-            return Response.json(body)
+            // Config.updateGlobal patches the latest file by leaf and returns the saved values.
+            const next = mergeDeep(saved.get(name)!, body)
+            saved.set(name, next)
+            return Response.json(next)
           }
           throw new Error("Unexpected fixture request: " + request.method + " " + path)
         },
@@ -103,6 +109,7 @@ async function mount(
     container,
   )
   await until(() => !!document.querySelector('[data-action="settings-memory-search"]'))
+  return saved
 }
 
 afterEach(() => {
@@ -115,26 +122,29 @@ afterEach(() => {
 })
 
 test("memory switches preserve independent settings and save through the real SDK", async () => {
-  await mount()
+  const saved = await mount()
   toggle("search").click()
   await until(() => calls.length === 1 && toggle("search").getAttribute("aria-checked") === "false")
-  expect(calls[0].body).toEqual({
+  expect(calls[0].body).toEqual({ memory: { taskSearch: false } })
+  expect(saved.get("a")).toEqual({
     memory: { enabled: true, taskSearch: false, index: { enabled: true, maxLines: 100, maxBytes: 8192 } },
   })
   toggle("index").click()
   await until(() => calls.length === 2 && toggle("index").getAttribute("aria-checked") === "false")
-  expect(calls[1].body).toEqual({
+  expect(calls[1].body).toEqual({ memory: { index: { enabled: false } } })
+  expect(saved.get("a")).toEqual({
     memory: { enabled: true, taskSearch: false, index: { enabled: false, maxLines: 100, maxBytes: 8192 } },
   })
   toggle("enabled").click()
   await until(() => calls.length === 3 && toggle("enabled").getAttribute("aria-checked") === "false")
-  expect(calls[2].body).toEqual({
+  expect(calls[2].body).toEqual({ memory: { enabled: false } })
+  expect(saved.get("a")).toEqual({
     memory: { enabled: false, taskSearch: false, index: { enabled: false, maxLines: 100, maxBytes: 8192 } },
   })
 })
 
 test("invalid index limits are not saved and valid changes preserve other values", async () => {
-  await mount()
+  const saved = await mount()
   const input = document.querySelector<HTMLInputElement>('input[aria-label="Lines"]')!
   input.value = "201"
   input.dispatchEvent(new Event("change", { bubbles: true }))
@@ -143,8 +153,25 @@ test("invalid index limits are not saved and valid changes preserve other values
   input.value = "120"
   input.dispatchEvent(new Event("change", { bubbles: true }))
   await until(() => calls.length === 1)
-  expect(calls[0].body).toEqual({
+  expect(calls[0].body).toEqual({ memory: { index: { maxLines: 120 } } })
+  expect(saved.get("a")).toEqual({
     memory: { enabled: true, taskSearch: true, index: { enabled: true, maxLines: 120, maxBytes: 8192 } },
+  })
+})
+
+test("an index edit from a stale panel cannot undo another window's opt-out", async () => {
+  const saved = await mount()
+  saved.set("a", {
+    memory: { enabled: false, taskSearch: false, index: { enabled: false, maxLines: 100, maxBytes: 4096 } },
+  })
+  expect(toggle("enabled").getAttribute("aria-checked")).toBe("true")
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="Lines"]')!
+  input.value = "80"
+  input.dispatchEvent(new Event("change", { bubbles: true }))
+  await until(() => calls.length === 1 && toggle("enabled").getAttribute("aria-checked") === "false")
+  expect(calls[0].body).toEqual({ memory: { index: { maxLines: 80 } } })
+  expect(saved.get("a")).toEqual({
+    memory: { enabled: false, taskSearch: false, index: { enabled: false, maxLines: 80, maxBytes: 4096 } },
   })
 })
 

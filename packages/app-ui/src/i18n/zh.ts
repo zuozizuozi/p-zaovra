@@ -41,6 +41,7 @@ export const dict = {
   "settings.memory.task.resumeDay": "每日额度在 {{day}}（UTC）结束后重置，届时可继续本任务。",
   "settings.memory.task.resumeLimit": "新的任务总 Token 限额（含已用量）",
   "settings.memory.task.confirmResume": "确认新额度并继续",
+  "settings.memory.task.restartRequired": "上次续做授权已使用。请取消这项任务，重新确认整理。",
   "settings.memory.task.pausedUnknown": "已暂停，仍有请求用量未确认",
   "settings.memory.task.stop": "取消任务",
   "session.revert.planChanged": "恢复计划已经变化，请重新点击“重置到此点”核对后再确认。",

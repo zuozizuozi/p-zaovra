@@ -79,9 +79,27 @@ const layer = Layer.effectDiscard(
           }),
           execute: (input, context) =>
             Effect.gen(function* () {
-              const found = yield* store.search({ scope, place, query: input.query, exclude: context.sessionID })
+              if (Config.latest(yield* config.entries(), "memory")?.enabled !== true)
+                return yield* new Tool.Failure({ message: "Memory is disabled." })
+              const { found, topics } = yield* MemoryTidyStore.readScoped(
+                tidy,
+                { sessionID: context.sessionID, directory: location.directory, project: scope },
+                (only) =>
+                  Effect.gen(function* () {
+                    const found = yield* store.search({
+                      scope: only ?? scope,
+                      exactScope: only !== undefined,
+                      place,
+                      query: input.query,
+                      exclude: context.sessionID,
+                    })
+                    const topics = only
+                      ? yield* pages.list(only)
+                      : [...(yield* pages.list(scope)), ...(yield* pages.list(Memory.Scope.user))]
+                    return { found, topics }
+                  }),
+              ).pipe(Effect.mapError(() => new Tool.Failure({ message: "Search requires the current tidy grant." })))
               const words = MemoryStore.terms(input.query)
-              const topics = [...(yield* pages.list(scope)), ...(yield* pages.list(Memory.Scope.user))]
               return {
                 pages: topics
                   .map((page) => ({
