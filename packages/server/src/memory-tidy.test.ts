@@ -266,6 +266,7 @@ test("memory task HTTP and generated client preserve confirmation, stop and scop
     for (const preserved of [edited, automatic]) {
       expect((await client.v2.memory.getPage({ id: preserved.id }, { throwOnError: true })).data.data).toEqual({
         ...preserved,
+        sources: [...preserved.sources],
         status: "stale",
       })
       await client.v2.memory.removePage({ id: preserved.id }, { throwOnError: true })

@@ -40,6 +40,7 @@ const items = [
 ]
 let client: ReturnType<typeof createZaovraClient>
 let localWrites = 0
+const configWrites: unknown[] = []
 mock.module("@/context/language", () => ({ useLanguage: () => language }))
 mock.module("@/context/local", () => ({
   useLocal: () => {
@@ -58,7 +59,10 @@ mock.module("@/context/models", () => ({
 mock.module("@/context/server-sdk", () => ({ useServerSDK: () => () => ({ scope: "tidy-test", client }) }))
 mock.module("@/context/server-sync", () => ({
   useServerSync: () => () => ({
-    data: { config: { memory: { enabled: true } } },
+    data: { config: { memory: { enabled: true, index: { enabled: true, maxBytes: 4096 } } } },
+    updateConfig: async (patch: unknown) => {
+      configWrites.push(patch)
+    },
     session: { lineage: { peek: () => undefined } },
   }),
 }))
@@ -97,6 +101,7 @@ async function mount(initial: MemoryTidyTask[] = [], preference: MemoryAutomatic
   automatic = preference
   calls.length = 0
   localWrites = 0
+  configWrites.length = 0
   client = createZaovraClient({
     baseUrl: "http://tidy.invalid",
     throwOnError: true,
@@ -514,6 +519,42 @@ test("reopening a paused task reads without spending and cancellation retains un
   await until(() => document.body.textContent?.includes("Cancelled") === true)
   expect(calls.map((call) => call.path)).toEqual(["/api/memory/tidy/tidy-existing/cancel"])
   expect(document.body.textContent).toContain("110 / 200000")
+})
+
+test("changing a limit does not resend a stale window's memory or index switches", async () => {
+  await mount()
+  const lines = document.querySelector<HTMLInputElement>('input[aria-label="Lines"]')!
+  lines.value = "80"
+  lines.dispatchEvent(new Event("change", { bubbles: true }))
+  await until(() => configWrites.length > 0)
+  expect(configWrites).toEqual([{ memory: { index: { maxLines: 80 } } }])
+})
+
+test("an interrupted run cannot reuse an already consumed checkpoint", async () => {
+  await mount([
+    {
+      id: "tidy-interrupted",
+      requestID: "admitted",
+      sessionID: "session-tidy",
+      layer: "project",
+      directory: "/tidy-project",
+      model: { id: "chat-b", providerID: "configured" },
+      tokens: 200,
+      resumedTokenLimit: 350,
+      dailyTokens: 1000,
+      state: "active",
+      executing: false,
+      usage: { known: 235, reserved: 0, charged: 235, unknown: 0 },
+      time: { created: 1, finished: null },
+    },
+  ])
+  await until(() => !!button("Cancel task"))
+  expect(document.body.textContent).toContain("Resume approval already used")
+  expect(button("Start / continue")).toBeUndefined()
+  expect(calls).toHaveLength(0)
+  button("Cancel task").click()
+  await until(() => document.body.textContent?.includes("Cancelled") === true)
+  expect(calls.map((call) => call.path)).toEqual(["/api/memory/tidy/tidy-interrupted/cancel"])
 })
 
 test("a single-run checkpoint needs explicit approval of a larger total", async () => {
