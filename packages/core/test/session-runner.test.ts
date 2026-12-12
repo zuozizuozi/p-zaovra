@@ -2485,6 +2485,53 @@ describe("S2 fixed recovery matrix", () => {
     }),
   )
 
+  it.effect("a returned local tool error followed by a lost response is not permission to repeat its effects", () =>
+    Effect.gen(function* () {
+      yield* setup
+      verificationEnabled = false
+      deliveryEnabled = false
+      const session = yield* SessionV2.Service
+      const registry = yield* ToolRegistry.Service
+      let writes = 0
+      yield* registry.register({
+        write_unconfirmed: Tool.make({
+          description: "did a write before returning malformed output",
+          input: Schema.Struct({}),
+          output: Schema.Struct({ acknowledged: Schema.Boolean }),
+          execute: () =>
+            Effect.sync(() => {
+              writes++
+              return { acknowledged: "unconfirmed" as unknown as boolean }
+            }),
+        }),
+      })
+      const call = (id: string) => [
+        LLMEvent.toolCall({ id, name: "write_unconfirmed", input: {} }),
+        LLMEvent.stepFinish({ index: 0, reason: "tool-calls" }),
+      ]
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Write only once" }), resume: false })
+      responses = [
+        call("write"),
+        new LLMError({
+          module: "fixed",
+          method: "read",
+          reason: new TransportReason({ message: "lost response", kind: "StreamReadError" }),
+        }),
+      ]
+      expect((yield* session.resume(sessionID).pipe(Effect.exit))._tag).toBe("Failure")
+      const interrupted = yield* session.outcome(sessionID)
+      responses = [
+        call("write-again"),
+        fragmentFixture("text", "finish", ["Inspect the unconfirmed write."]).completeEvents,
+      ]
+      yield* session.recover({ sessionID, messageID: interrupted.messageID!, action: "continue" })
+      const execution = yield* SessionExecution.Service
+      yield* execution.wait!(sessionID)
+      expect(writes).toBe(1)
+      expect(JSON.stringify(requests.at(-1)?.messages)).toContain("unknown effects")
+    }),
+  )
+
   it.effect("S2 blocks unknown local effects across explicit continue and new call IDs", () =>
     Effect.gen(function* () {
       yield* setup

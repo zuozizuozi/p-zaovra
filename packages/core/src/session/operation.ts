@@ -101,6 +101,7 @@ export const overlap = Effect.fn("SessionOperation.overlap")(function* (
 
   const running = new Map<string, { key?: string; source?: string }>()
   const completed = new Set<string>()
+  const uncertain = new Set<string>()
   for (const row of rows) {
     if (row.type !== progress) {
       const step = row.data as {
@@ -108,10 +109,15 @@ export const overlap = Effect.fn("SessionOperation.overlap")(function* (
         termination?: { source?: string }
         error?: { metadata?: { requestOutcome?: string } }
       }
-      if (step.termination?.source === "process-exit" || step.error?.metadata?.requestOutcome === "unknown")
+      if (step.termination?.source === "process-exit" || step.error?.metadata?.requestOutcome === "unknown") {
         for (const key of completed) result.reported.add(key)
+        for (const key of uncertain) result.keys.add(key)
+      }
       // Step.Failed can immediately follow a usage-only Step.Ended(error).
-      if (step.finish !== "tool-calls" && step.finish !== "error") completed.clear()
+      if (step.finish !== "tool-calls" && step.finish !== "error") {
+        completed.clear()
+        uncertain.clear()
+      }
       continue
     }
     const op = row.data.details as {
@@ -127,6 +133,9 @@ export const overlap = Effect.fn("SessionOperation.overlap")(function* (
     if (op.status === "settled") {
       const identity = key ?? op.fingerprint
       if (op.effects === "reported" && !op.rejected && identity) completed.add(identity)
+      // A local tool may have written successfully before output validation
+      // failed. Its error permits inspection, not replay across a lost turn.
+      if (op.effects === "uncertain" && !op.rejected && identity) uncertain.add(identity)
       running.delete(op.operationID)
     } else running.set(op.operationID, { key, source: op.sourceMessageID })
   }
