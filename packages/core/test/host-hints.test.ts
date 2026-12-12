@@ -29,6 +29,10 @@ for (const style of [undefined, "original", "short", "invalid"])
         if (language === undefined) delete process.env.ZAOVRA_EXPERIMENTAL_HOST_HINT_LANGUAGE
         if (language !== undefined) process.env.ZAOVRA_EXPERIMENTAL_HOST_HINT_LANGUAGE = language
         const actual = samples()
+        const failed = HostHints.unchangedTest(13)
+        expect(failed).toContain("13")
+        expect(failed).toContain(language === "zh" ? "测试失败" : "previous test failed")
+        expect(failed).toContain(language === "zh" ? "修复" : "repair")
         if (style !== "short" && language !== "zh") expect(actual).toEqual(original)
         for (const text of actual) expect(/[\u3400-\u9fff]/.test(text)).toBe(language === "zh")
         expect(actual[0].split("\n")[0]).toBe(original[0].split("\n")[0])

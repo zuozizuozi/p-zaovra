@@ -1601,13 +1601,12 @@ const layer = Layer.effect(
                         const uncertain = overlap.keys.has(localKey) || overlap.keys.has(fingerprint)
                         const reported =
                           !uncertain && (overlap.reported.has(localKey) || overlap.reported.has(fingerprint))
-                        const recheck =
-                          reported &&
-                          event.name === "bash" &&
-                          !rechecks.has(localKey) &&
-                          SessionOperation.recheck(durableHistory, event.input, location.directory)
-                        if (recheck) rechecks.add(localKey)
-                        if ((reported && !recheck) || uncertain)
+                        const priorTest =
+                          reported && event.name === "bash" && !rechecks.has(localKey)
+                            ? SessionOperation.failedTest(durableHistory, event.input, location.directory)
+                            : undefined
+                        if (priorTest?.changed) rechecks.add(localKey)
+                        if ((reported && !priorTest?.changed) || uncertain)
                           return {
                             inputRejected: true,
                             errorMetadata: {
@@ -1616,9 +1615,11 @@ const layer = Layer.effect(
                             },
                             result: {
                               type: "error" as const,
-                              value: reported
-                                ? "Tool not executed: this operation already returned a result before the interruption. Use the recorded output or inspect the current state. Ask the user for a new instruction if a repeat is necessary."
-                                : "Tool not executed: the same operation has unknown effects from before the interruption. Inspect the existing result, do not repeat the operation. Ask the user for a new instruction if a retry is necessary.",
+                              value: priorTest
+                                ? HostHints.unchangedTest(priorTest.exit)
+                                : reported
+                                  ? "Tool not executed: this operation already returned a result before the interruption. Use the recorded output or inspect the current state. Ask the user for a new instruction if a repeat is necessary."
+                                  : "Tool not executed: the same operation has unknown effects from before the interruption. Inspect the existing result, do not repeat the operation. Ask the user for a new instruction if a retry is necessary.",
                             },
                           }
                         const occurrence = operationCounts.get(fingerprint) ?? 0

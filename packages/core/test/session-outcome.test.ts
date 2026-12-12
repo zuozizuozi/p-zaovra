@@ -77,7 +77,16 @@ test("recovery only rechecks an observed failed project test after a local repai
   const edit = change("source.cjs")
   const failed = check(command)
   const allow = (messages: SessionMessage.Message[], extra: Record<string, unknown> = {}) =>
-    SessionOperation.recheck([prompt, ...messages], { command, ...extra }, directory)
+    SessionOperation.failedTest([prompt, ...messages], { command, ...extra }, directory)?.changed === true
+  expect(SessionOperation.failedTest([prompt, failed], { command }, directory)).toEqual({ changed: false, exit: 1 })
+  expect(SessionOperation.failedTest([prompt, failed, edit, check(command, 3)], { command }, directory)).toEqual({
+    changed: false,
+    exit: 3,
+  })
+  expect(SessionOperation.failedTest([prompt, check(command, 0)], { command }, directory)).toBeUndefined()
+  expect(
+    SessionOperation.failedTest([prompt, check(command, 1, { timeout: true })], { command }, directory),
+  ).toBeUndefined()
   const user = { ...prompt, id: SessionMessage.ID.make("msg_next") }
   expect(
     allow([failed, { ...user, text: SessionOutcome.RECOVERY_PROMPT }, edit], {

@@ -41,25 +41,25 @@ export function key(name: string, input: unknown, directory: string, fingerprint
 // A failed foreground test followed by a repair is stale evidence, even if
 // the provider connection was lost. Never let model-declared verification
 // alone exempt a command from the replay guard.
-export function recheck(history: readonly SessionMessage.Message[], input: unknown, directory: string) {
-  if (!input || typeof input !== "object" || !("command" in input) || typeof input.command !== "string") return false
+export function failedTest(history: readonly SessionMessage.Message[], input: unknown, directory: string) {
+  if (!input || typeof input !== "object" || !("command" in input) || typeof input.command !== "string") return
   const command = input.command.trim()
   const plain = (args: object) =>
     !("environment" in args) &&
     !("run_in_background" in args && args.run_in_background) &&
     !("verification_report" in args && args.verification_report) &&
     (!("workdir" in args) || (typeof args.workdir === "string" && path.resolve(directory, args.workdir) === directory))
-  if (!plain(input)) return false
+  if (!plain(input)) return
   // Only bare project test scripts or native test runners with plain local
   // paths. In particular this excludes shell expansion and runner flags.
   if (
     !/^(?:npm|pnpm|yarn|bun)(?: run)? test$/.test(command) &&
     !/^(?:node(?:\.exe)? --test|bun test)(?: (?:\.\/)?[\p{L}\p{N}_][\p{L}\p{N}_.\/-]*)*$/u.test(command)
   )
-    return false
-  if (command.includes("..")) return false
+    return
+  if (command.includes("..")) return
   const messages = SessionOutcome.acceptanceHistory(history)
-  let last = -1
+  let last: { index: number; exit: number } | undefined
   const assertions = new Set<string>()
   for (const [index, message] of messages.entries()) {
     if (message.type !== "assistant") continue
@@ -79,7 +79,7 @@ export function recheck(history: readonly SessionMessage.Message[], input: unkno
         state.structured.reason !== "non-zero-exit" ||
         state.structured.timeout
       )
-        return false
+        return
       const checks = SessionOutcome.toolChecks(part)
       const check = checks[0]
       const record = check?.executionRecord
@@ -97,18 +97,19 @@ export function recheck(history: readonly SessionMessage.Message[], input: unkno
         record.scope.command.trim() !== command ||
         record.scope.cwd !== directory
       )
-        return false
+        return
       for (const file of check.assertions ?? []) assertions.add(path.resolve(directory, file.path))
-      last = index
+      last = { index, exit: check.exit }
     }
   }
-  if (last < 0) return false
-  return SessionOutcome.deliveryFacts(messages.slice(last + 1)).changes.some((change) => {
+  if (!last) return
+  const changed = SessionOutcome.deliveryFacts(messages.slice(last.index + 1)).changes.some((change) => {
     if (change.source !== "tool" || !["added", "modified"].includes(change.status)) return false
     const file = path.resolve(directory, change.path)
     const local = path.relative(directory, file)
     return !!local && !local.startsWith("..") && !path.isAbsolute(local) && !assertions.has(file)
   })
+  return { changed, exit: last.exit }
 }
 
 export type Overlap = {

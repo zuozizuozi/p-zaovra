@@ -25,6 +25,15 @@ export function repair(remaining: number, missing: string, report: boolean) {
   )
 }
 
+export function unchangedTest(exit: number) {
+  return select(
+    `The previous test failed (exit code ${exit}). No new run occurred because no implementation change was recorded. Inspect the failed assertion, inputs and source. If a repair is requested, fix the implementation, preserve the original expectations and then request the same test again. Report the failure until a new run passes.`,
+    `The previous test failed (exit code ${exit}). No new run. Inspect the failure, repair the implementation if requested, then rerun the unchanged test. Report failure until it passes.`,
+    `上次测试失败，退出码 ${exit}。尚无实现变更记录，本次没有重跑。请核对失败的断言、输入和源代码。如果用户要求修复，请修正实现，保留原始测试期望，再申请运行同一测试。只有实际通过后才能报告成功。`,
+    `上次测试失败，退出码 ${exit}，本次未重跑。按任务要求检查断言、修复实现，再运行原测试。通过前请报告失败。`,
+  )
+}
+
 export function shellFailure(failures: number) {
   return select(
     `There have been ${failures} failed shell attempts without a successful inspection, edit or verification. Change approach: inspect the actual error, available commands and active shell, or write a script file. Do not repeat quoting variations. Tools remain available. ${failures >= 10 ? "Strong recovery reminder: inspect the environment and actual error before another attempt; state a concrete new hypothesis." : "Recovery reminder: choose a different approach."}`,
