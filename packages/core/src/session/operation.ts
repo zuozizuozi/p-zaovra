@@ -26,14 +26,21 @@ const progress = EventV2.versionedType(
 // executed command, script contents, or paths passed as data to the program.
 function commandIdentity(command: string, shell?: ShellIdentity.Identity["type"]) {
   const value = command.trim()
-  const node =
-    /^(node(?:\.exe)?)[ \t]+("?)([\p{L}\p{N}_.\\/][\p{L}\p{N}_.\\/-]*)\2((?:[ \t]+[\p{L}\p{N}_./-]+)*)$/u.exec(value)
-  if (!node) return /^[\p{L}\p{N}_ ./\t-]+$/u.test(value) ? value.replace(/[ \t]+/g, " ") : value
+  const plain = /^[\p{L}\p{N}_ ./\t-]+$/u.test(value) ? value.replace(/[ \t]+/g, " ") : value
+  const node = /^(node(?:\.exe)?)[ \t]+("[^"]+"|'[^']+'|[^\s'"]+)((?:[ \t]+[\p{L}\p{N}_./-]+)*)$/u.exec(value)
+  if (!node) return plain
+  const target = node[2]
+  // cmd treats single quotes as data. Without a shell identity stay conservative.
+  if (target.startsWith("'") && (!shell || shell === "cmd")) return value
+  const literal = /^["']/.test(target) ? target.slice(1, -1) : target
+  if (!/^[\p{L}\p{N}_.\\/][\p{L}\p{N}_.\\/ -]*$/u.test(literal) || literal.endsWith(" ")) return plain
   // A backslash may escape the next character in a POSIX shell.
-  if (node[3].includes("\\") && !(process.platform === "win32" && (shell === "powershell" || shell === "cmd")))
+  if (literal.includes("\\") && !(process.platform === "win32" && (shell === "powershell" || shell === "cmd")))
     return value
-  const file = node[3].replaceAll("\\", "/").replace(/^\.\/(?=[\p{L}\p{N}_])/u, "")
-  return node[1] + " " + file + node[4].replace(/[ \t]+/g, " ")
+  const file = literal.replaceAll("\\", "/").replace(/^(?:\.\/)+(?=[\p{L}\p{N}_])/u, "")
+  // The separator between arguments must never equal a space inside a path.
+  const entry = file.includes(" ") ? JSON.stringify(file) : file
+  return node[1] + " " + entry + node[3].replace(/[ \t]+/g, " ")
 }
 
 // Description, timeout and presentation differences do not acknowledge a

@@ -30,12 +30,24 @@ test("recovery recognizes the same command without conflating quoted values, scr
   expect(key("node\t./post.cjs")).toBe(key("node post.cjs"))
   expect(key('node  "./post.cjs"')).toBe(key("node post.cjs"))
   expect(key('node "post.cjs" --flag')).toBe(key("node post.cjs --flag"))
-  const native = (shell: "powershell" | "bash" | "cmd") =>
-    SessionOperation.identity("bash", { command: "node .\\post.cjs" }, directory, "wire", shell).localKey
+  const native = (shell: "powershell" | "bash" | "cmd" | "posix", command = "node .\\post.cjs") =>
+    SessionOperation.identity("bash", { command }, directory, "wire", shell).localKey
+  expect(key("node ././post.cjs")).toBe(key("node post.cjs"))
+  for (const shell of ["posix", "bash", "powershell"] as const) {
+    expect(native(shell, "node './post.cjs'")).toBe(key("node post.cjs"))
+    expect(native(shell, "node './模拟 订单.cjs'")).toBe(native(shell, 'node "模拟 订单.cjs"'))
+    expect(native(shell, "node 'ab cd'")).not.toBe(native(shell, "node ab cd"))
+    expect(native(shell, "node 'ab  cd'")).not.toBe(native(shell, 'node "ab cd"'))
+    expect(native(shell, "node './post.cjs' ./file")).not.toBe(native(shell, "node post.cjs file"))
+    expect(native(shell, "node '$env'")).not.toBe(native(shell, 'node "$env"'))
+  }
+  expect(native("cmd", "node './post.cjs'")).not.toBe(key("node post.cjs"))
+  expect(key("node './post.cjs'")).not.toBe(key("node post.cjs"))
   expect(native("bash")).not.toBe(key("node post.cjs"))
   if (process.platform === "win32") {
     expect(native("powershell")).toBe(key("node post.cjs"))
     expect(native("cmd")).toBe(key("node post.cjs"))
+    expect(native("powershell", "node '.\\模拟 订单.cjs'")).toBe(native("powershell", 'node "模拟 订单.cjs"'))
   }
   expect(key("node ./明细.cjs --once")).toBe(key("node 明细.cjs  --once"))
   expect(key("npm   run release")).toBe(key("npm run release"))
