@@ -150,6 +150,57 @@ it.live("K50 gives bounded candidate lines after an exact-match failure without 
 )
 
 describe("EditTool", () => {
+  it.live("does not report a mutation when native line endings cancel a replacement", () =>
+    Effect.acquireUseRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) =>
+        Effect.gen(function* () {
+          reset()
+          const target = path.join(tmp.path, "windows.txt")
+          const before = "\uFEFFfirst\r\nsecond\r\n"
+          yield* Effect.promise(() => fs.writeFile(target, before))
+          yield* withTool(tmp.path, (registry) =>
+            Effect.gen(function* () {
+              const result = yield* executeTool(
+                registry,
+                call({ path: "windows.txt", oldString: "first\r\nsecond", newString: "first\nsecond" }),
+              )
+              expect(result).toMatchObject({ type: "error", value: expect.stringContaining("No changes to apply:") })
+              expect(projectWrites()).toHaveLength(0)
+              expect(yield* Effect.promise(() => fs.readFile(target, "utf8"))).toBe(before)
+            }),
+          )
+        }),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    ),
+  )
+
+  test("shows a late change in a bounded preview without leaking unrelated file contents", () => {
+    const output: EditTool.Output = {
+      files: [
+        {
+          file: "module.cjs",
+          status: "modified",
+          additions: 1,
+          deletions: 1,
+          patch: "@@ -1 +1 @@\n unrelated context\n-old\n+new",
+        },
+      ],
+      replacements: 1,
+    }
+    for (const common of ["unchanged\n".repeat(90), "x".repeat(600)]) {
+      const preview = EditTool.toModelOutput(
+        output,
+        common + "before-value\n" + "later\n".repeat(80),
+        common + "after-value\n" + "later\n".repeat(80),
+      )
+      expect(preview).toContain("before-value")
+      expect(preview).toContain("after-value")
+      expect(preview).not.toContain("unrelated context")
+      expect(preview.length).toBeLessThan(1000)
+    }
+  })
+
   it.live("returns the formatted diff and reports formatter failures after a successful edit", () =>
     Effect.acquireUseRelease(
       Effect.promise(() => tmpdir()),

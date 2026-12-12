@@ -30,8 +30,12 @@ export const Input = Schema.Struct({
     description:
       "File path to edit. Relative paths resolve within the active Location. Absolute paths inside that Location are accepted; external absolute paths require external_directory approval.",
   }),
-  oldString: Schema.String.annotate({ description: "Exact text to replace" }),
-  newString: Schema.String.annotate({ description: "Replacement text, which must differ from oldString" }),
+  oldString: Schema.String.annotate({
+    description: "Smallest exact text to replace. Include enough context for a unique match unless using replaceAll.",
+  }),
+  newString: Schema.String.annotate({
+    description: "Must differ from oldString. Replace only that span without repeating imports or lines outside it.",
+  }),
   replaceAll: Schema.Boolean.pipe(Schema.optional).annotate({
     description: "Replace all exact occurrences of oldString (default false)",
   }),
@@ -88,11 +92,30 @@ const countOccurrences = (content: string, search: string) => {
   return count
 }
 
-const previewLines = (value: string, prefix: "+" | "-") => {
-  const lines = normalizeLineEndings(value).split("\n")
-  const shown = lines.slice(0, 6).map((line) => `${prefix}${line.length > 240 ? `${line.slice(0, 240)}...` : line}`)
-  if (lines.length > shown.length) shown.push(`${prefix}...`)
-  return shown
+// Keep the first actual difference visible, even in a long shared preamble
+// or minified line. Only show text supplied to the edit.
+function preview(before: string, after: string) {
+  const oldLines = normalizeLineEndings(before).split("\n")
+  const newLines = normalizeLineEndings(after).split("\n")
+  let row = 0
+  while (row < oldLines.length && oldLines[row] === newLines[row]) row++
+  const left = oldLines[row] ?? ""
+  const right = newLines[row] ?? ""
+  let column = 0
+  while (column < left.length && left[column] === right[column]) column++
+  const start = Math.max(0, row - 1)
+  const excerpt = (lines: string[], prefix: string) => {
+    const shown = lines.slice(start, start + 6).map((line, index) => {
+      const offset = start + index === row && column >= 200 ? column - 48 : 0
+      return (
+        prefix + (offset ? "..." : "") + line.slice(offset, offset + 240) + (line.length > offset + 240 ? "..." : "")
+      )
+    })
+    if (start) shown.unshift(prefix + "...")
+    if (lines.length > start + 6) shown.push(prefix + "...")
+    return shown
+  }
+  return [...excerpt(oldLines, "-"), ...excerpt(newLines, "+")]
 }
 
 function candidateLines(content: string, search: string) {
@@ -119,9 +142,7 @@ export const toModelOutput = (output: Output, oldString: string, newString: stri
     `Edited file successfully: ${output.files[0]?.file}`,
     `Replacements: ${output.replacements}`,
     "```diff",
-    ...(output.formatting
-      ? (output.files[0]?.patch ?? "").split("\n").slice(0, 20)
-      : [...previewLines(oldString, "-"), ...previewLines(newString, "+")]),
+    ...(output.formatting ? (output.files[0]?.patch ?? "").split("\n").slice(0, 20) : preview(oldString, newString)),
     "```",
     ...(output.formatting?.failed.length
       ? [
@@ -175,7 +196,11 @@ const layer = Layer.effectDiscard(
                 }
                 if (input.oldString === input.newString) {
                   return yield* new ToolFailure({
-                    message: "No changes to apply: oldString and newString are identical.",
+                    message:
+                      "No changes to apply: oldString and newString are identical." +
+                      (input.oldString.includes("\n")
+                        ? " Identify the specific expression that must change and send just its unique matching lines."
+                        : ""),
                   })
                 }
                 if (input.oldString === "") {
@@ -245,6 +270,10 @@ const layer = Layer.effectDiscard(
                   input.replaceAll === true
                     ? source.text.replaceAll(oldString, replacement)
                     : source.text.replace(oldString, replacement)
+                if (replaced === source.text)
+                  return yield* new ToolFailure({
+                    message: "No changes to apply: preserving the file's line endings leaves the text unchanged.",
+                  })
                 const result = yield* unableToEdit(
                   files.writeIfUnchanged({
                     sessionID: context.sessionID,
@@ -258,7 +287,9 @@ const layer = Layer.effectDiscard(
                 const diagnostics = yield* lsp.changed(result.target, context.sessionID)
                 return {
                   ...(result.backup?.reversible === false ? { backup: result.backup } : {}),
-                  ...(Object.keys(diagnostics.diagnostics).length || diagnostics.failed.length || diagnostics.pending?.length
+                  ...(Object.keys(diagnostics.diagnostics).length ||
+                  diagnostics.failed.length ||
+                  diagnostics.pending?.length
                     ? { lsp: diagnostics, target: result.target }
                     : {}),
                   files: [
