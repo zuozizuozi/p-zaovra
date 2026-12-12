@@ -10,11 +10,7 @@ import { DEFAULT_SERVER_URL_KEY } from "./store-keys"
 import { waitForServerHealth } from "./server-health"
 import { CHANNEL } from "./constants"
 import { createSidecarEnv, sidecarDirectory } from "./sidecar-env"
-
-type SidecarMessage =
-  | { type: "ready" }
-  | { type: "stopped" }
-  | { type: "error"; error: { message: string; stack?: string } }
+import { acceptsSidecarPort, type SidecarMessage } from "./sidecar-start"
 
 export type SidecarListener = { stop: () => Promise<void> }
 
@@ -98,7 +94,7 @@ export async function spawnLocalServer(
   child.stdout?.on("data", (chunk: Buffer) => options.onStdout?.(chunk.toString("utf8").trimEnd()))
   child.stderr?.on("data", (chunk: Buffer) => options.onStderr?.(chunk.toString("utf8").trimEnd()))
 
-  await new Promise<void>((resolve, reject) => {
+  const boundPort = await new Promise<number>((resolve, reject) => {
     let done = false
     let timeout: NodeJS.Timeout
 
@@ -112,20 +108,21 @@ export async function spawnLocalServer(
     const refreshTimeout = () => {
       clearTimeout(timeout)
       timeout = setTimeout(() => {
-        fail(new Error(`Sidecar did not become ready within ${SIDECAR_START_STALL_TIMEOUT}ms: ${sidecar}`))
+        fail(new Error(`Sidecar did not become ready within ${SIDECAR_START_STALL_TIMEOUT}ms`))
       }, SIDECAR_START_STALL_TIMEOUT)
     }
 
     const onMessage = (message: SidecarMessage) => {
       if (message.type === "ready") {
         if (done) return
+        if (!acceptsSidecarPort(port, message.port)) return fail(new Error("Invalid sidecar listener port"))
         done = true
         cleanup()
-        resolve()
+        resolve(message.port)
         return
       }
       if (message.type === "error") {
-        fail(Object.assign(new Error(message.error.message), { stack: message.error.stack }))
+        fail(new Error(message.message))
       }
     }
     const onExit = (code: number) => {
@@ -148,14 +145,14 @@ export async function spawnLocalServer(
       userDataPath: options.userDataPath,
     })
   }).catch((error) => {
+    options.onStderr?.(error.message)
     if (!exited) child.kill()
     throw error
   })
 
-  await waitForServerHealth(
-    (signal) => checkHealth(`http://${hostname}:${port}`, password, signal),
-    exit.promise,
-  ).catch((error) => {
+  const url = `http://${hostname}:${boundPort}`
+  await waitForServerHealth((signal) => checkHealth(url, password, signal), exit.promise).catch((error) => {
+    options.onStderr?.(error.message)
     if (!exited) child.kill()
     throw error
   })
@@ -163,6 +160,7 @@ export async function spawnLocalServer(
   let stopping: Promise<void> | undefined
 
   return {
+    url,
     listener: {
       stop: () => {
         if (stopping) return stopping
@@ -197,6 +195,7 @@ export async function checkHealth(url: string, password?: string | null, signal?
   try {
     const res = await fetch(healthUrl, {
       method: "GET",
+      redirect: "error",
       headers,
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(3000)]) : AbortSignal.timeout(3000),
     })

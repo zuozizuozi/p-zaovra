@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { mkdirSync, rmSync } from "node:fs"
 import * as http from "node:http"
-import { createServer } from "node:net"
 import { homedir, tmpdir } from "node:os"
 import { isAbsolute, join, relative } from "node:path"
 import { getCACertificates, setDefaultCACertificates } from "node:tls"
@@ -17,6 +16,7 @@ import { CHANNEL, DEEP_LINK_PROTOCOL } from "./constants"
 import { hasDeepLinkProtocol } from "@zaovra-ai/app/deep-link-protocol"
 import { registerIpcHandlers, sendDeepLinks, sendMenuCommand, sendLocalServerExit } from "./ipc"
 import { forwardInitializationFailure } from "./initialization"
+import { requestedSidecarPort } from "./sidecar-start"
 import { exportDebugLogs, initCrashReporter, initLogging, write as writeLog } from "./logging"
 import { parseMarkdown } from "./markdown"
 import { createMenu } from "./menu"
@@ -385,41 +385,19 @@ const main = Effect.gen(function* () {
     recordFatalRendererError: (error) => writeLog("renderer", "fatal renderer error", { ...error }, "error"),
   })
   registerWslIpcHandlers(wslServers)
-  const port = yield* Effect.gen(function* () {
-    const fromEnv = process.env.ZAOVRA_PORT
-    if (fromEnv) {
-      const parsed = Number.parseInt(fromEnv, 10)
-      if (!Number.isNaN(parsed)) return parsed
-    }
-
-    const res = yield* Deferred.make<number, unknown>()
-    const server = createServer()
-    server.on("error", (e) => Deferred.failSync(res, () => e))
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address()
-      if (typeof address !== "object" || !address) {
-        server.close()
-        Deferred.failSync(res, () => new Error("Failed to get port"))
-        return
-      }
-      const port = address.port
-      server.close(() => Effect.runSync(Deferred.succeed(res, port)))
-    })
-
-    return yield* Deferred.await(res)
-  })
   const hostname = "127.0.0.1"
-  const url = `http://${hostname}:${port}`
   const password = randomUUID()
 
   const loadingTask = yield* Effect.gen(function* () {
-    logger.log("sidecar connection started", { url })
+    // Only the backend binds the port. Closing a temporary listener here
+    // would allow another process to reuse the address during startup.
+    const port = requestedSidecarPort(process.env.ZAOVRA_PORT)
 
     ensureLoopbackNoProxy()
     useEnvProxy()
 
-    logger.log("spawning sidecar", { url })
-    const { listener } = yield* Effect.promise(() =>
+    logger.log("spawning sidecar", { hostname, port })
+    const { listener, url } = yield* Effect.promise(() =>
       spawnLocalServer(hostname, port, password, {
         userDataPath: app.getPath("userData"),
         onStdout: (message) => writeLog("server", "stdout", { message }),

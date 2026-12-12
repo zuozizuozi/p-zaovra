@@ -1,5 +1,6 @@
 import * as http from "node:http"
 import * as tls from "node:tls"
+import { sidecarFailure, type SidecarMessage, type SidecarStage } from "./sidecar-start"
 
 type NodeHttpWithEnvProxy = typeof http & {
   setGlobalProxyFromEnv: () => void
@@ -21,17 +22,13 @@ type StartCommand = {
 type StopCommand = { type: "stop" }
 type SidecarCommand = StartCommand | StopCommand
 
-type SidecarMessage =
-  | { type: "ready" }
-  | { type: "stopped" }
-  | { type: "error"; error: { message: string; stack?: string } }
-
 type ParentPort = {
   postMessage(message: SidecarMessage): void
   on(event: "message", listener: (event: { data: unknown }) => void): void
 }
 
 type Listener = {
+  port: number
   stop(close?: boolean): void | Promise<void>
 }
 
@@ -49,23 +46,27 @@ parentPort.on("message", (event) => {
 })
 
 async function start(command: StartCommand) {
+  let stage: SidecarStage = "prepare"
   try {
     prepareSidecarEnv(command.password, command.userDataPath)
     ensureLoopbackNoProxy()
     useSystemCertificates()
     useEnvProxy()
+    stage = "load"
     const { Server } = await import("virtual:zaovra-server")
 
+    stage = "listen"
     listener = await Server.listen({
       port: command.port,
+      ephemeralPort: true,
       hostname: command.hostname,
       username: "zaovra",
       password: command.password,
       cors: ["oc://renderer"],
     })
-    parentPort.postMessage({ type: "ready" })
+    parentPort.postMessage({ type: "ready", port: listener.port })
   } catch (error) {
-    parentPort.postMessage({ type: "error", error: serializeError(error) })
+    parentPort.postMessage({ type: "error", message: sidecarFailure(stage, error) })
     setImmediate(() => process.exit(1))
   }
 }
@@ -143,11 +144,6 @@ function parseCommand(value: unknown): SidecarCommand | undefined {
     password: command.password,
     userDataPath: command.userDataPath,
   }
-}
-
-function serializeError(error: unknown) {
-  if (error instanceof Error) return { message: error.message, stack: error.stack }
-  return { message: String(error) }
 }
 
 function getParentPort() {

@@ -358,6 +358,27 @@ describe("HttpApi Server.listen", () => {
     }
   })
 
+  test("desktop port 0 binds directly and returns the live address for each listener", async () => {
+    const options = { hostname: "127.0.0.1", port: 0, ephemeralPort: true }
+    const first = await Server.listen(options)
+    try {
+      expect(first.port).toBeGreaterThan(0)
+      expect(first.port).not.toBe(4096)
+      expect(first.url.port).toBe(String(first.port))
+      const second = await Server.listen(options)
+      try {
+        expect(second.port).toBeGreaterThan(0)
+        expect(second.port).not.toBe(first.port)
+        expect(second.url.port).toBe(String(second.port))
+        await expect(Server.listen({ ...options, port: first.port })).rejects.toBeDefined()
+      } finally {
+        await stop(second, "cleaning up second ephemeral listener")
+      }
+    } finally {
+      await stop(first, "cleaning up first ephemeral listener")
+    }
+  })
+
   test("port 0 prefers 4096 when free", async () => {
     if (!(await isPortFree(4096))) return
     const listener = await startListener()
