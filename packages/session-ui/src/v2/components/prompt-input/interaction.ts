@@ -3,6 +3,7 @@ import { createStore, reconcile } from "solid-js/store"
 import { useFilteredList } from "@zaovra-ai/ui/hooks"
 import { createPromptInputV2Attachments, type PromptInputV2AttachmentConfig } from "./attachments"
 import { createPromptInputV2Store, type PromptInputV2StoreInput } from "./store"
+import { editorCursor } from "./editor-content"
 import type {
   PromptInputV2Attachment,
   PromptInputV2Comment,
@@ -455,15 +456,6 @@ function clonePrompt(prompt: PromptInputV2PersistedState["prompt"]): PromptInput
 
 function promptLength(prompt: PromptInputV2PersistedState["prompt"]) {
   return prompt.reduce((length, part) => length + ("content" in part ? part.content.length : 0), 0)
-}
-
-function editorCursor(editor: HTMLElement) {
-  const selection = window.getSelection()
-  if (!selection?.rangeCount || !editor.contains(selection.anchorNode)) return editor.textContent?.length ?? 0
-  const range = selection.getRangeAt(0).cloneRange()
-  range.selectNodeContents(editor)
-  range.setEnd(selection.anchorNode!, selection.anchorOffset)
-  return range.toString().length
 }
 
 function setEditorCursor(editor: HTMLElement | undefined, cursor: number) {

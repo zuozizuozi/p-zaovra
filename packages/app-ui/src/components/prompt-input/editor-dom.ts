@@ -1,3 +1,7 @@
+import { visitEditorContent } from "@zaovra-ai/session-ui/v2/prompt-input/editor-content"
+
+export { visitEditorContent }
+
 const MAX_BREAKS = 200
 
 export function createTextFragment(content: string): DocumentFragment {
@@ -30,30 +34,6 @@ export function createTextFragment(content: string): DocumentFragment {
 export function getNodeLength(node: Node): number {
   if (node.nodeType === Node.ELEMENT_NODE && (node as HTMLElement).tagName === "BR") return 1
   return (node.textContent ?? "").replace(/\u200B/g, "").length
-}
-
-// Chromium can paste a bare first line followed by DIVs. A lone BR inside
-// an empty line is its placeholder. Use identical boundaries for caret
-// offsets and the prompt sent to the server, including around file pills.
-export function visitEditorContent(node: Node, visit: (item: Node | "\n") => void) {
-  if (node.nodeType === Node.TEXT_NODE) return visit(node)
-  if (node.nodeType === Node.ELEMENT_NODE) {
-    const el = node as HTMLElement
-    if (el.tagName === "BR") return visit("\n")
-    if (el.dataset.type === "file" || el.dataset.type === "agent") return visit(el)
-  }
-  let seen = false
-  let previousBlock = false
-  for (let child = node.firstChild; child; child = child.nextSibling) {
-    if (child.nodeType !== Node.ELEMENT_NODE && child.nodeType !== Node.TEXT_NODE) continue
-    if (child.nodeType === Node.TEXT_NODE && !child.textContent) continue
-    const block = child.nodeName === "DIV" || child.nodeName === "P"
-    if (seen && (previousBlock || block)) visit("\n")
-    seen = true
-    previousBlock = block
-    if (block && child.childNodes.length === 1 && child.firstChild?.nodeName === "BR") continue
-    visitEditorContent(child, visit)
-  }
 }
 
 export function getTextLength(node: Node): number {
