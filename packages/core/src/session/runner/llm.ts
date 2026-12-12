@@ -741,6 +741,7 @@ const layer = Layer.effect(
       let stopQueuedTools = false
       let needsContinuation = false
       const operationCounts = new Map<string, number>()
+      const rechecks = new Set<string>()
       const activeOperations = new Map<
         string,
         {
@@ -1599,7 +1600,13 @@ const layer = Layer.effect(
                         const uncertain = overlap.keys.has(localKey) || overlap.keys.has(fingerprint)
                         const reported =
                           !uncertain && (overlap.reported.has(localKey) || overlap.reported.has(fingerprint))
-                        if (reported || uncertain)
+                        const recheck =
+                          reported &&
+                          event.name === "bash" &&
+                          !rechecks.has(localKey) &&
+                          SessionOperation.recheck(durableHistory, event.input, location.directory)
+                        if (recheck) rechecks.add(localKey)
+                        if ((reported && !recheck) || uncertain)
                           return {
                             inputRejected: true,
                             errorMetadata: {

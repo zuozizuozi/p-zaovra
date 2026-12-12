@@ -9,6 +9,7 @@ import { EventV2 } from "../event"
 import { EventTable } from "../event/sql"
 import { SessionEvent } from "./event"
 import { SessionMessage } from "./message"
+import { SessionOutcome } from "./outcome"
 import type { SessionSchema } from "./schema"
 import { SessionInputTable } from "./sql"
 
@@ -34,6 +35,79 @@ export function key(name: string, input: unknown, directory: string, fingerprint
   return createHash("sha256")
     .update(JSON.stringify([name, process.platform === "win32" ? cwd.toLowerCase() : cwd, input.command.trim()]))
     .digest("hex")
+}
+
+// A failed foreground test followed by a repair is stale evidence, even if
+// the provider connection was lost. Never let model-declared verification
+// alone exempt a command from the replay guard.
+export function recheck(history: readonly SessionMessage.Message[], input: unknown, directory: string) {
+  if (!input || typeof input !== "object" || !("command" in input) || typeof input.command !== "string") return false
+  const command = input.command.trim()
+  const plain = (args: object) =>
+    !("environment" in args) &&
+    !("run_in_background" in args && args.run_in_background) &&
+    !("verification_report" in args && args.verification_report) &&
+    (!("workdir" in args) || (typeof args.workdir === "string" && path.resolve(directory, args.workdir) === directory))
+  if (!plain(input)) return false
+  // Only bare project test scripts or native test runners with plain local
+  // paths. In particular this excludes shell expansion and runner flags.
+  if (
+    !/^(?:npm|pnpm|yarn|bun)(?: run)? test$/.test(command) &&
+    !/^(?:node(?:\.exe)? --test|bun test)(?: (?:\.\/)?[\p{L}\p{N}_][\p{L}\p{N}_.\/-]*)*$/u.test(command)
+  )
+    return false
+  if (command.includes("..")) return false
+  const messages = SessionOutcome.acceptanceHistory(history)
+  let last = -1
+  const assertions = new Set<string>()
+  for (const [index, message] of messages.entries()) {
+    if (message.type !== "assistant") continue
+    for (const part of message.content) {
+      if (part.type !== "tool" || part.name !== "bash" || part.provider?.executed) continue
+      const state = part.state
+      if (
+        state.status === "pending" ||
+        typeof state.input.command !== "string" ||
+        state.input.command.trim() !== command
+      )
+        continue
+      if (state.status === "error" && state.error.metadata?.reason === "reported-operation") continue
+      if (
+        state.status !== "completed" ||
+        !plain(state.input) ||
+        state.structured.reason !== "non-zero-exit" ||
+        state.structured.timeout
+      )
+        return false
+      const checks = SessionOutcome.toolChecks(part)
+      const check = checks[0]
+      const record = check?.executionRecord
+      if (
+        checks.length !== 1 ||
+        !record ||
+        check.kind !== "test" ||
+        check.execution ||
+        check.exit <= 0 ||
+        record.originCallID !== part.id ||
+        record.completed === undefined ||
+        record.exit !== check.exit ||
+        state.structured.exit !== check.exit ||
+        record.scope.kind !== "test" ||
+        record.scope.command.trim() !== command ||
+        record.scope.cwd !== directory
+      )
+        return false
+      for (const file of check.assertions ?? []) assertions.add(path.resolve(directory, file.path))
+      last = index
+    }
+  }
+  if (last < 0) return false
+  return SessionOutcome.deliveryFacts(messages.slice(last + 1)).changes.some((change) => {
+    if (change.source !== "tool" || !["added", "modified"].includes(change.status)) return false
+    const file = path.resolve(directory, change.path)
+    const local = path.relative(directory, file)
+    return !!local && !local.startsWith("..") && !path.isAbsolute(local) && !assertions.has(file)
+  })
 }
 
 export type Overlap = {

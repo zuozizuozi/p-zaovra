@@ -6,6 +6,7 @@ import path from "node:path"
 import { ModelV2 } from "@zaovra-ai/core/model"
 import { ProviderV2 } from "@zaovra-ai/core/provider"
 import { SessionOutcome } from "@zaovra-ai/core/session/outcome"
+import { SessionOperation } from "../src/session/operation"
 import { SessionMessage } from "@zaovra-ai/core/session/message"
 import { SessionSchema } from "@zaovra-ai/core/session/schema"
 import { ExecutionContext } from "../src/session/execution-context"
@@ -20,6 +21,100 @@ const assistant: SessionMessage.Assistant = {
   metadata: { verificationEnabled: true },
   time: { created: DateTime.makeUnsafe(1), completed: DateTime.makeUnsafe(2) },
 }
+
+test("recovery only rechecks an observed failed project test after a local repair", () => {
+  const directory = path.resolve("example")
+  const command = "node --test suite.test.cjs"
+  const prompt: SessionMessage.User = {
+    id: SessionMessage.ID.make("msg_original"),
+    type: "user",
+    text: "Repair the module",
+    time: assistant.time,
+  }
+  const call = (
+    name: string,
+    input: Record<string, unknown>,
+    structured: Record<string, unknown>,
+  ): SessionMessage.Assistant => ({
+    ...assistant,
+    content: [
+      {
+        type: "tool",
+        name,
+        id: "operation",
+        time: assistant.time,
+        state: { status: "completed", input, structured, content: [] },
+      },
+    ],
+  })
+  const check = (cmd: string, exit = 1, extra: Record<string, unknown> = {}) =>
+    call(
+      "bash",
+      { command: cmd },
+      {
+        exit,
+        reason: exit ? "non-zero-exit" : undefined,
+        verification: {
+          kind: "test",
+          command: cmd,
+          callID: "operation",
+          exit,
+          assertions: [{ path: path.resolve(directory, "suite.test.cjs"), digest: "prior" }],
+          executionRecord: {
+            id: "test-run",
+            originCallID: "operation",
+            sequence: 1,
+            started: 31,
+            completed: 34,
+            exit,
+            scope: { cwd: directory, command: cmd, kind: "test", targets: [] },
+          },
+        },
+        ...extra,
+      },
+    )
+  const change = (file: string) => call("edit", { path: file }, { files: [{ file, status: "modified" }] })
+  const edit = change("source.cjs")
+  const failed = check(command)
+  const allow = (messages: SessionMessage.Message[], extra: Record<string, unknown> = {}) =>
+    SessionOperation.recheck([prompt, ...messages], { command, ...extra }, directory)
+  const user = { ...prompt, id: SessionMessage.ID.make("msg_next") }
+  expect(
+    allow([failed, { ...user, text: SessionOutcome.RECOVERY_PROMPT }, edit], {
+      description: "another id",
+      timeout: 100,
+    }),
+  ).toBe(true)
+  expect(allow([failed, { ...user, text: "A different task" }, edit])).toBe(false)
+  expect(allow([failed])).toBe(false)
+  expect(allow([failed, call("read", {}, {})])).toBe(false)
+  expect(allow([edit, failed])).toBe(false)
+  expect(allow([failed, edit, failed])).toBe(false)
+  expect(allow([failed, edit, failed, edit])).toBe(true)
+  expect(allow([check(command, 0), edit])).toBe(false)
+  expect(allow([check(command, 0), failed, edit])).toBe(false)
+  expect(allow([check(command, 1, { timeout: true }), edit])).toBe(false)
+  expect(allow([check(command, 1, { verification: undefined }), edit])).toBe(false)
+  expect(allow([failed, change("../other/source.cjs")])).toBe(false)
+  expect(allow([failed, change("suite.test.cjs")])).toBe(false)
+  expect(allow([failed, edit], { workdir: ".." })).toBe(false)
+  expect(allow([failed, edit], { run_in_background: true })).toBe(false)
+  expect(allow([failed, edit], { environment: {} })).toBe(false)
+  for (const cmd of [
+    "node execute.cjs",
+    "npm test && node execute.cjs",
+    "node --test $(node execute.cjs)",
+    "bun test ../other.ts",
+    "node --test --import=post.cjs",
+    "npm test; exit 1",
+    "node --test\r\ncommand",
+  ]) {
+    expect(allow([check(cmd), edit], { command: cmd, verification: "test" })).toBe(false)
+  }
+  for (const cmd of ["npm test", "bun test ./test/example.ts", "pnpm run test", "node --test"]) {
+    expect(allow([check(cmd), edit], { command: cmd })).toBe(true)
+  }
+})
 
 for (const continued of [false, true])
   test(`490 terminal job consumption survives later host observations and continuation ${continued}`, () => {
