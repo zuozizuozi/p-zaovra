@@ -8,6 +8,7 @@ import { Duplex, PassThrough } from "node:stream"
 import type { Readable, Writable } from "node:stream"
 import { scheduler } from "node:timers/promises"
 import launch from "cross-spawn"
+import { ownedShell } from "./process-tree-windows"
 
 export type Child = ChildProcess
 export type Output = { channel: "stdout" | "stderr"; data?: Buffer }
@@ -43,6 +44,7 @@ export class Tracker {
     readonly proc: Child,
     readonly closed: Promise<Result>,
     readonly all: () => Readable,
+    private readonly windowsJob = false,
   ) {}
   get pid() {
     return this.proc.pid!
@@ -53,7 +55,14 @@ export class Tracker {
       if (signal === "SIGKILL") this.force.abort()
       return this.stopping
     }
-    this.stopping = stopTree(this.proc, this.closed, signal, Math.max(0, grace), this.force.signal).then(
+    this.stopping = stopTree(
+      this.proc,
+      this.closed,
+      signal,
+      Math.max(0, grace),
+      this.force.signal,
+      this.windowsJob,
+    ).then(
       (result) => {
         this.report(result)
         owners.delete(this)
@@ -79,14 +88,15 @@ export function assertOpen() {
 /** One direct spawn, with readers and shutdown ownership registered before yielding. Never replay on error. */
 export function start(command: string, args: readonly string[], options: SpawnOptions) {
   assertOpen()
-  const proc = launch(command, [...args], { ...options, detached: process.platform !== "win32" })
+  const owned = process.platform === "win32" && !options.shell ? ownedShell(command, args) : undefined
+  const proc = launch(command, owned ?? [...args], { ...options, detached: process.platform !== "win32" })
   const output = retainOutput(proc, Array.isArray(options.stdio) ? options.stdio : [])
   const closed = new Promise<Result>((resolve, reject) => {
     proc.once("close", (code, signal) => resolve([code, signal]))
     proc.once("error", reject)
   })
   void closed.catch(() => {})
-  const owner = new Tracker(proc, closed, output.all)
+  const owner = new Tracker(proc, closed, output.all, !!owned)
   owners.add(owner)
   proc.once("close", () => {
     if (!owner.stopping) {
@@ -106,11 +116,19 @@ async function stopTree(
   signal: NodeJS.Signals,
   grace: number,
   force: AbortSignal,
+  windowsJob: boolean,
 ) {
   // The ChildProcess object is the authority. Never rediscover an exited root by numeric PID.
   const unobserved = { reason: "root exited before teardown snapshot", observedExited: 0 }
   if (proc.exitCode !== null || proc.signalCode !== null || !proc.pid) return unobserved
   if (process.platform === "win32") {
+    if (windowsJob) {
+      // Before assignment there is no user command yet. After assignment the
+      // last job handle closes with this exact shell, including during startup.
+      proc.kill("SIGKILL")
+      await deadline(closed, 5000)
+      return { reason: "task shell exited; job members not individually observed", observedExited: 1 }
+    }
     await command("taskkill.exe", ["/PID", String(proc.pid), "/T", "/F"]).catch((error) => {
       if (proc.exitCode === null && proc.signalCode === null) throw error
     })

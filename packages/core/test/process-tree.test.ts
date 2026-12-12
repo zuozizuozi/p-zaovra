@@ -134,6 +134,36 @@ test.skipIf(process.platform === "win32")(
   20000,
 )
 
+test.skipIf(process.platform !== "win32")(
+  "a Windows task shell ends its running command and detached leaf when its host dies abruptly",
+  async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "zaovra-shell-crash-"))
+    const host = spawn(process.execPath, [path.join(import.meta.dir, "fixture/tool-tree-cli.ts"), dir, "crash-shell"], {
+      stdio: "ignore",
+      windowsHide: true,
+    })
+    const exit = new Promise((resolve) => host.once("exit", resolve))
+    try {
+      expect((await ready(path.join(dir, "cli.json"))).pid).toBe(host.pid!)
+      const tool = await ready(path.join(dir, "tool.json"))
+      const leaf = await ready(path.join(dir, "leaf.json"))
+      expect(leaf.pid).toBe(tool.child!)
+      const ids = [tool.pid, leaf.pid]
+      expect(await Promise.all(ids.map(alive))).toEqual([true, true])
+      host.kill("SIGKILL")
+      await exit
+      const until = Date.now() + 5000
+      while (Date.now() < until && (await Promise.all(ids.map(alive))).some(Boolean)) await scheduler.wait(20)
+      expect(await Promise.all(ids.map(alive))).toEqual([false, false])
+    } finally {
+      if (host.exitCode === null && host.signalCode === null) host.kill("SIGKILL")
+      await exit
+      await rm(dir, { recursive: true, force: true })
+    }
+  },
+  20000,
+)
+
 test("shutdown waits for executor interruption and rejects new admission", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "zaovra-simple-shutdown-"))
   const cli = spawn(process.execPath, [path.join(import.meta.dir, "fixture/tool-tree-cli.ts"), dir, "shutdown"], {
