@@ -2174,6 +2174,42 @@ describe("S2 fixed recovery matrix", () => {
     }),
   )
 
+  it.effect("an already admitted steer cannot authorize another request after an unknown hosted action", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Submit a hosted change" }), resume: false })
+      const started = yield* Deferred.make<void>()
+      const failed = yield* Deferred.make<void>()
+      responseStream = Stream.make(
+        LLMEvent.toolCall({ id: "hosted-lost", name: "hosted-write", input: {}, providerExecuted: true }),
+      ).pipe(
+        Stream.concat(Stream.fromEffect(Deferred.succeed(started, undefined)).pipe(Stream.drain)),
+        Stream.concat(Stream.fromEffect(Deferred.await(failed)).pipe(Stream.drain)),
+        Stream.concat(
+          Stream.fail(
+            new LLMError({
+              module: "fixed",
+              method: "read",
+              reason: new TransportReason({ message: "dropped", kind: "StreamReadError" }),
+            }),
+          ),
+        ),
+      )
+      const first = yield* session.resume(sessionID).pipe(Effect.exit, Effect.forkChild)
+      yield* Deferred.await(started)
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Check the hosted result" }), resume: false })
+      yield* Deferred.succeed(failed, undefined)
+      expect((yield* Fiber.join(first))._tag).toBe("Failure")
+      responseStream = undefined
+      response = fragmentFixture("text", "unexpected", ["This request must be blocked."]).completeEvents
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(1)
+      expect((yield* session.outcome(sessionID)).state).toBe("stopped")
+      expect(JSON.stringify(yield* session.context(sessionID))).toContain("工具效果不确定")
+    }),
+  )
+
   it.effect("S2 preserves confirmed hosted item metadata after a stream interruption", () =>
     Effect.gen(function* () {
       yield* setup
@@ -2329,6 +2365,74 @@ describe("S2 fixed recovery matrix", () => {
     }),
   )
 
+  for (const delivery of ["steer", "queue"] as const) {
+    it.effect(`an already admitted ${delivery} cannot repeat an interrupted operation with a new call ID`, () =>
+      Effect.gen(function* () {
+        yield* setup
+        verificationEnabled = false
+        deliveryEnabled = false
+        const session = yield* SessionV2.Service
+        const registry = yield* ToolRegistry.Service
+        const writing = yield* Deferred.make<void>()
+        const cancel = yield* Deferred.make<void>()
+        const commands: string[] = []
+        yield* registry.register({
+          bash: Tool.make({
+            description: "test command with a lost acknowledgement",
+            input: Schema.Struct({ command: Schema.String, description: Schema.String, timeout: Schema.Number }),
+            output: Schema.Struct({}),
+            execute: (input) =>
+              Effect.gen(function* () {
+                commands.push(input.command)
+                if (commands.length === 1) {
+                  yield* Deferred.succeed(writing, undefined)
+                  yield* Deferred.await(cancel)
+                  return yield* Effect.die("lost acknowledgement")
+                }
+                return {}
+              }),
+          }),
+        })
+        const call = (id: string, command: string, timeout: number) => [
+          LLMEvent.toolCall({ id, name: "bash", input: { command, description: id, timeout } }),
+          LLMEvent.stepFinish({ index: 0, reason: "tool-calls" }),
+        ]
+        yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Post the order once" }), resume: false })
+        response = call("initial", "node post.cjs", 500)
+        const first = yield* session.resume(sessionID).pipe(Effect.exit, Effect.forkChild)
+        yield* Deferred.await(writing)
+        yield* session.prompt({
+          sessionID,
+          prompt: Prompt.make({ text: "Count the resulting records" }),
+          delivery,
+          resume: false,
+        })
+        yield* Deferred.succeed(cancel, undefined)
+        expect((yield* Fiber.join(first))._tag).toBe("Failure")
+        expect(commands).toEqual(["node post.cjs"])
+        responses = [
+          call("inspect", "node count.cjs", 1000),
+          call("different-id", "node post.cjs", 1000),
+          fragmentFixture("text", "verify", ["Checked without repeating the action."]).completeEvents,
+        ]
+        yield* session.resume(sessionID)
+        expect(commands).toEqual(["node post.cjs", "node count.cjs"])
+        expect(JSON.stringify(requests.at(-1)?.messages)).toContain("unknown effects")
+        // An actual new instruction after the failure may intentionally repeat the command.
+        yield* session.prompt({
+          sessionID,
+          prompt: Prompt.make({ text: "I verified the order was rejected. Resubmit now." }),
+          resume: false,
+        })
+        responses = [
+          call("confirmed", "node post.cjs", 1000),
+          fragmentFixture("text", "sent", ["Resubmitted."]).completeEvents,
+        ]
+        yield* session.resume(sessionID)
+        expect(commands).toEqual(["node post.cjs", "node count.cjs", "node post.cjs"])
+      }),
+    )
+  }
   it.effect("S2 blocks unknown local effects across explicit continue and new call IDs", () =>
     Effect.gen(function* () {
       yield* setup

@@ -102,6 +102,15 @@ import { makeLocationNode } from "../../effect/app-node"
 import { llmClient } from "../../effect/app-node-platform"
 import { and, desc, eq, gt, sql } from "drizzle-orm"
 import { SessionMessageTable } from "../sql"
+import { SessionOperation } from "../operation"
+
+type ToolCallAttempts = {
+  input?: string
+  result?: string
+  fingerprint?: string
+  count: number
+  overlap?: SessionOperation.Overlap
+}
 
 /**
  * Runs one durable coding-agent Session until it settles.
@@ -669,7 +678,7 @@ const layer = Layer.effect(
       sessionID: SessionSchema.ID,
       promotion: SessionInput.Delivery | undefined,
       step: number,
-      toolCallAttempts: { input?: string; result?: string; fingerprint?: string; count: number },
+      toolCallAttempts: ToolCallAttempts,
       contextWindow: SessionContextWindow.State,
       recoverOverflow?: typeof compaction.compactAfterOverflow,
       allowCompaction = true,
@@ -849,6 +858,9 @@ const layer = Layer.effect(
       }
       const durableHistory = yield* SessionOutcome.history(db, session.id)
       const operationSource = SessionOutcome.requested(durableHistory).sourceMessageID
+      if (!toolCallAttempts.overlap || toolCallAttempts.overlap.source !== operationSource)
+        toolCallAttempts.overlap = yield* SessionOperation.overlap(db, session.id, operationSource)
+      const overlap = toolCallAttempts.overlap
       const operationRows =
         currentStep <= 1 && !networkRecovery?.attempt
           ? yield* db
@@ -887,7 +899,10 @@ const layer = Layer.effect(
           context.slice(owner + 1).some((later) => later.type === "user")
         )
       }
-      if ([...operationStates.values()].some((state) => state.status !== "settled" && !acknowledged(state.callID))) {
+      if (
+        overlap.blocked ||
+        [...operationStates.values()].some((state) => state.status !== "settled" && !acknowledged(state.callID))
+      ) {
         const assistantMessageID = SessionMessage.ID.create()
         yield* events.publish(SessionEvent.Step.Started, {
           sessionID,
@@ -1269,13 +1284,22 @@ const layer = Layer.effect(
         status: "dispatched" | "settled" | "unknown",
         callID: string,
         effects: "reported" | "uncertain" = "uncertain",
+        localKey?: string,
       ) =>
         Effect.gen(function* () {
           yield* events.publish(SessionEvent.QualityProgress, {
             sessionID: session.id,
             timestamp: yield* DateTime.now,
             category: "operation",
-            details: { operationID, fingerprint, status, effects, callID, sourceMessageID: operationSource ?? null },
+            details: {
+              operationID,
+              fingerprint,
+              status,
+              effects,
+              callID,
+              sourceMessageID: operationSource ?? null,
+              ...(localKey ? { localKey } : {}),
+            },
           })
         })
       const windowEpoch = `${system.baselineSeq}/${entries.findLast((entry) => entry.message.type === "compaction")?.seq ?? 0}`
@@ -1566,6 +1590,17 @@ const layer = Layer.effect(
                         const fingerprint = createHash("sha256")
                           .update(SessionEfficiency.fingerprint(event.name, event.input))
                           .digest("hex")
+                        const localKey = SessionOperation.key(event.name, event.input, location.directory, fingerprint)
+                        if (overlap.keys.has(localKey))
+                          return {
+                            inputRejected: true,
+                            errorMetadata: { phase: "input", reason: "unconfirmed-operation" },
+                            result: {
+                              type: "error" as const,
+                              value:
+                                "Tool not executed: the same operation was interrupted with unknown effects while this input was waiting. Inspect the existing result, do not repeat the operation. Ask the user for a new instruction if a retry is necessary.",
+                            },
+                          }
                         const occurrence = operationCounts.get(fingerprint) ?? 0
                         operationCounts.set(fingerprint, occurrence + 1)
                         const key = fingerprint + ":" + occurrence
@@ -1586,7 +1621,7 @@ const layer = Layer.effect(
                         }
                         networkRecovery?.operations.set(key, operation)
                         activeOperations.set(event.id, { fingerprint, operation })
-                        yield* recordOperation(operation.id, fingerprint, "dispatched", event.id)
+                        yield* recordOperation(operation.id, fingerprint, "dispatched", event.id, "uncertain", localKey)
                         return yield* execute.pipe(
                           Effect.onExit((exit) =>
                             Effect.gen(function* () {
@@ -2565,7 +2600,7 @@ const layer = Layer.effect(
       sessionID: SessionSchema.ID,
       promotion: SessionInput.Delivery | undefined,
       step: number,
-      toolCallAttempts: { input?: string; result?: string; fingerprint?: string; count: number },
+      toolCallAttempts: ToolCallAttempts,
       contextWindow: SessionContextWindow.State,
       admissionRequired: boolean,
     ) => Effect.Effect<{ readonly needsContinuation: boolean; readonly step: number }, RunError>
@@ -2968,7 +3003,7 @@ const layer = Layer.effect(
         }).pipe(Effect.forkScoped)
       }
       yield* settleInterruptedTurn(input.sessionID)
-      const toolCallAttempts: { input?: string; result?: string; fingerprint?: string; count: number } = { count: 0 }
+      const toolCallAttempts: ToolCallAttempts = { count: 0 }
       const contextWindow = SessionContextWindow.make()
       let promotion: SessionInput.Delivery | undefined = hasSteer ? "steer" : hasQueue ? "queue" : undefined
       let shouldRun = input.force || hasSteer || hasQueue
