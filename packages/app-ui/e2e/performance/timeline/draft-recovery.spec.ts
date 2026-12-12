@@ -128,7 +128,7 @@ for (const change of ["finish", "switch"] as const) {
     const source = stressSessionHref(fixture.sourceID)
     await page.goto(source)
     const editor = page.locator('[data-component="prompt-input"]').first()
-    await expect(editor).toBeEditable()
+    await expect(editor).toHaveJSProperty("isContentEditable", true)
     await editor.fill("UNSENT_SOURCE_ONLY")
     const sent: string[] = []
     page.on("request", (request) => {
@@ -149,6 +149,8 @@ for (const change of ["finish", "switch"] as const) {
       await page.keyboard.press("Control+n")
       await requested
       await expect(editor).toHaveAttribute("aria-busy", "true")
+      await expect(editor).toHaveAttribute("aria-readonly", "true")
+      await expect(editor).toHaveJSProperty("isContentEditable", false)
       await expect(editor).not.toBeEditable()
       await editor.evaluate((element) => {
         const clipboardData = new DataTransfer()
@@ -173,6 +175,7 @@ for (const change of ["finish", "switch"] as const) {
     }
     const request = await requested
     await (await request.response())?.finished()
+    await expect(editor).toHaveJSProperty("isContentEditable", true)
     await expect(editor).toBeEditable()
     if (change === "switch") await expect(page).toHaveURL(new URL(stressSessionHref(fixture.targetID), page.url()).href)
     else await expect(page).toHaveURL(/\/new-session\?draftId=/)

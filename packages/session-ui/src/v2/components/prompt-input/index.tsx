@@ -176,6 +176,7 @@ export function PromptInputV2(props: PromptInputV2Props) {
             data-component="prompt-input"
             role="textbox"
             aria-busy={props.disabled || undefined}
+            aria-readonly={props.disabled || props.readOnly || undefined}
             aria-multiline="true"
             aria-label="Prompt"
             contenteditable={!props.disabled && !props.readOnly}

@@ -1515,6 +1515,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               aria-multiline="true"
               aria-label={placeholder()}
               aria-busy={navigation.composerPending() || undefined}
+              aria-readonly={navigation.composerPending() || undefined}
               contenteditable={!navigation.composerPending()}
               autocapitalize={store.mode === "normal" ? "sentences" : "off"}
               autocorrect={store.mode === "normal" ? "on" : "off"}
