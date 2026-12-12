@@ -21,7 +21,7 @@ export function fingerprint(tool: string, input: unknown) {
   )}`
 }
 
-function unchanged(part: SessionMessage.AssistantTool) {
+export function unchanged(part: SessionMessage.AssistantTool) {
   return (
     part.name === "edit" &&
     !part.provider?.executed &&

@@ -12,6 +12,7 @@ import { SessionEvent } from "./event"
 import { SessionMessage } from "./message"
 import { SessionOutcome } from "./outcome"
 import { SessionAttempt } from "./attempt"
+import { SessionEfficiency } from "./efficiency"
 import type { SessionSchema } from "./schema"
 import { SessionInputTable } from "./sql"
 
@@ -102,6 +103,32 @@ function failedCheck(part: SessionMessage.AssistantTool) {
   )
     return
   return { check, record }
+}
+
+// Alternating a failed test and an empty edit evades both consecutive-edit
+// and changed-file checks. Advise once, without blocking deliberate reruns.
+export function unappliedRepair(history: readonly SessionMessage.Message[]) {
+  let rejected = false
+  for (let i = history.length - 1; i >= 0; i--) {
+    const message = history[i]!
+    if (message.type === "user" || message.type === "compaction") return false
+    if (message.type !== "assistant") continue
+    for (let j = message.content.length - 1; j >= 0; j--) {
+      const part = message.content[j]!
+      if (part.type !== "tool") continue
+      if (!rejected) {
+        if (!SessionEfficiency.unchanged(part)) return false
+        rejected = true
+        continue
+      }
+      if (part.state.status === "completed" && !part.provider?.executed && ["read", "glob", "grep"].includes(part.name))
+        continue
+      if (!failedCheck(part)) return false
+      const last = history.findLastIndex((m) => m.type === "user" || m.type === "compaction")
+      return !history.slice(last + 1).some((m) => m.type === "synthetic" && m.text.startsWith("Unapplied repair:"))
+    }
+  }
+  return false
 }
 
 // A changed implementation can cycle through guesses without repeating a

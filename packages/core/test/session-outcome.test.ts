@@ -136,6 +136,43 @@ test("recovery only rechecks an observed failed project test after a local repai
     text: "Repair diagnosis: retain evidence.",
     time: assistant.time,
   }
+  const noop = (executed = false, different = false): SessionMessage.Assistant => ({
+    ...assistant,
+    content: [
+      {
+        type: "tool",
+        name: "edit",
+        id: "nochange",
+        time: assistant.time,
+        provider: { executed },
+        state: {
+          status: "error",
+          input: { path: "private.cjs", oldString: "private", newString: different ? "changed" : "private" },
+          content: [],
+          structured: {},
+          error: { type: "unknown", message: "No changes to apply: oldString and newString are identical." },
+        },
+      },
+    ],
+  })
+  const warning = { ...diagnosis, text: "Unapplied repair: keep original tests." }
+  expect(SessionOperation.unappliedRepair([prompt, failed, noop()])).toBe(true)
+  expect(SessionOperation.unappliedRepair([prompt, failed, call("read", {}, {}), noop()])).toBe(true)
+  for (const tail of [
+    [noop()],
+    [check(command, 0), noop()],
+    [check(command, 1, { timeout: true }), noop()],
+    [failed, edit, noop()],
+    [failed, noop(true)],
+    [failed, noop(false, true)],
+    [failed, prompt, noop()],
+    [failed, noop(), call("read", {}, {})],
+    [failed, noop(), warning, again, noop()],
+    [failed, noop(), edit],
+    [failed, noop(), noop()],
+  ])
+    expect(SessionOperation.unappliedRepair([prompt, ...tail])).toBe(false)
+  expect(SessionOperation.unappliedRepair([prompt, failed, noop(), warning, prompt, failed, noop()])).toBe(true)
   expect(SessionOperation.repeatedFailure([prompt, failed, edit, again])).toBe(true)
   expect(SessionOperation.repeatedFailure([prompt, failed, call("read", {}, {}), edit, again])).toBe(true)
   for (const sequence of [

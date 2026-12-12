@@ -830,20 +830,21 @@ const layer = Layer.effect(
       // step's snapshot unless the inspection appends a new observation.
       const initialEntries = yield* SessionHistory.entriesForRunner(db, session.id, system.baselineSeq)
       const initialMessages = initialEntries.map((entry) => entry.message)
-      const unchanged = SessionEfficiency.repeatedUnchangedEdit(initialMessages)
-      const repair = !unchanged && SessionOperation.repeatedFailure(initialMessages)
-      const repeated = unchanged || repair ? [] : SessionEfficiency.repeatedInspection(initialMessages)
-      const review = unchanged || repair || repeated.length > 0
+      const repair = SessionEfficiency.repeatedUnchangedEdit(initialMessages)
+        ? HostHints.unchangedEdit()
+        : SessionOperation.unappliedRepair(initialMessages)
+          ? HostHints.unappliedRepair()
+          : SessionOperation.repeatedFailure(initialMessages)
+            ? HostHints.repairDiagnosis()
+            : undefined
+      const repeated = repair ? [] : SessionEfficiency.repeatedInspection(initialMessages)
+      const review = repair || repeated.length > 0
       if (review) {
         yield* events.publish(SessionEvent.Synthetic, {
           sessionID: session.id,
           timestamp: yield* DateTime.now,
           messageID: SessionMessage.ID.create(),
-          text: unchanged
-            ? HostHints.unchangedEdit()
-            : repair
-              ? HostHints.repairDiagnosis()
-              : HostHints.repeatedInspection(JSON.stringify(repeated)),
+          text: repair ?? HostHints.repeatedInspection(JSON.stringify(repeated)),
         })
       }
       const entries = review
