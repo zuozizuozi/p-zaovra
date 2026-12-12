@@ -44,7 +44,10 @@ export function toolFailureMessage(input: {
     /\b(?:permission denied|access denied|EACCES|EPERM)\b/i.test(input.error)
   const uncertain =
     input.metadata?.reason === "output-unconfirmed" ||
+    input.metadata?.reason === "unconfirmed-operation" ||
     /\bOutcome may have occurred\b|\bpartial\b|\btimeout\b|\btimed out\b/i.test(input.error)
+  if (input.metadata?.reason === "reported-operation")
+    return { key: "ui.toolErrorCard.reportedAction", target, critical: false }
   const kind = uncertain
     ? "uncertainAction"
     : missing

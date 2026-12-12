@@ -1,4 +1,5 @@
 import type { AssistantMessage, Message, Part, SessionStatus, UserMessage } from "@zaovra-ai/sdk/v2"
+import { SessionRequest } from "@zaovra-ai/schema/session-request"
 import { createMemo, mapArray, type Accessor } from "solid-js"
 import { reuseTimelineRows } from "./row-reconciliation"
 import { Timeline, TimelineRow } from "./rows"
@@ -31,6 +32,12 @@ function checkFailure(part: Part) {
       typeof report.exit === "number" &&
       report.exit !== 0,
   )
+}
+
+// An explicit continuation can retain the previous verification even if
+// the new answer only reads files or a duplicate command was blocked.
+function continuesTask(part: Part) {
+  return part.type === "text" && !part.synthetic && SessionRequest.continuationText(part.text) !== undefined
 }
 
 export function createTimelineProjection(input: {
@@ -199,9 +206,10 @@ export function createTimelineProjection(input: {
             (last.time.completed === undefined ||
               last.finish === "tool-calls" ||
               (last.finish === "stop" &&
-                assistantMessagesByTurn()
-                  .get(owner)
-                  ?.some((message) => input.parts(message.id).some(checkFailure))))) ||
+                (input.parts(last.parentID).some(continuesTask) ||
+                  assistantMessagesByTurn()
+                    .get(owner)
+                    ?.some((message) => input.parts(message.id).some(checkFailure)))))) ||
             (last.time.completed !== undefined &&
               (last.error || (last.finish && last.finish !== "stop" && last.finish !== "tool-calls"))))
         )

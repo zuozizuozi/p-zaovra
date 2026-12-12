@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
+import { SessionRequest } from "@zaovra-ai/schema/session-request"
 import {
   assistantMessage,
   assistantID,
@@ -9,6 +10,7 @@ import {
   toolPart,
   userID,
   userMessage,
+  userText,
 } from "./fixture"
 
 const errors = new WeakMap<Page, string[]>()
@@ -266,6 +268,57 @@ test("a passing claim cannot hide a failed check, and continuing the repair is e
   })
   await expect(card.getByRole("button", { name: "Continue requested", exact: true })).toBeDisabled()
   expect(calls).toEqual([{ messageID: assistantID, action: "continue" }])
+})
+
+test("a repair without a new test still shows the preceding failed check at the current answer", async ({ page }) => {
+  const check = { kind: "test", callID: "previous", command: "node --test ledger.test.cjs", exit: 1 }
+  const assistant = assistantMessage([
+    toolPart(
+      "prt_repeat",
+      "bash",
+      "error",
+      { command: check.command },
+      {
+        metadata: { phase: "input", reason: "reported-operation" },
+        error: "Tool not executed: this operation already returned a result.",
+      },
+    ),
+    textPart("prt_claim", "All tests passed."),
+  ])
+  await setupTimeline(page, {
+    messages: [
+      userMessage([userText(SessionRequest.REPAIR_PROMPT)]),
+      { ...assistant, info: { ...assistant.info, finish: "stop" } },
+    ],
+  })
+  const calls: unknown[] = []
+  await page.route(`**/api/session/${sessionID}/outcome*`, (route) =>
+    route.fulfill({
+      json: {
+        data: {
+          state: "completed",
+          runtime: "completed",
+          verification: "failed",
+          outcomeUnknown: false,
+          messageID: assistantID,
+          missing: [],
+          checks: [check],
+        },
+      },
+    }),
+  )
+  await page.route(`**/api/session/${sessionID}/recover*`, async (route) => {
+    calls.push(route.request().postDataJSON())
+    await route.fulfill({ json: { data: {} } })
+  })
+  await page.reload()
+  const card = page.locator('[data-component="session-recovery"]')
+  await expect(card.getByRole("alert")).toContainText("Verification failed")
+  await expect(card.locator("code")).toHaveText(check.command)
+  await expect(page.getByText(/It was not repeated/)).toBeVisible()
+  expect(calls).toEqual([])
+  await card.getByRole("button", { name: "Continue repair", exact: true }).click()
+  await expect.poll(() => calls).toEqual([{ messageID: assistantID, action: "continue" }])
 })
 
 test("unavailable budget never offers a blind continue", async ({ page }) => {

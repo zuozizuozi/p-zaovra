@@ -4,6 +4,8 @@ export const dict: Record<string, string> = {
   "ui.reasoning.completed": "Thought process",
   "ui.toolErrorCard.readAction": "Could not read {{target}}. Check access or tell me which file to use instead.",
   "ui.toolErrorCard.commandAction": "The command did not succeed. Expand the result, fix the cause, then retry.",
+  "ui.toolErrorCard.reportedAction":
+    "This operation already returned a result before the interruption. It was not repeated. Check the earlier output.",
   "ui.toolRecovery.exploratory": "{{count}} failed attempts · original record",
   "ui.toolErrorCard.missingAction":
     "Could not find {{target}}. The task is unfinished. Provide the file or tell me which file to use instead.",
