@@ -554,6 +554,7 @@ export const dict = {
   "session.recovery.staleCheck": "The recorded checks could not be matched to the current files.",
   "session.recovery.coverageGap":
     "All check commands exited with code 0. Evidence is missing for {{count}} of the requirements.",
+  "session.recovery.viewRequirements": "View unverified requirements",
   "session.recovery.checkNotRun": "Check did not run",
   "session.recovery.workdirHint":
     "The working directory was invalid. Continuing sends a new model request to correct it and run the check.",

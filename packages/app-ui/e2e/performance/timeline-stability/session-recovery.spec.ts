@@ -270,7 +270,16 @@ test("a passing claim cannot hide a failed check, and continuing the repair is e
   expect(calls).toEqual([{ messageID: assistantID, action: "continue" }])
 })
 
-for (const scenario of ["shown", "verified", "stale", "superseded", "other turn", "no check"] as const) {
+for (const scenario of [
+  "shown",
+  "verified",
+  "stale",
+  "superseded",
+  "other turn",
+  "no check",
+  "mixed",
+  "invalid",
+] as const) {
   test(`a successful command with unlinked requirements is advisory only: ${scenario}`, async ({ page }) => {
     const check = { kind: "test", callID: "test", command: "node --test package.test.cjs", exit: 0 }
     const assistant = assistantMessage([
@@ -293,7 +302,10 @@ for (const scenario of ["shown", "verified", "stale", "superseded", "other turn"
     page.on("request", (request) => {
       if (request.url().includes("/recover") || request.url().includes("/budget")) calls.push(request.method())
     })
-    const missing = ["requirement 1 unverified: first", "requirement 2 unverified: second"]
+    const clause = 'Keep <img src="bad"> literal.\n' + "x".repeat(400)
+    const missing = ["requirement 1 unverified: first", "requirement 5 unverified: " + clause]
+    if (scenario === "mixed") missing.push("declared unverified: check again")
+    if (scenario === "invalid") missing.push("requirement 0 unverified: ")
     await page.route(`**/api/session/${sessionID}/outcome*`, (route) =>
       route.fulfill({
         json: {
@@ -320,15 +332,30 @@ for (const scenario of ["shown", "verified", "stale", "superseded", "other turn"
     await (await response).finished()
     await expect(page.getByText("All tests passed.", { exact: true }).last()).toBeVisible()
     const status = page.locator('[data-component="verification-scope"]')
+    const details = page.locator('[data-component="verification-requirements"]')
     if (scenario === "shown") {
       await expect(status).toHaveText(
         "All check commands exited with code 0. Evidence is missing for 2 of the requirements.",
       )
+      const summary = details.locator("summary")
+      await expect(summary).toHaveText("View unverified requirements")
+      const rows = details.getByRole("listitem", { includeHidden: true })
+      await expect(rows).toHaveCount(0)
+      await summary.press("Enter")
+      await expect(rows).toHaveCount(2)
+      await expect(rows.nth(0)).toHaveAttribute("value", "1")
+      await expect(rows.nth(1)).toHaveAttribute("value", "5")
+      expect(await rows.allTextContents()).toEqual(["first", clause])
+      await expect(details.locator("img")).toHaveCount(0)
+      expect(await details.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+      await summary.click()
+      await expect(rows).toHaveCount(0)
       await expect(page.locator('[data-component="session-recovery"] button')).toHaveCount(0)
     } else if (scenario === "stale") {
       await expect(status).toHaveText("The recorded checks could not be matched to the current files.")
       await expect(page.locator('[data-component="session-recovery"] button')).toHaveCount(0)
     } else await expect(status).toHaveCount(0)
+    if (scenario !== "shown") await expect(details).toHaveCount(0)
     expect(calls).toEqual([])
   })
 }

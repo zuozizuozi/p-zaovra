@@ -1,4 +1,4 @@
-import { createEffect, createMemo, Match, onCleanup, Show, Switch } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js"
 import { createStore } from "solid-js/store"
 import { createQuery } from "@tanstack/solid-query"
 import type { Message } from "@zaovra-ai/sdk/v2"
@@ -95,9 +95,14 @@ export function SessionRecovery(props: {
     const checks = current.checks.filter((check) => !check.supersededBy)
     if (!checks.length || checks.some((check) => check.execution || check.exit !== 0)) return
     // A zero exit alone says nothing about coverage or the files on disk now.
-    if (current.missing.some((gap) => gap.startsWith("stale: "))) return "stale"
-    if (!current.missing.every((gap) => /^requirement \d+ unverified: /.test(gap))) return
-    return current.missing.length
+    if (current.missing.some((gap) => gap.startsWith("stale: "))) return "stale" as const
+    const clauses = current.missing.flatMap((gap) => {
+      const match = /^requirement ([1-9]\d{0,8}) unverified: ([\s\S]+)$/.exec(gap)
+      return match?.[2].trim() ? [{ id: Number(match[1]), text: match[2] }] : []
+    })
+    if (clauses.length !== current.missing.length || new Set(clauses.map((item) => item.id)).size !== clauses.length)
+      return
+    return clauses
   })
   const terminal = () => {
     const current = currentOutcome()
@@ -271,14 +276,41 @@ export function SessionRecovery(props: {
               </div>
             )}
           </Match>
-          <Match when={coverageGap()}>
-            {(count) => (
-              <p role="status" data-component="verification-scope" class="text-text-weak">
-                {count() === "stale"
-                  ? language.t("session.recovery.staleCheck")
-                  : language.t("session.recovery.coverageGap", { count: count() })}
-              </p>
-            )}
+          <Match when={coverageGap()} keyed>
+            {(gap) => {
+              const [expanded, setExpanded] = createSignal(false)
+              return (
+                <>
+                  <p role="status" data-component="verification-scope" class="text-text-weak">
+                    {gap === "stale"
+                      ? language.t("session.recovery.staleCheck")
+                      : language.t("session.recovery.coverageGap", { count: gap.length })}
+                  </p>
+                  {gap !== "stale" && (
+                    <details
+                      data-component="verification-requirements"
+                      class="mt-1 min-w-0"
+                      onToggle={(event) => setExpanded(event.currentTarget.open)}
+                    >
+                      <summary class="cursor-pointer w-fit text-text-base hover:text-text-strong">
+                        {language.t("session.recovery.viewRequirements")}
+                      </summary>
+                      <Show when={expanded()}>
+                        <ol class="mt-1 max-h-48 overflow-y-auto list-decimal pl-8 text-text-base">
+                          <For each={gap}>
+                            {(clause) => (
+                              <li value={clause.id} class="py-0.5 whitespace-pre-wrap [overflow-wrap:anywhere]">
+                                {clause.text}
+                              </li>
+                            )}
+                          </For>
+                        </ol>
+                      </Show>
+                    </details>
+                  )}
+                </>
+              )
+            }}
           </Match>
           <Match when={interrupted() || (!budgetStop() && requestUnknown())}>
             <p role="alert" class="text-text-strong">

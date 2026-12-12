@@ -514,6 +514,7 @@ export const dict = {
   "session.recovery.checkFailed": "验证未通过",
   "session.recovery.staleCheck": "无法核对检查记录与当前文件是否一致。",
   "session.recovery.coverageGap": "检查命令的退出码均为 0。仍有 {{count}} 项需求缺少对应的验证记录。",
+  "session.recovery.viewRequirements": "查看未核验的要求",
   "session.recovery.checkNotRun": "检查未执行",
   "session.recovery.workdirHint": "工作目录无效。继续验证会发起新的模型请求，以纠正目录并运行检查。",
   "session.recovery.verify": "继续验证",
