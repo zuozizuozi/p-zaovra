@@ -81,10 +81,10 @@ const layer = Layer.effectDiscard(
                   Effect.mapError(() => new Tool.Failure({ message: "Page access requires the current tidy grant." })),
                 )
               if (input.action === "list") {
-                return { pages: MemoryPages.lookup(yield* lookup(pages.list(target)), input.query) }
+                return { pages: MemoryPages.lookup(yield* lookup(pages.list(target, "model")), input.query) }
               }
               if (input.action === "read") {
-                const page = input.id ? yield* lookup(pages.get(target, input.id)) : undefined
+                const page = input.id ? yield* lookup(pages.get(target, input.id, "model")) : undefined
                 if (!page || !MemoryRetention.sharePage(page))
                   return yield* new Tool.Failure({ message: "Page not found in this memory layer." })
                 return { page }

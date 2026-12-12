@@ -107,8 +107,8 @@ const layer = Layer.effect(
             const [project, user, projectPages, userPages] = yield* Effect.all([
               projectReady ? store.list(scope) : Effect.succeed([]),
               store.list(Memory.Scope.user),
-              projectReady ? pages.list(scope) : Effect.succeed([]),
-              pages.list(Memory.Scope.user),
+              projectReady ? pages.list(scope, "model") : Effect.succeed([]),
+              pages.list(Memory.Scope.user, "model"),
             ])
             const topics = [...userPages, ...projectPages]
               .filter((page) => page.status === "current" && MemoryRetention.sharePage(page))

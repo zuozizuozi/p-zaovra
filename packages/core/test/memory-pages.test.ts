@@ -235,6 +235,8 @@ it.live("knowledge pages reject unchecked, cross-scope, changed and duplicate so
     expect(updated.status).toBe("current")
     yield* h.memory.remove(h.note.id)
     expect((yield* h.pages.get(h.authority.scope, page.id))?.status).toBe("stale")
+    expect(yield* h.pages.list(h.authority.scope, "model")).toEqual([])
+    expect(yield* h.pages.get(h.authority.scope, page.id, "model")).toBeUndefined()
     expect(
       Exit.isFailure(
         yield* h.pages

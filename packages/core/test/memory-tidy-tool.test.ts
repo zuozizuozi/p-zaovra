@@ -296,6 +296,20 @@ test("page tools publish only within a live confirmed scope, then support ordina
       expect(staleBody.output?.structured).toEqual({ pages: [] })
       const staleRead = yield* h.page(ordinary.id, { action: "read", id: saved.id })
       expect(staleRead.output?.structured).toMatchObject({ page: { id: saved.id, status: "stale", body: saved.body } })
+      // The user keeps the page, but removing its source must also
+      // withdraw the old wording from every model-facing lookup path.
+      yield* h.store.remove(note.id)
+      expect(yield* h.pages.get(h.project, saved.id)).toMatchObject({ body: saved.body, status: "stale" })
+      expect((yield* h.page(ordinary.id, { action: "read", id: saved.id })).result.type).toBe("error")
+      expect((yield* h.page(ordinary.id, { action: "list", query: "database" })).output?.structured).toEqual({
+        pages: [],
+      })
+      const hidden = yield* h.captured.settle({
+        sessionID: ordinary.id,
+        ...toolIdentity,
+        call: { type: "tool-call", id: randomUUID(), name: "memory_search", input: { query: "database" } },
+      })
+      expect(hidden.output?.structured).toMatchObject({ pages: [] })
       settings.enabled = false
       expect((yield* h.page(ordinary.id, { action: "read", id: saved.id })).result.type).toBe("error")
     }),

@@ -137,8 +137,8 @@ const layer = Layer.effectDiscard(
     const read = Effect.all([
       store.list(scope),
       store.list(Memory.Scope.user),
-      pages.list(scope),
-      pages.list(Memory.Scope.user),
+      pages.list(scope, "model"),
+      pages.list(Memory.Scope.user, "model"),
     ]).pipe(
       Effect.map(([project, user, projectPages, userPages]) =>
         index([...user, ...project], [...userPages, ...projectPages], limits, options?.modelTools),

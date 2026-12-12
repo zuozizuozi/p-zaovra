@@ -29,8 +29,8 @@ export interface Interface {
   readonly sources: (
     scope: Memory.Scope,
   ) => Effect.Effect<ReadonlyArray<{ note: Memory.Note; source: Memory.PageSource }>>
-  readonly list: (scope: Memory.Scope) => Effect.Effect<ReadonlyArray<Memory.Page>>
-  readonly get: (scope: Memory.Scope, id: Memory.PageID) => Effect.Effect<Memory.Page | undefined>
+  readonly list: (scope: Memory.Scope, audience?: "model") => Effect.Effect<ReadonlyArray<Memory.Page>>
+  readonly get: (scope: Memory.Scope, id: Memory.PageID, audience?: "model") => Effect.Effect<Memory.Page | undefined>
   readonly publish: (
     authority: MemoryTidyStore.Authority,
     input: Publish,
@@ -140,12 +140,24 @@ const layer = Layer.effect(
         row.sources.length > 0 && row.sources.every((item) => notes.get(item.id) === item.digest) ? "current" : "stale",
       time: { created: row.time_created, updated: row.time_updated },
     })
-    const list = (scope: Memory.Scope) =>
+    const list = (scope: Memory.Scope, audience?: "model") =>
       db
         .transaction(() =>
           Effect.gen(function* () {
             const notes = new Map((yield* sources(scope)).map((item) => [item.source.id, item.source.digest]))
-            return (yield* rows(scope)).map((row) => view(row, notes))
+            const pages = yield* rows(scope)
+            // A digest change can be rechecked against an eligible source.
+            // A withdrawn source cannot. Keep the user's page intact, but
+            // do not hand the old title, summary or body back to the model.
+            return pages
+              .filter(
+                (row) =>
+                  audience !== "model" ||
+                  (row.sources.length > 0 &&
+                    row.sources.every((item) => notes.has(item.id)) &&
+                    MemoryRetention.sharePage(row)),
+              )
+              .map((row) => view(row, notes))
           }),
         )
         .pipe(Effect.orDie)
@@ -186,7 +198,8 @@ const layer = Layer.effect(
     return Service.of({
       sources,
       list,
-      get: (scope, id) => list(scope).pipe(Effect.map((pages) => pages.find((page) => page.id === id))),
+      get: (scope, id, audience) =>
+        list(scope, audience).pipe(Effect.map((pages) => pages.find((page) => page.id === id))),
       remove: erase,
       clear: (scope) => erase(scope),
       edit: (scope, id, input) =>

@@ -95,8 +95,8 @@ const layer = Layer.effectDiscard(
                       exclude: context.sessionID,
                     })
                     const topics = only
-                      ? yield* pages.list(only)
-                      : [...(yield* pages.list(scope)), ...(yield* pages.list(Memory.Scope.user))]
+                      ? yield* pages.list(only, "model")
+                      : [...(yield* pages.list(scope, "model")), ...(yield* pages.list(Memory.Scope.user, "model"))]
                     return { found, topics }
                   }),
               ).pipe(Effect.mapError(() => new Tool.Failure({ message: "Search requires the current tidy grant." })))
