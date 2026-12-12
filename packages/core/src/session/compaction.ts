@@ -3,6 +3,7 @@ export * as SessionCompaction from "./compaction"
 import { SessionCache } from "./cache"
 import { SessionContextWindow } from "./context-window"
 import { SessionRetry } from "./retry"
+import type { ResolvedModel } from "./runner/model"
 
 import {
   AnthropicThinking,
@@ -169,7 +170,7 @@ type Dependencies<E = never> = {
 type Input = {
   readonly sessionID: SessionSchema.ID
   readonly entries: readonly Entry[]
-  readonly model: Model
+  readonly model: ResolvedModel
   readonly request: LLMRequest
   readonly reason?: "auto" | "manual"
   readonly contextTokens?: number
@@ -400,7 +401,12 @@ export const make = <E = never>(dependencies: Dependencies<E>) => {
       prompt: prepared.prompt,
       maxTokens: summaryOutput,
     })
-    const deadline = (yield* Clock.currentTimeMillis) + 120_000
+    // The resolver admits this host-only setting for explicit loopback routes.
+    // A cold summary can need a fresh prefill even when execution had a warm
+    // cache. Give it one allowance shared by all attempts, never one per retry.
+    const prefill = input.model.localFirstEventTimeoutMs
+    const duration = 120_000 + (prefill ?? 0)
+    const deadline = (yield* Clock.currentTimeMillis) + duration
     // Retry only this read-only summary, with a fresh durable settlement for every physical request.
     for (let attempt = 0; attempt < 3; attempt++) {
       const attemptID = attempt === 0 ? messageID : SessionMessage.ID.create()
@@ -428,6 +434,7 @@ export const make = <E = never>(dependencies: Dependencies<E>) => {
         return yield* SessionCache.track(
           (dependencies.wrap ? dependencies.wrap(input.sessionID, request, stream) : stream).pipe(
             Stream.provideService(RequestExecutor.AutomaticRetries, false),
+            Stream.provideService(RequestExecutor.LocalFirstEventTimeout, prefill),
           ),
           {
             purpose: "summary",
@@ -469,7 +476,9 @@ export const make = <E = never>(dependencies: Dependencies<E>) => {
       }).pipe(
         Effect.timeout(Math.max(0, deadline - (yield* Clock.currentTimeMillis))),
         Effect.catchTag("TimeoutError", () => {
-          failure = "Compaction exceeded its 2 minute deadline"
+          failure = prefill
+            ? `Compaction exceeded its ${duration} ms deadline including local prefill`
+            : "Compaction exceeded its 2 minute deadline"
           return Effect.succeed(false)
         }),
         Effect.catchTag("LLM.Error", (error) => {

@@ -5196,6 +5196,35 @@ describe("SessionRunnerLLM", () => {
       }),
   )
 
+  for (const local of [false, true]) {
+    it.effect(`compaction respects the resolved cold-start allowance (local=${local})`, () =>
+      Effect.gen(function* () {
+        const session = yield* setupOverflowRecovery
+        const expected = local ? 600_000 : undefined
+        currentModel = Object.assign(Model.make({ id: "slow", provider: "fake", route: recoveryModel.route }), {
+          localFirstEventTimeoutMs: expected,
+        })
+        const started = yield* Deferred.make<void>()
+        const observed: Array<number | undefined> = []
+        streamSubscribed = () =>
+          Effect.gen(function* () {
+            observed.push(yield* RequestExecutor.LocalFirstEventTimeout)
+            yield* Deferred.succeed(started, undefined)
+            yield* Effect.sleep(130_000)
+          })
+        response = fragmentFixture("text", "slow-summary", [handoff("Continue after local prefill")]).completeEvents
+        const runner = yield* SessionRunner.Service
+        const running = yield* runner.compact(sessionID).pipe(Effect.forkChild)
+        yield* Deferred.await(started)
+        yield* adjust(131_000)
+        expect(yield* Fiber.join(running)).toBe(local)
+        expect(observed).toEqual([expected])
+        expect(requests).toHaveLength(1)
+        expect((yield* session.context(sessionID)).some((message) => message.type === "compaction")).toBe(local)
+      }),
+    )
+  }
+
   it.effect("manual compaction waits for cold location plugins before resolving its model", () =>
     Effect.gen(function* () {
       const session = yield* setupOverflowRecovery
