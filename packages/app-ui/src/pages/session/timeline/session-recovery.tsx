@@ -9,7 +9,34 @@ import { useServerSync } from "@/context/server-sync"
 import { useLanguage } from "@/context/language"
 import { showToast } from "@/utils/toast"
 
-export function SessionRecovery(props: { message: Message; targetID?: string }) {
+function form() {
+  const [state, setState] = createStore({
+    tokens: "",
+    minutes: "",
+    dirty: false,
+    pending: false,
+    sent: false,
+    error: "",
+  })
+  return { state, setState }
+}
+
+// A feed refresh can replace the row between pointer-down and submit.
+// Keep edits and the in-flight guard with the timeline, scoped to one stop.
+export function createRecoveryDraft() {
+  let current: { key: string; form: ReturnType<typeof form> } | undefined
+  return (key?: string) => {
+    if (!key) return form()
+    if (current?.key !== key) current = { key, form: form() }
+    return current.form
+  }
+}
+
+export function SessionRecovery(props: {
+  message: Message
+  targetID?: string
+  draft: ReturnType<typeof createRecoveryDraft>
+}) {
   const sdk = useSDK()
   const server = useServerSDK()
   const sync = useServerSync()
@@ -21,21 +48,15 @@ export function SessionRecovery(props: { message: Message; targetID?: string }) 
     messageID: props.targetID ?? props.message.id,
     active: !!props.targetID,
   }))
-  const [state, setState] = createStore({
-    tokens: "",
-    minutes: "",
-    dirty: false,
-    pending: false,
-    sent: false,
-    error: "",
+  const draft = createMemo(() => {
+    const current = selection()
+    return props.draft(
+      current.active ? JSON.stringify([current.scope, current.sessionID, current.messageID]) : undefined,
+    )
   })
   let disposed = false
   onCleanup(() => {
     disposed = true
-  })
-  createEffect(() => {
-    selection()
-    setState({ tokens: "", minutes: "", dirty: false, pending: false, sent: false, error: "" })
   })
   const outcome = createQuery(
     () => {
@@ -107,7 +128,8 @@ export function SessionRecovery(props: { message: Message; targetID?: string }) 
   )
   createEffect(() => {
     const current = budget.data
-    if (!current || state.dirty) return
+    const { state, setState } = draft()
+    if (!current || state.dirty || !budgetStop()) return
     setState({
       tokens:
         current.limits.tokens === undefined
@@ -129,6 +151,7 @@ export function SessionRecovery(props: { message: Message; targetID?: string }) 
   })
   const resume = async () => {
     const current = selection()
+    const { state, setState } = draft()
     if (!current.active || state.pending || state.sent || !terminal() || outcome.isFetching) return
     const status = budget.data
     const tokens = state.tokens.trim() ? Number(state.tokens) : undefined
@@ -180,14 +203,13 @@ export function SessionRecovery(props: { message: Message; targetID?: string }) 
         },
         { throwOnError: true },
       )
-      if (!disposed && selection() === current) setState("sent", true)
+      setState("sent", true)
     })()
       .catch((error: unknown) => {
-        if (!disposed && selection() === current)
-          setState("error", error instanceof Error ? error.message : String(error))
+        setState("error", error instanceof Error ? error.message : String(error))
       })
       .finally(() => {
-        if (!disposed && selection() === current) setState("pending", false)
+        setState("pending", false)
       })
   }
   return (
@@ -228,9 +250,14 @@ export function SessionRecovery(props: { message: Message; targetID?: string }) 
           <Show
             when={budgetStop()}
             fallback={
-              <Button class="mt-2" size="small" disabled={state.pending || state.sent} onClick={() => void resume()}>
+              <Button
+                class="mt-2"
+                size="small"
+                disabled={draft().state.pending || draft().state.sent}
+                onClick={() => void resume()}
+              >
                 {language.t(
-                  state.sent
+                  draft().state.sent
                     ? "session.recovery.requested"
                     : failedCheck()
                       ? "session.recovery.repair"
@@ -263,10 +290,10 @@ export function SessionRecovery(props: { message: Message; targetID?: string }) 
                       type="number"
                       min="1"
                       step="1"
-                      disabled={state.pending || state.sent}
-                      value={state.tokens}
+                      disabled={draft().state.pending || draft().state.sent}
+                      value={draft().state.tokens}
                       placeholder={language.t("session.budget.unlimited")}
-                      onInput={(event) => setState({ tokens: event.currentTarget.value, dirty: true })}
+                      onInput={(event) => draft().setState({ tokens: event.currentTarget.value, dirty: true })}
                     />
                   </label>
                   <label>
@@ -276,22 +303,28 @@ export function SessionRecovery(props: { message: Message; targetID?: string }) 
                       type="number"
                       min={1 / 60_000}
                       step="any"
-                      disabled={state.pending || state.sent}
-                      value={state.minutes}
+                      disabled={draft().state.pending || draft().state.sent}
+                      value={draft().state.minutes}
                       placeholder={language.t("session.budget.unlimited")}
-                      onInput={(event) => setState({ minutes: event.currentTarget.value, dirty: true })}
+                      onInput={(event) => draft().setState({ minutes: event.currentTarget.value, dirty: true })}
                     />
                   </label>
                 </div>
-                <Button size="small" type="submit" disabled={state.pending || state.sent || budget.isFetching}>
-                  {language.t(state.sent ? "session.recovery.requested" : "session.recovery.increaseAndContinue")}
+                <Button
+                  size="small"
+                  type="submit"
+                  disabled={draft().state.pending || draft().state.sent || budget.isFetching}
+                >
+                  {language.t(
+                    draft().state.sent ? "session.recovery.requested" : "session.recovery.increaseAndContinue",
+                  )}
                 </Button>
               </Show>
             </form>
           </Show>
-          <Show when={state.error}>
+          <Show when={draft().state.error}>
             <p role="alert" class="mt-2 text-text-weak whitespace-pre-wrap break-words">
-              {state.error}
+              {draft().state.error}
             </p>
           </Show>
         </Show>

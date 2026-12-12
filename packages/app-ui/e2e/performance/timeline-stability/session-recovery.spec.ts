@@ -7,6 +7,7 @@ import {
   setupTimeline,
   textPart,
   toolPart,
+  userID,
   userMessage,
 } from "./fixture"
 
@@ -35,7 +36,7 @@ async function stopped(
   } = {},
 ) {
   const assistant = assistantMessage([textPart("prt_retained", "Retained partial work")])
-  await setupTimeline(page, {
+  const { transport } = await setupTimeline(page, {
     locale: options.locale,
     seedHistory: options.seedHistory,
     messages: [
@@ -82,7 +83,7 @@ async function stopped(
     return route.fulfill({ json: { data: {} } })
   })
   await page.reload()
-  return { calls, card: page.locator('[data-component="session-budget-recovery"]') }
+  return { transport, calls, card: page.locator('[data-component="session-budget-recovery"]') }
 }
 
 test("budget recovery lives in the conversation, validates limits and updates before continuing once", async ({
@@ -131,6 +132,45 @@ test("budget PATCH failure remains actionable and never continues", async ({ pag
   await expect(page.locator('[data-component="session-recovery"] [role="alert"]')).toBeVisible()
   await expect(card.getByRole("button", { name: "Increase budget and continue", exact: true })).toBeEnabled()
   expect(recoveries).toBe(0)
+})
+
+test("budget edits survive reconnecting to the same stop and submit only the displayed values", async ({ page }) => {
+  const { transport, card, calls } = await stopped(page)
+  const tokens = card.getByLabel("Total tokens", { exact: true })
+  const minutes = card.getByLabel("Total minutes", { exact: true })
+  await tokens.fill("2000")
+  await minutes.fill("5")
+  await minutes.blur()
+  const transcript = [
+    { type: "user", id: userID, text: "Build the timeline stability matrix.", time: { created: 1700000000000 } },
+    {
+      type: "assistant",
+      id: assistantID,
+      agent: "build",
+      model: { id: "claude-opus-4-6", providerID: "zaovra" },
+      finish: "stopped",
+      time: { created: 1700000001000, completed: 1700000003000 },
+      content: [{ id: "prt_retained", type: "text", text: "Restored the same budget stop" }],
+    },
+  ]
+  await page.route("**/api/session/*/message?*", (route) => route.fulfill({ json: { data: transcript, cursor: {} } }))
+  const first = (await transport.connections()).at(-1)!
+  await transport.disconnect()
+  await transport.waitForConnection({ after: first.id })
+  await transport.writeRaw(
+    "data: " + JSON.stringify({ directory: "global", payload: { type: "server.connected", properties: {} } }) + "\n\n",
+  )
+  await expect(page.getByText("Restored the same budget stop", { exact: true })).toBeVisible()
+  await expect(tokens).toHaveValue("2000")
+  await expect(minutes).toHaveValue("5")
+  expect(calls).toEqual([])
+  await card.getByRole("button", { name: "Increase budget and continue", exact: true }).click()
+  await expect
+    .poll(() => calls)
+    .toEqual([
+      { method: "PATCH", body: { budget: { tokens: 2000, durationMs: 300000 } } },
+      { method: "recover", body: { messageID: assistantID, action: "continue" } },
+    ])
 })
 
 test("switching session during budget PATCH never continues either session", async ({ page }) => {

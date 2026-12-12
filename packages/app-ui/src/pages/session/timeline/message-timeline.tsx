@@ -1,6 +1,6 @@
 import { executionErrorKind } from "@/utils/execution-error"
 import { ExecutionErrorCard } from "@/components/execution-error-card"
-import { SessionRecovery } from "./session-recovery"
+import { createRecoveryDraft, SessionRecovery } from "./session-recovery"
 import { useSettingsDialog } from "@/components/settings-dialog"
 import { protocolChoice } from "@/components/provider-protocol"
 import {
@@ -375,6 +375,7 @@ export function MessageTimeline(props: {
     return language.t("command.session.new")
   })
   const showHeader = createMemo(() => !!(titleValue() || parentID()))
+  const recoveryDraft = createRecoveryDraft()
   const recoveryTarget = createMemo(() => {
     const id = sessionID()
     if (!id || sessionStatus().type !== "idle" || info()?.time.archived) return
@@ -1739,6 +1740,7 @@ export function MessageTimeline(props: {
                 {(message) => (
                   <Suspense>
                     <SessionRecovery
+                      draft={recoveryDraft}
                       message={message}
                       targetID={recoveryTarget()?.visibleID === message.id ? recoveryTarget()?.messageID : undefined}
                     />
