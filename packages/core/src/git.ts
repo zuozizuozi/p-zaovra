@@ -204,6 +204,19 @@ const layer = Layer.effect(
 
       const cwd = path.dirname(dotgit)
       const git = run(cwd, proc)
+      // Resolve all three paths from one view of the repository. Approval and
+      // isolation checks must still re-discover it each time, never use a cache.
+      const paths = yield* git(["rev-parse", "--show-toplevel", "--git-dir", "--git-common-dir"])
+      const fields = paths.text.split(/\r?\n/)
+      if (paths.exitCode === 0 && fields.length === 4 && fields[3] === "" && fields[0] && fields[1] && fields[2])
+        return new Repository({
+          worktree: AbsolutePath.make(resolvePath(cwd, fields[0])),
+          gitDirectory: AbsolutePath.make(resolvePath(cwd, fields[1])),
+          commonDirectory: AbsolutePath.make(resolvePath(cwd, fields[2])),
+        })
+
+      // A bare checkout can lack a top level. Embedded newlines in POSIX paths
+      // also require the individual results to disambiguate the boundaries.
       const topLevel = yield* git(["rev-parse", "--show-toplevel"])
       const gitDir = yield* git(["rev-parse", "--git-dir"])
       const commonDir = yield* git(["rev-parse", "--git-common-dir"])

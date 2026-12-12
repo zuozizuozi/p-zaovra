@@ -171,6 +171,28 @@ async function initRepo(directory: string) {
 }
 
 describe("Git worktrees", () => {
+  it.live("discovers paths with spaces, non-ASCII and embedded lines from a nested directory", () =>
+    Effect.gen(function* () {
+      const root = yield* Effect.acquireRelease(
+        Effect.promise(() => tmpdir()),
+        (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+      )
+      const repo = path.join(root.path, process.platform === "win32" ? "仓库 A" : "仓库 A\nB")
+      const child = path.join(repo, "nested")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(child, { recursive: true })
+        await initRepo(repo)
+      })
+      const canonical = yield* Effect.promise(() => fs.realpath(repo))
+      const git = yield* Git.Service
+      expect(yield* git.repo.discover(AbsolutePath.make(child))).toMatchObject({
+        worktree: canonical,
+        gitDirectory: path.join(canonical, ".git"),
+        commonDirectory: path.join(canonical, ".git"),
+      })
+    }),
+  )
+
   it.live("creates, lists, and removes linked worktrees", () =>
     Effect.gen(function* () {
       const root = yield* Effect.acquireRelease(
