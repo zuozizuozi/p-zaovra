@@ -60,9 +60,20 @@ export function SessionRecovery(props: { message: Message; targetID?: string }) 
       : undefined
   }
   const budgetStop = () => terminal()?.termination?.category === "budget"
-  const interrupted = () =>
-    terminal()?.state === "interrupted" &&
-    (props.message.role === "user" || props.message.time.completed === undefined || terminal()?.outcomeUnknown)
+  const interrupted = () => {
+    const current = terminal()
+    if (current?.state !== "interrupted") return false
+    // A shell row can be the visible tail after Stop. Its shape cannot tell
+    // a deliberate cancellation or a declined permission from process death.
+    const source = current.termination?.source
+    if (source === "user" || source === "permission") return false
+    return (
+      source === "process-exit" ||
+      props.message.role === "user" ||
+      props.message.time.completed === undefined ||
+      current.outcomeUnknown
+    )
+  }
   const failure = () => (props.message.role === "assistant" ? props.message.error : undefined)
   const requestUnknown = () => {
     const error = failure()
