@@ -68,6 +68,8 @@ Rules:
 - Preserve exact file paths, symbols, commands, error strings, URLs, and identifiers when known.
 - Preserve the original objective, latest user corrections, authorization boundaries, and unfinished requirements.
 - Distinguish implemented changes from verified results. Record deferred checks and failed approaches without claiming success.
+- Reading a file or planning an edit is not proof of a change. Only record completed edits supported by execution evidence.
+- User and project memory are refreshed separately. Preserve references to prior agreements as dependencies. Do not infer missing values or suggest placeholders from this partial history.
 - Record pending operations and uncertain side effects so continuation can inspect their state before repeating them.
 - Keep references to retained tool output and the next concrete action needed to resume the existing task.
 - Do not mention the summary process or that context was compacted.`

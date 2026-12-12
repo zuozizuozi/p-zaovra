@@ -277,6 +277,26 @@ Recent work
     ])
   })
 
+  test("original requirements follow speculative handoff text without persisting recalled values", () => {
+    const checkpoint = SessionMessage.Compaction.make({
+      id: id("checkpoint"),
+      type: "compaction",
+      reason: "auto",
+      summary: "Guess a placeholder since no agreement was supplied.",
+      recent: "read only",
+      time: { created },
+    })
+    const original = "Use the previously agreed export format or stop."
+    const [message] = toLLMMessages([checkpoint], model, original)
+    const part = message.content[0]
+    if (part.type !== "text") throw new Error("Expected a text checkpoint")
+    expect(part.text.indexOf(original)).toBeGreaterThan(part.text.indexOf("</recent-context>"))
+    expect(part.text.split(original)).toHaveLength(2)
+    expect(part.text).toContain("check the current verified context for its exact value")
+    expect(part.text).toContain("use the user's fallback or ask before acting")
+    expect(checkpoint.summary).toBe("Guess a placeholder since no agreement was supplied.")
+  })
+
   test("lowers durable text data attachments into model text context", () => {
     const messages = toLLMMessages(
       [

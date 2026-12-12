@@ -34,6 +34,9 @@ test("compaction prompt preserves detailed work state and relevant files", () =>
   expect(prompt).toContain("### Active")
   expect(prompt).toContain("### Blocked")
   expect(prompt).toContain("## Relevant Files")
+  expect(prompt).toContain("Only record completed edits supported by execution evidence")
+  expect(prompt).toContain("Preserve references to prior agreements as dependencies")
+  expect(prompt).toContain("Do not infer missing values or suggest placeholders")
 })
 
 test("compaction describes tool media without embedding base64", () => {
