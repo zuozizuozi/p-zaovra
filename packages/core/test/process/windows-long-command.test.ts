@@ -3,18 +3,78 @@ import { existsSync } from "node:fs"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { Effect } from "effect"
+import { Effect, Stream } from "effect"
 import { AppProcess } from "@zaovra-ai/core/process"
+import { deferredScript, stageScript } from "@zaovra-ai/core/shell-script"
 import { LayerNode } from "@zaovra-ai/core/effect/layer-node"
 import { testEffect } from "../lib/effect"
 
 const it = testEffect(LayerNode.compile(AppProcess.node))
+
+it.live(
+  "staging neither overwrites an existing file nor removes a later replacement",
+  Effect.gen(function* () {
+    const dir = yield* Effect.acquireRelease(
+      Effect.promise(() => fs.mkdtemp(path.join(os.tmpdir(), "fixture-shell-"))),
+      (dir) => Effect.promise(() => fs.rm(dir, { recursive: true, force: true })),
+    )
+    const file = path.join(dir, "script.txt")
+    const options = deferredScript(file, "staged script")
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* stageScript(options)
+        expect((yield* stageScript(options).pipe(Effect.exit))._tag).toBe("Failure")
+        expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe("staged script")
+        yield* Effect.promise(() => fs.rename(file, path.join(dir, "read.txt")))
+        yield* Effect.promise(() => fs.writeFile(file, "different owner", { flag: "wx" }))
+      }),
+    )
+    expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe("different owner")
+  }),
+)
 
 describe.skipIf(process.platform !== "win32")("Windows long commands", () => {
   const scripts = async () =>
     (await fs.readdir(os.tmpdir())).filter((name) => name.startsWith("zaovra-shell-")).toSorted()
   // Windows caps one command line at 32,767 characters; models routinely inline whole scripts.
   const filler = Array.from({ length: 700 }, (_, index) => `$null = '填充行 ${index} ${"x".repeat(30)}'`).join("\n")
+
+  it.live(
+    "does not stage an unadmitted script or leave it behind on cancellation",
+    Effect.gen(function* () {
+      const service = yield* AppProcess.Service
+      const before = yield* Effect.promise(scripts)
+      const command = AppProcess.shellCommand(filler, process.cwd(), "powershell.exe")
+      const prepared = yield* Effect.promise(scripts)
+      const signal = AbortSignal.abort()
+      const result = yield* service.run(command, { signal }).pipe(Effect.exit)
+      expect(result._tag).toBe("Failure")
+      expect(yield* Effect.promise(scripts)).toEqual(before)
+      expect(prepared).toEqual(before)
+    }),
+  )
+
+  it.live(
+    "cleans an unread script after a failed launch or cancellation during startup",
+    Effect.gen(function* () {
+      const service = yield* AppProcess.Service
+      const before = yield* Effect.promise(scripts)
+      const controller = new AbortController()
+      const result = yield* service
+        .run(AppProcess.shellCommand(filler, process.cwd(), "powershell.exe"), {
+          signal: controller.signal,
+          onSpawn: () => Effect.sync(() => controller.abort()),
+        })
+        .pipe(Effect.exit)
+      expect(result._tag).toBe("Failure")
+      expect(yield* Effect.promise(scripts)).toEqual(before)
+      const missing = path.join(process.cwd(), "missing-long-shell-directory")
+      const stream = service.runStream(AppProcess.shellCommand(filler, missing, "powershell.exe"))
+      expect((yield* Stream.runDrain(stream).pipe(Effect.exit))._tag).toBe("Failure")
+      expect(yield* Effect.promise(scripts)).toEqual(before)
+    }),
+    30000,
+  )
 
   it.live(
     "runs a PowerShell command longer than the command-line limit and removes its script file",

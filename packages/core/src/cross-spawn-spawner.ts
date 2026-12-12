@@ -26,6 +26,7 @@ import { PassThrough } from "node:stream"
 import { makeGlobalNode } from "./effect/app-node"
 import { filesystem, path } from "./effect/app-node-platform"
 import { ProcessTree } from "./process-tree"
+import { stageScript } from "./shell-script"
 import { Duration } from "effect"
 
 const toError = (err: unknown): Error => (err instanceof globalThis.Error ? err : new globalThis.Error(String(err)))
@@ -335,6 +336,9 @@ export const make = Effect.gen(function* () {
           const serr = stdio(command.options, "stderr")
           const extra = fds(command.options)
           const dir = yield* cwd(command.options)
+          yield* stageScript(command.options).pipe(
+            Effect.mapError((error) => toPlatformError("stageScript", toError(error.cause), command)),
+          )
 
           const [proc, signal, owner] = yield* Effect.acquireRelease(
             spawn(command, {

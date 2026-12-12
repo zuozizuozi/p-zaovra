@@ -5,7 +5,7 @@ import { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner
 import { CrossSpawnSpawner } from "./cross-spawn-spawner"
 import { ShellIdentity } from "./shell-identity"
 import { randomUUID } from "node:crypto"
-import { writeFileSync } from "node:fs"
+import { deferredScript, stageScript } from "./shell-script"
 import os from "node:os"
 import path from "node:path"
 import { makeGlobalNode } from "./effect/app-node"
@@ -113,7 +113,6 @@ export const shellCommand = (command: string, cwd: string, shell?: string, env?:
     // A longer script travels in a private temp file that PowerShell deletes before running it.
     const file =
       body.length > inlineScriptLimit ? path.join(os.tmpdir(), `zaovra-shell-${randomUUID()}.txt`) : undefined
-    if (file) writeFileSync(file, body, { mode: 0o600 })
     const literal = file?.replaceAll("'", "''")
     const source = literal
       ? `try { $zaovraBody = [System.IO.File]::ReadAllText('${literal}') } catch { [Console]::Error.WriteLine($_.ToString()); exit 1 } finally { Remove-Item -LiteralPath '${literal}' -Force -ErrorAction SilentlyContinue };`
@@ -130,6 +129,7 @@ if (-not $? -and $LASTEXITCODE -eq 0) { $global:LASTEXITCODE = 1 } } | Out-Defau
       `if ($LASTEXITCODE -ne 0 -and $Error.Count -gt 0 -and $Error[0].CategoryInfo.Category -eq 'ObjectNotFound' -and $Error[0].Exception -is [System.Management.Automation.CommandNotFoundException]) { [Console]::Error.WriteLine('${marker}command-not-found') }; exit $LASTEXITCODE`,
     )
     return ChildProcess.make(executable, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", diagnosed], {
+      ...deferredScript(file, body),
       cwd,
       ...(env ? { env, extendEnv: false } : {}),
       stdin: "ignore",
@@ -142,7 +142,6 @@ if (-not $? -and $LASTEXITCODE -eq 0) { $global:LASTEXITCODE = 1 } } | Out-Defau
   const posix = /(?:^|[\\/])(?:ba|z|da)?sh(?:\.exe)?$/i.test(executable)
   const long = process.platform === "win32" && posix && Buffer.byteLength(command) > inlineScriptLimit
   const file = long ? path.join(os.tmpdir(), `zaovra-shell-${randomUUID()}.sh`) : undefined
-  if (file) writeFileSync(file, command, { mode: 0o600 })
   const quoted = file?.replaceAll("\\", "/").replaceAll("'", "'\\''")
   return ChildProcess.make(
     quoted ? `zaovra_script=$(cat '${quoted}') || exit 1; rm -f '${quoted}'; eval "$zaovra_script"` : command,
@@ -150,6 +149,7 @@ if (-not $? -and $LASTEXITCODE -eq 0) { $global:LASTEXITCODE = 1 } } | Out-Defau
     {
       cwd,
       ...(env ? { env, extendEnv: false } : {}),
+      ...deferredScript(file, command),
       shell: executable,
       stdin: "ignore",
       detached: process.platform !== "win32",
@@ -416,12 +416,18 @@ const layer = Layer.effect(
             command: describeCommand(command),
             cause: new Error("A persistent preview requires one command"),
           })
-        const state = yield* PreviewProcess.run(
-          command,
-          options.owner,
-          options.timeout === undefined ? undefined : Duration.toMillis(Duration.fromInputUnsafe(options.timeout)),
-          options.onSpawn,
-        ).pipe(Effect.mapError((cause) => new AppProcessError({ command: describeCommand(command), cause })))
+        const state = yield* stageScript(command.options).pipe(
+          Effect.andThen(
+            PreviewProcess.run(
+              command,
+              options.owner,
+              options.timeout === undefined ? undefined : Duration.toMillis(Duration.fromInputUnsafe(options.timeout)),
+              options.onSpawn,
+            ),
+          ),
+          Effect.scoped,
+          Effect.mapError((cause) => new AppProcessError({ command: describeCommand(command), cause })),
+        )
         if (state?.status === "cancelled") return yield* Effect.interrupt
         if (state?.exit === 124 && options.timeout !== undefined)
           return yield* new AppProcessError({
