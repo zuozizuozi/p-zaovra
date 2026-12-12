@@ -321,14 +321,18 @@ test("natural task requests find named conventions without partial identifiers o
         })
         const natural = yield* search("Please check the datamart export schema and retain the current task.")
         expect(natural).toContain("MART-42")
+        expect(natural).not.toContain("No relevant memory matches.")
         expect(natural).not.toContain("seven snapshots")
         expect(natural).not.toContain("UNCHECKED")
         expect(yield* search("请先查看当前实现和现有的测试，然后修复库存结算的金额异常。")).toContain("单价按分")
         expect(
           yield* search("Read the existing code before starting. Investigate the failure from tests/ledger.test.cjs."),
         ).toContain("ledger.test.cjs with Node 24.13.1")
-        for (const query of ["id", "ledger.test.cjs.bak", "How do I export a PDF?"])
-          expect(yield* search(query)).toContain("No relevant memory matches.")
+        for (const query of ["id", "ledger.test.cjs.bak", "How do I export a PDF?"]) {
+          const missing = yield* search(query)
+          expect(missing).toContain("No relevant memory matches.")
+          expect(missing).toContain("user's fallback")
+        }
       }),
     )
     .finally(() => app.dispose())
