@@ -379,8 +379,8 @@ export async function mainPath(options) {
         await control.held.promise.finally(() => clearTimeout(deadline))
         await page.getByRole("button", { name: /^(停止|Stop)$/ }).waitFor({ state: "visible" })
         assert.equal(
-          await page.getByRole("checkbox", { name: "任务结束后再发", exact: true }).isChecked(),
-          false,
+          await page.getByRole("button", { name: "任务结束后再发", exact: true }).getAttribute("aria-pressed"),
+          "false",
           "Enter steers by default",
         )
         await input.fill(steerMessage)
@@ -388,6 +388,7 @@ export async function mainPath(options) {
         const inserted = page
           .locator('[data-slot="session-turn-message-content"]')
           .filter({ has: page.getByText(steerMessage, { exact: true }) })
+        await inserted.waitFor({ state: "visible" })
         assert.equal(await inserted.count(), 1, "one new steer message")
         await inserted
           .getByRole("status")
