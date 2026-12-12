@@ -17,8 +17,12 @@ const emptyAssistantMessages: AssistantMessage[] = []
 // normal assistant stop. Only use tool evidence to decide whether to query
 // the host. The host still decides whether a failure has been superseded.
 function checkFailure(part: Part) {
-  if (part.type !== "tool" || (part.tool !== "bash" && part.tool !== "bash_job") || part.state.status !== "completed")
-    return false
+  if (part.type !== "tool" || (part.tool !== "bash" && part.tool !== "bash_job")) return false
+  // Preflight failures have no completed check metadata. Ask the host at the
+  // durable tail, including for older records with just an input rejection.
+  // Only the server can distinguish a bad directory from a denied permission.
+  if (part.state.status === "error") return part.tool === "bash" && typeof part.state.input.workdir === "string"
+  if (part.state.status !== "completed") return false
   const metadata = part.state.metadata
   const reports =
     Array.isArray(metadata.verifications) && metadata.verifications.length
