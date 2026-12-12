@@ -88,6 +88,17 @@ export function SessionRecovery(props: {
     if (check?.execution === "not-run" && check.notRunReason === "invalid-workdir") return check
   })
   const skipped = () => checkIssue()?.execution === "not-run"
+  const coverageGap = createMemo(() => {
+    const current = currentOutcome()
+    if (current?.runtime !== "completed" || current.outcomeUnknown || current.verification !== "unverified") return
+    if (!current.missing?.length) return
+    const checks = current.checks.filter((check) => !check.supersededBy)
+    if (!checks.length || checks.some((check) => check.execution || check.exit !== 0)) return
+    // A zero exit alone says nothing about coverage or the files on disk now.
+    if (current.missing.some((gap) => gap.startsWith("stale: "))) return "stale"
+    if (!current.missing.every((gap) => /^requirement \d+ unverified: /.test(gap))) return
+    return current.missing.length
+  })
   const terminal = () => {
     const current = currentOutcome()
     if (!current) return
@@ -218,7 +229,16 @@ export function SessionRecovery(props: {
       })
   }
   return (
-    <Show when={checkIssue() || budgetStop() || failed() || interrupted() || (props.targetID && outcome.isError)}>
+    <Show
+      when={
+        checkIssue() ||
+        budgetStop() ||
+        failed() ||
+        interrupted() ||
+        coverageGap() ||
+        (props.targetID && outcome.isError)
+      }
+    >
       <section data-component="session-recovery" class="py-2 text-12-regular">
         <Switch
           fallback={
@@ -249,6 +269,15 @@ export function SessionRecovery(props: {
                   {language.t(skipped() ? "session.recovery.workdirHint" : "session.recovery.repairHint")}
                 </p>
               </div>
+            )}
+          </Match>
+          <Match when={coverageGap()}>
+            {(count) => (
+              <p role="status" data-component="verification-scope" class="text-text-weak">
+                {count() === "stale"
+                  ? language.t("session.recovery.staleCheck")
+                  : language.t("session.recovery.coverageGap", { count: count() })}
+              </p>
             )}
           </Match>
           <Match when={interrupted() || (!budgetStop() && requestUnknown())}>

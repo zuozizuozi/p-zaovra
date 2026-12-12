@@ -15,8 +15,8 @@ const emptyAssistantMessages: AssistantMessage[] = []
 
 // Older timelines and sessions without a delivery receipt can end at a
 // normal assistant stop. Only use tool evidence to decide whether to query
-// the host. The host still decides whether a failure has been superseded.
-function checkFailure(part: Part) {
+// the host. Its receipt determines which checks and requirements are current.
+function checkRecorded(part: Part) {
   if (part.type !== "tool" || (part.tool !== "bash" && part.tool !== "bash_job")) return false
   // Preflight failures have no completed check metadata. Ask the host at the
   // durable tail, including for older records with just an input rejection.
@@ -29,12 +29,7 @@ function checkFailure(part: Part) {
       ? metadata.verifications
       : [metadata.verification]
   return reports.some(
-    (report: unknown) =>
-      !!report &&
-      typeof report === "object" &&
-      "exit" in report &&
-      typeof report.exit === "number" &&
-      report.exit !== 0,
+    (report: unknown) => !!report && typeof report === "object" && "exit" in report && typeof report.exit === "number",
   )
 }
 
@@ -213,7 +208,7 @@ export function createTimelineProjection(input: {
                 (input.parts(last.parentID).some(continuesTask) ||
                   assistantMessagesByTurn()
                     .get(owner)
-                    ?.some((message) => input.parts(message.id).some(checkFailure)))))) ||
+                    ?.some((message) => input.parts(message.id).some(checkRecorded)))))) ||
             (last.time.completed !== undefined &&
               (last.error || (last.finish && last.finish !== "stop" && last.finish !== "tool-calls"))))
         )

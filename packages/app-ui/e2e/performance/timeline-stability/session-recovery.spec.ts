@@ -270,6 +270,69 @@ test("a passing claim cannot hide a failed check, and continuing the repair is e
   expect(calls).toEqual([{ messageID: assistantID, action: "continue" }])
 })
 
+for (const scenario of ["shown", "verified", "stale", "superseded", "other turn", "no check"] as const) {
+  test(`a successful command with unlinked requirements is advisory only: ${scenario}`, async ({ page }) => {
+    const check = { kind: "test", callID: "test", command: "node --test package.test.cjs", exit: 0 }
+    const assistant = assistantMessage([
+      toolPart(
+        "prt_test",
+        "bash",
+        "completed",
+        { command: check.command },
+        {
+          output: "ok",
+          metadata: { exit: 0, verification: check },
+        },
+      ),
+      textPart("prt_claim", "All tests passed."),
+    ])
+    await setupTimeline(page, {
+      messages: [userMessage(), { ...assistant, info: { ...assistant.info, finish: "stop" } }],
+    })
+    const calls: string[] = []
+    page.on("request", (request) => {
+      if (request.url().includes("/recover") || request.url().includes("/budget")) calls.push(request.method())
+    })
+    const missing = ["requirement 1 unverified: first", "requirement 2 unverified: second"]
+    await page.route(`**/api/session/${sessionID}/outcome*`, (route) =>
+      route.fulfill({
+        json: {
+          data: {
+            state: "completed",
+            runtime: "completed",
+            verification: scenario === "verified" ? "verified" : "unverified",
+            messageID: scenario === "other turn" ? "msg_before" : assistantID,
+            outcomeUnknown: false,
+            checks:
+              scenario === "no check"
+                ? []
+                : [
+                    { ...check, callID: "earlier", exit: 1, supersededBy: "test" },
+                    scenario === "superseded" ? { ...check, supersededBy: "later" } : check,
+                  ],
+            missing: scenario === "stale" ? [...missing, "stale: test (test)"] : missing,
+          },
+        },
+      }),
+    )
+    const response = page.waitForResponse((r) => r.url().includes("/outcome"))
+    await page.reload()
+    await (await response).finished()
+    await expect(page.getByText("All tests passed.", { exact: true }).last()).toBeVisible()
+    const status = page.locator('[data-component="verification-scope"]')
+    if (scenario === "shown") {
+      await expect(status).toHaveText(
+        "All check commands exited with code 0. Evidence is missing for 2 of the requirements.",
+      )
+      await expect(page.locator('[data-component="session-recovery"] button')).toHaveCount(0)
+    } else if (scenario === "stale") {
+      await expect(status).toHaveText("The recorded checks could not be matched to the current files.")
+      await expect(page.locator('[data-component="session-recovery"] button')).toHaveCount(0)
+    } else await expect(status).toHaveCount(0)
+    expect(calls).toEqual([])
+  })
+}
+
 for (const blocked of [true, false]) {
   test(
     blocked
