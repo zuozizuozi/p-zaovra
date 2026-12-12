@@ -80,6 +80,34 @@ test("O6 identity retains nested fields and unknown tool semantics", () => {
   )
 })
 
+test("an edit rejected as unchanged does not mask a read loop", () => {
+  const history = (message: string, structured: Record<string, unknown> = {}): SessionMessage.Assistant => ({
+    ...calls([]),
+    content: calls(["read", "edit", "read"]).content.map((part) => {
+      if (part.type !== "tool" || part.name !== "edit") return part
+      return {
+        ...part,
+        state: {
+          status: "error",
+          input: { path: "ledger.ts", oldString: "x", newString: "x" },
+          structured,
+          content: [],
+          error: { type: "unknown", message },
+        },
+      }
+    }),
+  })
+  const unchanged = "No changes to apply: oldString and newString are identical."
+  expect(SessionEfficiency.repeatedInspection([history(unchanged)])).toEqual([
+    { tool: "read", previousCallID: "call-0", callID: "call-2" },
+  ])
+  expect(SessionEfficiency.repeatedInspection([history("Outcome may have occurred")])).toEqual([])
+  expect(SessionEfficiency.repeatedInspection([history(unchanged, { phase: "mutation", reason: "timeout" })])).toEqual(
+    [],
+  )
+  expect(SessionEfficiency.repeatedInspection([calls(["read", "edit", "read"])])).toEqual([])
+})
+
 test("edits reset probe history and one durable review suppresses further reminders", () => {
   expect(SessionEfficiency.repeatedInspection([calls(["bash", "write", "bash"])])).toEqual([])
   expect(

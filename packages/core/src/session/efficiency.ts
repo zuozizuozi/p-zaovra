@@ -38,6 +38,18 @@ export function repeatedInspection(messages: readonly SessionMessage.Message[]) 
     for (const part of message.content) {
       if (part.type !== "tool" || part.provider?.executed) continue
       if (["write", "edit", "apply_patch"].includes(part.name)) {
+        // The edit tool rejects identical text before resolving or touching the file.
+        // Keep the read history only for this known preflight failure.
+        if (
+          part.name === "edit" &&
+          part.state.status === "error" &&
+          part.state.input.oldString === part.state.input.newString &&
+          typeof part.state.input.oldString === "string" &&
+          !part.state.error.metadata &&
+          !Object.keys(part.state.structured).length &&
+          part.state.error.message.startsWith("No changes to apply: oldString and newString are identical.")
+        )
+          continue
         seen.clear()
         repeated.clear()
         continue
