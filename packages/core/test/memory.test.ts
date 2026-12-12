@@ -318,6 +318,87 @@ describe("memory store", () => {
 })
 
 describe("memory recorder", () => {
+  it.live("a later explicit assignment retires just the previous automatic project setting", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const store = yield* MemoryStore.Service
+      const scope = Memory.Scope.make("setting-fixture")
+      const text = (value: string) => "以后本项目的导出格式固定为 " + value + "。"
+      const record = (sentence: string, target = scope) =>
+        store.observe({
+          kind: "preference",
+          scope: target,
+          text: sentence,
+          key: "said:" + Hash.fast(sentence.toLowerCase().replace(/\s+/g, " ")),
+          verification: MemoryStore.said,
+          settled: true,
+          sessionID: first,
+        })
+      const old = (yield* record(text("ALPHA-31")))!
+      const elsewhere = (yield* record(text("ALPHA-31"), Memory.Scope.make("another-setting-fixture")))!
+      const keep = yield* Effect.forEach(
+        [
+          "以后本项目的导入格式固定为 ALPHA-31。",
+          "以后本项目的导出格式固定为 CSV，编码为 UTF-8。",
+          "以后本项目的导出格式默认为 XML。",
+          "以后本项目的导出格式固定为 CSV。原因是要兼容旧客户端。",
+        ],
+        (sentence) => record(sentence),
+      )
+      const manual = (yield* store.write({
+        kind: "preference",
+        scope,
+        origin: "user",
+        text: text("MANUAL-1"),
+        status: "verified",
+      }))!
+      const current = (yield* record(text("BETA-82")))!
+      expect((yield* store.get(old.id))?.status).toBe("stale")
+      expect((yield* store.get(current.id))?.status).toBe("verified")
+      expect(yield* store.get(elsewhere.id)).toEqual(elsewhere)
+      expect(yield* store.get(manual.id)).toEqual(manual)
+      for (const note of keep) expect(yield* store.get(note!.id)).toEqual(note)
+      const refuse = yield* store.review(scope, [{ id: old.id, action: "verify", basis: "model prefers old" }])
+      expect(refuse[0].result).toContain("refused")
+      expect(MemoryContext.lines(yield* store.list(scope)).join("\n")).not.toContain(text("ALPHA-31"))
+      expect(yield* record(text("ALPHA-31"))).toMatchObject({ id: old.id, status: "verified" })
+      expect((yield* store.get(current.id))?.status).toBe("stale")
+      yield* store.remove(old.id)
+      expect(yield* record(text("ALPHA-31"))).toBeUndefined()
+      expect((yield* store.get(current.id))?.status).toBe("stale")
+      yield* store.edit(current.id, { status: "stale" })
+      expect((yield* record(text("BETA-82")))?.status).toBe("stale")
+    }),
+  )
+
+  it.live("a stale or edited setting is not silently reactivated and cannot supersede a newer one", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const store = yield* MemoryStore.Service
+      const scope = Memory.Scope.make("setting-edited-fixture")
+      const observe = (value: string) =>
+        store.observe({
+          kind: "preference",
+          scope,
+          text: "From now on, set the export format to " + value + ".",
+          key: "said:" + value,
+          verification: MemoryStore.said,
+          settled: true,
+          sessionID: second,
+        })
+      const prior = (yield* observe("A"))!
+      const active = (yield* observe("B"))!
+      expect((yield* store.get(prior.id))?.status).toBe("stale")
+      yield* store.edit(prior.id, { text: "Use a special format for archived reports." })
+      expect((yield* observe("A"))?.origin).toBe("user")
+      expect(yield* store.get(active.id)).toEqual(active)
+      yield* store.edit(active.id, { status: "stale" })
+      const third = (yield* observe("C"))!
+      expect((yield* observe("B"))?.status).toBe("stale")
+      expect(yield* store.get(third.id)).toEqual(third)
+    }),
+  )
+
   test("remembers the executed check, never command examples, pipelines, secrets or an external cwd", () => {
     const root = "/project"
     for (const command of ["node --test", "node --test package.test.cjs", "python -m pytest -q", "npx vitest run"]) {

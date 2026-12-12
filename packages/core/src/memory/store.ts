@@ -11,6 +11,7 @@ import { SessionMessage } from "../session/message"
 import { SessionMessageTable, SessionTable } from "../session/sql"
 import { Hash } from "../util/hash"
 import { extractedKey, spoken } from "./extracted-source"
+import { standingSetting } from "./standing-setting"
 import { MemoryFileEvidence } from "./file-evidence"
 import { MemoryNoteTable, MemoryRecoveryTable, MemoryRecoveryClaimTable } from "./sql"
 import { MemoryTidyRunTable } from "./tidy.sql"
@@ -148,10 +149,14 @@ export class Service extends Context.Service<Service, Interface>()("@zaovra/v2/M
 
 /** The basis recorded for a note taken from the user's own words. */
 export const said = "the user's own words"
+const replaced = "superseded by a later explicit user setting"
 
 /** Free-form model evidence is not provenance. Only a host quote or explicit user action owns a note. */
 export function protectedByUser(note: { origin: Memory.Origin; verification?: string | null }) {
-  return note.origin === "user" || (note.origin === "program" && note.verification === said)
+  return (
+    note.origin === "user" ||
+    (note.origin === "program" && (note.verification === said || note.verification === replaced))
+  )
 }
 
 export interface Term {
@@ -687,6 +692,41 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
           else silent.delete(scope)
         })
 
+      // Run inside observe's transaction, after accepting the replacement.
+      // Hand-written, edited, confirmed and manually disabled notes stay untouched.
+      const retirePrevious = Effect.fn("MemoryStore.retirePrevious")(function* (
+        scope: Memory.Scope,
+        current: Memory.ID,
+        setting: string,
+      ) {
+        const candidates = yield* db
+          .select({ id: MemoryNoteTable.id, text: MemoryNoteTable.text })
+          .from(MemoryNoteTable)
+          .where(
+            and(
+              eq(MemoryNoteTable.scope, scope),
+              ne(MemoryNoteTable.id, current),
+              eq(MemoryNoteTable.kind, "preference"),
+              eq(MemoryNoteTable.origin, "program"),
+              eq(MemoryNoteTable.status, "verified"),
+              eq(MemoryNoteTable.verification, said),
+              isNull(MemoryNoteTable.time_deleted),
+              sql`${MemoryNoteTable.key} LIKE 'said:%'`,
+            ),
+          )
+          .all()
+          .pipe(Effect.orDie)
+        for (const row of candidates) {
+          if (standingSetting(row.text) !== setting) continue
+          yield* db
+            .update(MemoryNoteTable)
+            .set({ status: "stale", verification: replaced, file_revision: sql`${MemoryNoteTable.file_revision} + 1` })
+            .where(eq(MemoryNoteTable.id, row.id))
+            .run()
+            .pipe(Effect.orDie)
+        }
+      })
+
       const observe = Effect.fn("MemoryStore.observe")((input: ObserveInput) =>
         db
           .transaction(() =>
@@ -724,8 +764,17 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
               const existing = yield* find(input.scope, input.key)
               if (existing?.time_deleted) return undefined
               const now = Date.now()
-              if (!existing)
-                return yield* insert({
+              const setting =
+                input.scope !== Memory.Scope.user &&
+                input.kind === "preference" &&
+                input.settled &&
+                input.verification === said &&
+                input.key.startsWith("said:") &&
+                !input.sourceText
+                  ? standingSetting(input.text)
+                  : undefined
+              if (!existing) {
+                const recorded = yield* insert({
                   id: Memory.ID.create(),
                   scope: input.scope,
                   key: input.key,
@@ -738,6 +787,35 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
                   seq: input.seq,
                   time_observed: now,
                 })
+                if (setting && recorded) yield* retirePrevious(input.scope, recorded.id, setting)
+                return recorded
+              }
+              if (
+                setting &&
+                existing.origin === "program" &&
+                existing.kind === "preference" &&
+                standingSetting(existing.text) === setting &&
+                ((existing.verification === said && existing.status === "verified") ||
+                  (existing.verification === replaced && existing.status === "stale"))
+              ) {
+                yield* db
+                  .update(MemoryNoteTable)
+                  .set({
+                    status: "verified",
+                    verification: said,
+                    text: input.text,
+                    time_observed: now,
+                    hits: existing.hits + 1,
+                    session_id: input.sessionID,
+                    seq: input.seq,
+                    file_revision: sql`${MemoryNoteTable.file_revision} + 1`,
+                  })
+                  .where(eq(MemoryNoteTable.id, existing.id))
+                  .run()
+                  .pipe(Effect.orDie)
+                yield* retirePrevious(input.scope, existing.id, setting)
+                return yield* get(existing.id)
+              }
               // A person's edit outranks what the host sees later: keep their wording, only count the sighting.
               const edited = existing.origin !== "program" || protectedByUser(existing)
               yield* db
@@ -887,6 +965,7 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
                   ...(text
                     ? { text, status: "verified" as const, files: MemoryFileEvidence.edited(current.files ?? null) }
                     : {}),
+                  ...(current.verification === replaced && input.status === "stale" ? { verification: said } : {}),
                   ...(text || input.status === "verified"
                     ? { origin: "user" as const, verification: text ? "edited by the user" : "confirmed by the user" }
                     : {}),
@@ -1075,7 +1154,8 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
                 const lower = item.text.toLowerCase()
                 while (passages.length < 3) {
                   const missing = keywords.filter(
-                    (word) => lower.includes(word) && !passages.some((entry) => entry.text.toLowerCase().includes(word)),
+                    (word) =>
+                      lower.includes(word) && !passages.some((entry) => entry.text.toLowerCase().includes(word)),
                   )
                   if (!missing.length) break
                   const text = passage(item.text, missing)
