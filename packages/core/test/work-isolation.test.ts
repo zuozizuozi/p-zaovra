@@ -522,7 +522,8 @@ describe("Work isolation admission", () => {
               expect(yield* store.tasks(created.goal.id)).toEqual(tasks)
               expect(yield* store.getGoal(created.goal.id)).toEqual(goal)
             }),
-          60000,
+          // Each link creates, merges and replays real Git worktrees. Windows pays process startup on every Git call.
+          process.platform === "win32" ? 240_000 : 60_000,
         )
       }
 
