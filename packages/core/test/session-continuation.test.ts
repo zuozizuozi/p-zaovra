@@ -179,6 +179,22 @@ test("explicit substantive continuation appends requirements with stable origina
   ).toContain("README")
 })
 
+test("explicit additions separated by space or newline keep the original scope and accurate offsets", () => {
+  for (const text of ["补充要求 保留 0。", "追加要求\n保留 0。", "补充要求 ：保留 0。", "修改要求　保留 0。"]) {
+    const followup = user("addition", text)
+    const request = SessionOutcome.requested([original, followup])
+    expect(request.sourceMessageID).toBe(original.id)
+    expect(request.clauses).toEqual(["实现 CSV 往返；", "交付 README.md。", "保留 0。"])
+    const entry = request.entries.at(-1)!
+    expect(entry.sourceMessageID).toBe(followup.id)
+    expect(text.slice(entry.sourceStart, entry.sourceEnd)).toBe(entry.text)
+  }
+  for (const text of ["补充要求是什么？", "追加要求说明书", "继续按钮如何改色？", "> 补充要求 保留 0。"]) {
+    const independent = user("standalone", text)
+    expect(SessionOutcome.requested([original, independent]).sourceMessageID).toBe(independent.id)
+  }
+})
+
 test("an exact quoted withdrawal is traceable and does not renumber remaining requirements", () => {
   const cancellation = user("cancel", "继续，取消要求“交付 README.md。”")
   const request = SessionOutcome.requested([original, cancellation])

@@ -30,7 +30,7 @@ export function continuationText(text = "") {
   return text
     .trim()
     .match(
-      /^(?:(?:请\s*)?(?:继续|继续执行|继续完成|继续修复|接着做)[，,:：]\s*|(?:补充要求|追加要求|修改要求)[:：]\s*|(?:please\s+)?(?:continue|resume|keep going)[,:]\s+)(.+)$/isu,
+      /^(?:(?:请\s*)?(?:继续|继续执行|继续完成|继续修复|接着做)[，,:：]\s*|(?:补充要求|追加要求|修改要求)(?:\s*[:：]\s*|\s+)|(?:please\s+)?(?:continue|resume|keep going)[,:]\s+)(.+)$/isu,
     )?.[1]
 }
 
