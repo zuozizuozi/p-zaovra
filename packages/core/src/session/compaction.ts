@@ -433,6 +433,20 @@ export const make = <E = never>(dependencies: Dependencies<E>) => {
       let responseStarted = false
       let preparedRequest = false
       let retryAfter: number | undefined
+      const reject = Effect.fnUntraced(function* (message: string) {
+        yield* dependencies.events.publish(SessionEvent.Compaction.Failed, {
+          sessionID: input.sessionID,
+          messageID: attemptID,
+          timestamp: yield* DateTime.now,
+          reason: input.reason ?? "auto",
+          sourceSequence,
+          error: { type: "unknown", message },
+          // A local preflight rejection never reached the model. Once the
+          // stream is admitted, retain unknown usage unless it was reported.
+          ...(!preparedRequest ? { requestPerformed: false } : {}),
+          usage: { ...identity, tokens: usageTokens(usage), reported: usageReported(usage) },
+        })
+      })
       yield* SessionOwnership.check
       const summarized = yield* Effect.gen(function* () {
         // Preparation can reject a revoked or exhausted tidy grant. Keep that
@@ -495,28 +509,18 @@ export const make = <E = never>(dependencies: Dependencies<E>) => {
           retryAfter = SessionRetry.rejected(error.reason) ? (error.retryAfterMs ?? 0) : undefined
           return Effect.succeed(false)
         }),
+        // Cancellation bypasses the normal failure path. Never install the
+        // partial checkpoint or suppress a later, explicitly requested retry.
+        Effect.onInterrupt(() => reject("Compaction interrupted")),
       )
       const summary = chunks.join("")
       if (toolCall) failure = "Compaction attempted a tool call; no tool was executed"
       failure ??= invalidSummary(summary)
       if (!summarized || failure || !finished || !summary.trim()) {
         failedSources.set(input.sessionID, sourceSequence)
-        yield* dependencies.events.publish(SessionEvent.Compaction.Failed, {
-          sessionID: input.sessionID,
-          messageID: attemptID,
-          timestamp: yield* DateTime.now,
-          reason: input.reason ?? "auto",
-          sourceSequence,
-          error: {
-            type: "unknown",
-            message:
-              failure ?? (finished ? "Compaction returned an empty summary" : "Compaction did not finish normally"),
-          },
-          // A local preflight rejection never reached the model. Once the
-          // stream is admitted, retain unknown usage unless it was reported.
-          ...(!preparedRequest ? { requestPerformed: false } : {}),
-          usage: { ...identity, tokens: usageTokens(usage), reported: usageReported(usage) },
-        })
+        yield* reject(
+          failure ?? (finished ? "Compaction returned an empty summary" : "Compaction did not finish normally"),
+        )
         if (toolCall || responseStarted || retryAfter === undefined || attempt === 2 || !dependencies.canRetry)
           return false
         if (!(yield* dependencies.canRetry(input))) return false

@@ -5563,6 +5563,8 @@ describe("SessionRunnerLLM", () => {
       yield* adjust(10_000)
       expect(requests).toHaveLength(2)
       expect((yield* session.context(sessionID)).some((message) => message.type === "compaction")).toBe(false)
+      expect((yield* session.outcome(sessionID)).termination).toMatchObject({ category: "interrupted", source: "user" })
+      expect((yield* SessionUsageQuery.readTotal(sessionID)).calls).toBe(3)
     }),
   )
 
@@ -5735,6 +5737,41 @@ describe("SessionRunnerLLM", () => {
       streamGate = undefined
       expect(requests).toHaveLength(2)
       expect((yield* session.context(sessionID)).some((message) => message.type === "compaction")).toBe(false)
+      expect((yield* session.outcome(sessionID)).termination).toMatchObject({ category: "interrupted", source: "user" })
+      expect((yield* SessionUsageQuery.readTotal(sessionID)).calls).toBe(3)
+    }),
+  )
+
+  it.effect("cancelling an automatic summary settles only that call and records an explicit stop", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      response = fragmentFixture("text", "first", ["Earlier answer"]).completeEvents
+      yield* session.prompt({
+        sessionID,
+        prompt: Prompt.make({ text: "Earlier question ".repeat(180) }),
+        resume: false,
+      })
+      yield* session.resume(sessionID)
+      currentModel = compactModel
+      requests.length = 0
+      streamGate = yield* Deferred.make<void>()
+      streamStarted = yield* Deferred.make<void>()
+      yield* session.prompt({
+        sessionID,
+        prompt: Prompt.make({ text: "Recent exact request ".repeat(180) }),
+        resume: false,
+      })
+      const run = yield* session.resume(sessionID).pipe(Effect.forkChild)
+      yield* Deferred.await(streamStarted)
+      expect(JSON.stringify(requests[0].system)).toContain("conversation summarizer")
+      yield* session.interrupt(sessionID)
+      expect(yield* Fiber.await(run)).toMatchObject({ _tag: "Failure" })
+      streamGate = undefined
+      expect(requests).toHaveLength(1)
+      expect((yield* session.context(sessionID)).some((message) => message.type === "compaction")).toBe(false)
+      expect((yield* session.outcome(sessionID)).termination).toMatchObject({ category: "interrupted", source: "user" })
+      expect((yield* SessionUsageQuery.readTotal(sessionID)).calls).toBe(2)
     }),
   )
 

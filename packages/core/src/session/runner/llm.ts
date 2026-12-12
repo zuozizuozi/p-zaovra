@@ -1334,17 +1334,42 @@ const layer = Layer.effect(
             },
           })
         })
+      const makePublisher = (sequence = entries.at(-1)?.seq ?? system.baselineSeq, snapshot?: string) =>
+        createLLMEventPublisher(events, {
+          catalogModel: model.catalogModel,
+          verificationEnabled,
+          sessionID: session.id,
+          agent: agent.id,
+          inputSequence: Math.max(0, sequence),
+          contextEpoch: Math.max(0, system.baselineSeq),
+          model: {
+            id: ModelV2.ID.make(model.id),
+            providerID: ProviderV2.ID.make(model.provider),
+            ...(session.model?.variant === undefined ? {} : { variant: session.model.variant }),
+          },
+          snapshot,
+        })
+      // The summary settles itself. An overflow also has a rejected original
+      // request, while proactive compaction ran before an execution was sent.
+      const interruptedSummary = (original?: ReturnType<typeof makePublisher>) =>
+        settleInterruptedTurn(session.id, {
+          publisher: original ?? makePublisher(),
+          requestPerformed: !!original,
+          budget: budgetStop?.expired || budgetStop?.closing || budgetStop?.repairExpired,
+        })
       const windowEpoch = `${system.baselineSeq}/${entries.findLast((entry) => entry.message.type === "compaction")?.seq ?? 0}`
       if (
         !deliveryReview &&
         allowCompaction &&
-        (yield* compaction.compactIfNeeded({
-          sessionID: session.id,
-          entries,
-          model,
-          request,
-          contextTokens: contextWindow.estimate(request, windowEpoch).tokens,
-        }))
+        (yield* compaction
+          .compactIfNeeded({
+            sessionID: session.id,
+            entries,
+            model,
+            request,
+            contextTokens: contextWindow.estimate(request, windowEpoch).tokens,
+          })
+          .pipe(Effect.onInterrupt(() => interruptedSummary())))
       )
         return yield* Effect.die(continueAfterCompaction(currentStep))
       // A failed compaction can still consume tokens before falling back to the original request.
@@ -1403,20 +1428,7 @@ const layer = Layer.effect(
           }),
         )
       const startSnapshot = yield* snapshots.capture({ sessionID: session.id })
-      const publisher = createLLMEventPublisher(events, {
-        catalogModel: model.catalogModel,
-        verificationEnabled,
-        sessionID: session.id,
-        agent: agent.id,
-        inputSequence: Math.max(0, inputSequence),
-        contextEpoch: Math.max(0, system.baselineSeq),
-        model: {
-          id: ModelV2.ID.make(model.id),
-          providerID: ProviderV2.ID.make(model.provider),
-          ...(session.model?.variant === undefined ? {} : { variant: session.model.variant }),
-        },
-        snapshot: startSnapshot,
-      })
+      const publisher = makePublisher(inputSequence, startSnapshot)
       const withPublication = Semaphore.makeUnsafe(1).withPermit
       const publish = (
         event: LLMEvent,
@@ -1876,7 +1888,11 @@ const layer = Layer.effect(
             recoverOverflow &&
             !publisher.hasAssistantStarted() &&
             isContextOverflowFailure(overflowFailure ?? failure) &&
-            (yield* restore(recoverOverflow({ sessionID: session.id, entries, model, request })))
+            (yield* restore(
+              recoverOverflow({ sessionID: session.id, entries, model, request }).pipe(
+                Effect.onInterrupt(() => interruptedSummary(publisher)),
+              ),
+            ))
           )
             return yield* Effect.die(continueAfterOverflowCompaction(currentStep))
           if (overflowFailure)
