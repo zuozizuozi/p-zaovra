@@ -3,6 +3,7 @@ export * as MemoryRecorder from "./recorder"
 import path from "node:path"
 import { eq } from "drizzle-orm"
 import { Effect, Layer, Stream } from "effect"
+import { SessionRequest } from "@zaovra-ai/schema/session-request"
 import { Database } from "../database/database"
 import { makeGlobalNode } from "../effect/app-node"
 import { EventV2 } from "../event"
@@ -61,9 +62,21 @@ export function practice(input: { command: string; declared?: string; cwd?: stri
 const standing =
   /以后[^。！？!?\n]{0,12}?(?:都|不要|别|请|要|只|用|记得|一律)|今后|从现在(?:起|开始)|记住|永远不要|一律|from now on|going forward|remember (?:that|to)\b|\balways (?:use|run|reply|answer|write|ask)\b|\bnever (?:use|run|commit|push|delete)\b|\b(?:do not|don't) ever\b/i
 
+// A scoped rule may name the field and unit before it states the constraint.
+// Do not expand the general "以后" pattern to arbitrary future plans.
+const projectRule =
+  /以后(?:在|对|对于)?(?:本|该|这个|当前)(?:项目|仓库|工程)[^。！？!?\n]{0,80}?(?:固定为|限制为|上限为|下限为|必须|统一用|统一使用|默认为|默认使用)/
+const optOut =
+  /(?:不要|不必|不用|不需要|不能|禁止|别|无需)\s*(?:再|永久|长期|自动)?\s*(?:记住|记下|写入记忆|存入记忆)|\b(?:do not|don't|never)\s+(?:remember|memorize)\b/i
+const reference =
+  /^(?:请|请你|请帮我|帮我)?记住(?:这个|这条|上述|上面|这些|以上|刚才的|它)?(?:项目|个人)?(?:约定|偏好|要求|规则|习惯|设置|信息|内容)?(?:[，,]\s*(?:请)?(?:只|仅)?(?:回复|回答|确认|回我|说).*)?[。！!.]?$/
+const example =
+  /^(?:>|[“「『"']|(?:请)?(?:翻译|转述|分析|解释|引用)|(?:示例|例子|原文|举例|example|quote)\s*[:：]|translate\b)/i
+
 /** Keep the instruction's identity when retaining its adjacent, explicit reason. */
 export function standingInstructions(text: string) {
   const input = text.slice(0, 4000)
+  const fences = SessionRequest.fencedRanges(input)
   const sentences = Array.from(input.matchAll(/[\s\S]+?(?:[。！？!?\n]|(?<=\.)\s+|$)/g))
   return sentences
     .flatMap((sentence, index) => {
@@ -76,13 +89,26 @@ export function standingInstructions(text: string) {
       )
         return []
       const instruction = sentence[0].trim()
-      if (instruction.length < 4 || instruction.length > 200 || !standing.test(instruction)) return []
+      if (
+        instruction.length < 4 ||
+        instruction.length > 200 ||
+        (!standing.test(instruction) && !projectRule.test(instruction)) ||
+        optOut.test(instruction) ||
+        reference.test(instruction) ||
+        /[?？]$/.test(instruction) ||
+        example.test(instruction) ||
+        fences.some(([start, end]) => sentence.index < end && sentence.index + sentence[0].length > start)
+      )
+        return []
       const next = sentences[index + 1]
+      // An explicit refusal can qualify the sentence immediately before it.
+      if (next && optOut.test(next[0]) && !example.test(next[0].trim())) return []
       if (
         !next ||
         /[\r\n]/.test(sentence[0]) ||
         !/^(?:原因(?:是|在于)|这是因为|the reason (?:is\b|for this is\b)|this is because\b)/i.test(next[0].trim()) ||
         standing.test(next[0]) ||
+        projectRule.test(next[0]) ||
         (text.length > input.length && next.index + next[0].length === input.length)
       )
         return [{ instruction, text: instruction }]

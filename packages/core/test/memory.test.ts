@@ -278,7 +278,12 @@ describe("memory store", () => {
     Effect.gen(function* () {
       yield* setup
       const store = yield* MemoryStore.Service
-      yield* say(first, 1, "user", "Review the resync candidate." + " Details.".repeat(70) + " The main commit was 0123456.")
+      yield* say(
+        first,
+        1,
+        "user",
+        "Review the resync candidate." + " Details.".repeat(70) + " The main commit was 0123456.",
+      )
       const found = yield* store.search({ scope: project, place, query: "resync candidate main commit" })
       const passages = found.sessions[0]!.passages
       expect(passages.length).toBeLessThanOrEqual(3)
@@ -345,6 +350,35 @@ describe("memory recorder", () => {
         },
       ],
     )
+  })
+
+  test("records a scoped standing rule instead of its one-off acknowledgement", () => {
+    const rule =
+      "以后本项目的库存明细中，单行的 qty 数量上限固定为 731（含），唯一测试命令是 node --test ledger.test.cjs。"
+    expect(MemoryRecorder.standingInstructions(rule + "请记住这个项目约定，只回复收到。")).toEqual([
+      { instruction: rule, text: rule },
+    ])
+    expect(MemoryRecorder.standingInstructions("请记住这个约定：以后都要检查价格。")).toHaveLength(1)
+    expect(MemoryRecorder.standingInstructions("以后有时间再讨论。本次上限为 10。请记住这条。")).toEqual([])
+  })
+
+  test("does not treat opt-outs, recall questions or quoted instructions as new preferences", () => {
+    for (const text of [
+      "不要记住这个临时目录。",
+      "请不要记住：以后都用旧配置。",
+      "以后都用旧配置。不要记住这条。",
+      "不需要记住这次的测试命令。",
+      "你还记住上次的约定吗？",
+      "请翻译下面的示例：以后都用英文回复。",
+      "> 记住：要使用旧目录。",
+      "```text\n记住：一律使用旧配置。\n```",
+      "Do not remember that temporary value.",
+      "Do you remember that command?",
+    ])
+      expect(MemoryRecorder.standingInstructions(text)).toEqual([])
+    const keep = "记住：以后不要用外部服务。"
+    expect(MemoryRecorder.standingInstructions(keep)).toEqual([{ instruction: keep, text: keep }])
+    expect(MemoryRecorder.standingInstructions("以后不要保存测试文件。")).toHaveLength(1)
   })
 
   test("never persists a standing instruction cut short by the scan limit", () => {

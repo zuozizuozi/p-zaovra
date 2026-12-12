@@ -119,7 +119,7 @@ export function requested<T extends Message>(messages: readonly T[], version: (t
 }
 
 /** CommonMark fences include their delimiters and run to EOF if unclosed. */
-function fencedRanges(text: string) {
+export function fencedRanges(text: string) {
   const ranges: [number, number][] = []
   let open: { start: number; marker: string } | undefined
   for (const line of text.matchAll(/[^\r\n]*(?:\r\n|[\r\n]|$)/g)) {
