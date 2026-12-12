@@ -144,14 +144,25 @@ test("script binary outputs are verified from actual safe FS metadata; old/missi
   ])
   expect(f.items.some((item) => item.target === "command.txt" || item.target.includes(".."))).toBe(false)
   expect([...(await readFile(path.join(f.root, "report.png")))]).toEqual([137, 80, 78, 71, 0, 255])
-  await writeFile(path.join(f.root, "..", "outside.pdf"), "outside")
-  await symlink(path.join(f.root, "..", "outside.pdf"), path.join(f.root, "linked.pdf"))
+  const outside = path.resolve(f.root, "..", "outside")
+  await mkdir(outside)
+  await writeFile(path.join(outside, "report.pdf"), "outside")
+  // A standard Windows user may create a directory junction without permission
+  // to make file symlinks. In both cases the target escapes the project.
+  let link = "linked.pdf"
+  try {
+    await symlink(path.join(outside, "report.pdf"), path.join(f.root, link))
+  } catch (error) {
+    if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error
+    await symlink(outside, path.join(f.root, "linked"), "junction")
+    link = "linked/report.pdf"
+  }
   expect(
     await inspectTurnDeliverables(
-      [{ target: "linked.pdf", kind: "file", source: "reply", after: f.started }],
+      [{ target: link, kind: "file", source: "reply", after: f.started }],
       (target) => inspectArtifactFile({ target, directory: f.root }),
     ),
-  ).toEqual({ "linked.pdf": false })
+  ).toEqual({ [link]: false })
 })
 
 test("actual Solid cards show binary/empty/modified outputs and hide unverified declarations", async () => {
