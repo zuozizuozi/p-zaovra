@@ -41,9 +41,26 @@ function scan(text: string, visit: (term: string, weight: number, strong: boolea
 function references(text: string) {
   const files = new Set<string>()
   const names = new Set<string>()
-  const normalized = text.normalize("NFKC").toLowerCase().replaceAll("\\", "/")
+  // Chinese prose often touches both ends of a path. Break after the
+  // extension, including when another filename follows a conjunction.
+  const normalized = text
+    .normalize("NFKC")
+    .toLowerCase()
+    .replaceAll("\\", "/")
+    .replace(/(\.[a-z][a-z0-9]*)(?=\p{Script=Han})(?:和|与|或|以及)?/gu, "$1 ")
   for (const match of normalized.matchAll(/[\p{L}\p{N}_@./-]+/gu)) {
-    const word = match[0].replace(/^[./]+|[.-]+$/g, "")
+    // Strip a leading instruction only, never an arbitrary Han prefix:
+    // 成都api/ and 合肥api/ can be different directories.
+    const quoted = /["'`“‘「『]/u.test(normalized[match.index - 1] ?? "")
+    const path = quoted
+      ? match[0]
+      : match[0]
+          .replace(
+            /^\p{Script=Han}*?(?:运行|执行|查找|查看|看一下|请看|请查|检查|确认|核对|对比|修改|修复|调试)(?=[a-z0-9_@.])/u,
+            "",
+          )
+          .replace(/^(?:请|帮我)(?:查看|检查|确认|核对|修改|修复|看|查)(?=\p{Script=Han})/u, "")
+    const word = path.replace(/^[./]+|[.-]+$/g, "")
     if (/\.[a-z][a-z0-9]*$/.test(word)) files.add(word)
     else if (/^[a-z][a-z0-9]*_[a-z0-9_]+$/.test(word)) names.add(word)
   }
