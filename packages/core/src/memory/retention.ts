@@ -10,12 +10,17 @@ import { SessionMessageTable } from "../session/sql"
 // itself be a standing project preference. A refusal can precede or follow
 // the content, including across blank lines and the recorder's scan boundary.
 const zh =
-  /(?:不要|不必|不用|不需要|不能|禁止|别|无需|请勿|切勿)(?:\s*(?:(?:再|永久|长期|自动)\s*)?(?:记住|记下)|[^。！？!?\r\n]{0,40}?(?:写入|记入|存入|保存到|保存为|记录到|加入|添加到|放入|形成|作为|当作)(?:你的|我的|项目|用户|个人|全局|长期|永久|跨会话|的|\s){0,6}记忆)/
+  /(?:不要|不必|不用|不需要|不能|禁止|别|无需|请勿|切勿|不准)\s*(?:(?:(?:再|永久|长期|自动)\s*)?(?:(?:把|将)[^。！？!?，,；;\r\n]{1,40}?)?(?:记住|记下)|[^。！？!?\r\n]{0,40}?(?:写入|写进|写到|记入|记到|记在|存入|存到|存进|存为|保存[到为进至]|记录[到为进至]|加入|添加[到进至]|放入|放到|形成|作为|当作|留作)(?:你的|我的|项目|用户|个人|全局|长期|永久|跨会话|的|\s){0,6}记忆)/
 const en =
-  /(?:^|[.!?,:;。！？\n][ \t]*)(?:please\s+)?(?:do\s+not|don['’]t|never)\s+(?:ever\s+)?(?:remember\b|memori[sz]e\b|(?:store|save|keep|put|add|record)\s+(?:this|that|it|these|the following)\b[^.!?\r\n]{0,48}?\b(?:as|in|to|into)\s+(?:(?:a|your|my|project|long[- ]term|persistent)\s+){0,3}memory\b)/i
+  /(?:^|[.!?,:;。！？\n][ \t]*)(?:please\s+)?(?:do\s+not|don['’]t|never)\s+(?:ever\s+)?(?:remember\b|memori[sz]e\b|(?:store|save|keep|put|add|record|retain|commit|write)\s+(?:this|that|it|these|the following)\b[^.!?\r\n]{0,48}?\b(?:as|in|to|into)\s+(?:(?:a|your|my|project|long[- ]term|persistent)\s+){0,3}memor(?:y|ies)\b)/i
+const keepOut =
+  /(?:^|[.!?,:;。！？\n][ \t]*)(?:please\s+)?keep\s+(?:this|that|it|these)\b[^.!?\r\n]{0,48}?\bout of\s+(?:(?:your|my|project|long[- ]term|persistent)\s+){0,3}memor(?:y|ies)\b/i
+const localOnly =
+  /(?:^|[.!?,:;。！？；，：\n][ \t]*)(?:(?:请)?(?:仅|只)(?:用于|限于?|在)?(?:本次|这次|当前|本轮|这轮)(?:对话|会话|聊天)(?:中|内)?(?:有效|使用|可用)?|(?:for|in) (?:this|the current) (?:session|conversation|chat) only)(?=$|[.,:;!?。！？，：；\s])/i
 
 function declined(text: string) {
-  return zh.test(text) || en.test(text.trimStart())
+  const input = text.trimStart()
+  return zh.test(input) || en.test(input) || keepOut.test(input) || localOnly.test(input)
 }
 
 // Avoid promoting literal credentials from otherwise ordinary instructions,

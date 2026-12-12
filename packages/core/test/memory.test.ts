@@ -7,6 +7,7 @@ import { LayerNode } from "@zaovra-ai/core/effect/layer-node"
 import { EventV2 } from "@zaovra-ai/core/event"
 import { MemoryContext } from "@zaovra-ai/core/memory/context"
 import { MemoryRecorder } from "@zaovra-ai/core/memory/recorder"
+import { MemoryRetention } from "@zaovra-ai/core/memory/retention"
 import { MemoryStore } from "@zaovra-ai/core/memory/store"
 import { Memory } from "@zaovra-ai/schema/memory"
 import { Project } from "@zaovra-ai/core/project"
@@ -513,6 +514,44 @@ describe("memory recorder", () => {
     ])
     expect(MemoryRecorder.standingInstructions("请记住这个约定：以后都要检查价格。")).toHaveLength(1)
     expect(MemoryRecorder.standingInstructions("以后有时间再讨论。本次上限为 10。请记住这条。")).toEqual([])
+  })
+
+  test.each([
+    "别把下面这段记住。",
+    "不要把这条信息写进长期记忆。",
+    "这段话不要存到记忆里。",
+    "仅限本次对话，不要留作长期记忆。",
+    "请不要将它添加进你的跨会话记忆。",
+    "这次对话到此为止，请别把它记下来。",
+    "仅本次会话有效。",
+    "请勿将本次记录写到项目记忆里。",
+    "Do not retain this in long-term memory.",
+    "Don't add this to your memory.",
+    "Do not save this to memory.",
+    "Please don’t commit that to memory.",
+    "Keep this out of your project memory.",
+    "For this chat only.",
+    "Please don’t store these details in your memories.",
+  ])("excludes a whole prompt for a user retention boundary: %s", (decline) => {
+    const rule = "以后本项目的报表编号固定为 PINE-829。"
+    for (const text of [decline + "\n" + rule, rule + "\n\n" + decline]) {
+      expect(MemoryRetention.excludesPrompt(text)).toBe(true)
+      expect(MemoryRecorder.standingInstructions(text)).toEqual([])
+    }
+  })
+
+  test("retains actual project instructions that are not memory refusals", () => {
+    for (const rule of [
+      "以后不要保存测试文件。",
+      "以后请不要把密钥写进日志。",
+      "以后不要把测试文件存到内存里。",
+      "记住：以后不要删除本项目的记忆目录。",
+      "From now on, never commit test fixtures to git.",
+      "Always use a local in-memory database for tests.",
+      "记住：以后本项目的按钮名固定为「仅本次会话有效」。",
+      "以后请不要忘了记住我常用的命令。",
+    ])
+      expect(MemoryRetention.excludesPrompt(rule)).toBe(false)
   })
 
   test("does not treat opt-outs, recall questions or quoted instructions as new preferences", () => {

@@ -174,6 +174,12 @@ test("memory opt-out keeps a prompt and its reply out of recall, notes and tidy 
       const original = yield* h.create()
       const reply = "The code is ORCHID987."
       const hidden = yield* h.turn(original.id, reply, "请不要记住这条消息。临时代号为 ORCHID987。")
+      yield* h.turn(original.id, "The temporary name is PINE829.", "请不要把这条信息写进长期记忆。代号 PINE829。")
+      yield* h.turn(
+        original.id,
+        "The temporary name is YARROW417.",
+        "Code YARROW417. Do not retain this in long-term memory.",
+      )
       yield* h.turn(original.id, "The regular code is FOREST731.")
       const row = yield* h.database.db
         .select()
@@ -189,6 +195,8 @@ test("memory opt-out keeps a prompt and its reply out of recall, notes and tidy 
           place: { project: h.here.project.id, directory: h.here.directory },
         })
       expect((yield* search("ORCHID987")).sessions).toEqual([])
+      expect((yield* search("PINE829")).sessions).toEqual([])
+      expect((yield* search("YARROW417")).sessions).toEqual([])
       expect((yield* search("FOREST731")).sessions).toHaveLength(1)
       const run = yield* h.grant()
       const listed = yield* h.call(run.session_id, { action: "list" })
@@ -197,6 +205,8 @@ test("memory opt-out keeps a prompt and its reply out of recall, notes and tidy 
       const visible = yield* h.read(run.session_id, original.id)
       expect(visible).toHaveLength(2)
       expect(JSON.stringify(visible)).not.toContain("ORCHID987")
+      expect(JSON.stringify(visible)).not.toContain("PINE829")
+      expect(JSON.stringify(visible)).not.toContain("YARROW417")
       expect(visible[1]?.text).toContain("FOREST731")
       const forged = yield* h.call(run.session_id, {
         action: "save",
