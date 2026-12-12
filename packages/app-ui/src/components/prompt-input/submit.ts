@@ -443,6 +443,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
   const handleSubmit = async (event: Event) => {
     event.preventDefault()
+    if (tabs.composerPending()) return
     const draftID = search.draftId
     const key = params.id
       ? JSON.stringify([sdk().scope, sdk().directory, "session", params.id])

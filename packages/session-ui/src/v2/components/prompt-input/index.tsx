@@ -175,6 +175,7 @@ export function PromptInputV2(props: PromptInputV2Props) {
             }}
             data-component="prompt-input"
             role="textbox"
+            aria-busy={props.disabled || undefined}
             aria-multiline="true"
             aria-label="Prompt"
             contenteditable={!props.disabled && !props.readOnly}
@@ -186,6 +187,7 @@ export function PromptInputV2(props: PromptInputV2Props) {
             class="relative z-10 block min-h-[60px] max-h-[180px] w-full overflow-y-auto whitespace-pre-wrap bg-transparent px-4 pt-4 pb-2 text-[13px] font-[440] leading-5 text-v2-text-text-base focus:outline-none empty:before:content-['\200B'] [&_[data-mention=file]]:text-syntax-property [&_[data-mention=agent]]:text-syntax-type [&_[data-mention=reference]]:text-syntax-keyword"
             classList={{ "font-mono!": state.mode === "shell", "opacity-50": props.disabled }}
             onInput={(event) => {
+              if (props.disabled || props.readOnly) return
               const cursor = editorCursor(event.currentTarget)
               const prompt = parsePromptInputV2Editor(event.currentTarget)
               const images = props.controller.parts().filter((part) => part.type === "image")
@@ -193,6 +195,7 @@ export function PromptInputV2(props: PromptInputV2Props) {
               props.controller.onInput(prompt.map((part) => part.content).join(""), [...prompt, ...images], cursor)
             }}
             onKeyDown={(event) => {
+              if (props.disabled || props.readOnly) return
               if (props.controller.onKeyDown(event)) return
               if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
                 event.preventDefault()
@@ -202,7 +205,10 @@ export function PromptInputV2(props: PromptInputV2Props) {
             }}
             onKeyUp={updateCursor}
             onPointerUp={updateCursor}
-            onPaste={props.controller.onPaste}
+            onPaste={(event) => {
+              if (props.disabled || props.readOnly) return event.preventDefault()
+              props.controller.onPaste(event)
+            }}
             onFocus={() => props.controller.dispatch({ type: "focus.editor" })}
           />
           <Show when={!props.controller.value()}>
@@ -270,7 +276,7 @@ export function PromptInputV2(props: PromptInputV2Props) {
             <PromptInputV2SubmitButton
               mode={state.mode}
               stopping={view.submit.stopping()}
-              disabled={!props.controller.canSubmit()}
+              disabled={!!props.disabled || !props.controller.canSubmit()}
               sendLabel="Send"
               stopLabel="Stop"
               onSubmit={props.controller.submit}

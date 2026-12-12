@@ -7,6 +7,7 @@ import { PermissionModeControl } from "./permission-mode-control"
 import { FollowupChip } from "./followup-chip"
 import { customSlashCommands } from "./prompt-input/custom-slash-commands"
 import { useParams } from "@solidjs/router"
+import { useTabs } from "@/context/tabs"
 import { DialogAttachmentText } from "./dialog-attachment-text"
 import { useDialog } from "@zaovra-ai/ui/context/dialog"
 import { ProviderIcon } from "@zaovra-ai/ui/provider-icon"
@@ -57,6 +58,7 @@ export type PromptInputV2ComposerController = PromptInputV2Interaction & {
 }
 
 export function PromptInputV2Composer(props: PromptInputV2ComposerProps) {
+  const tabs = useTabs()
   useFeedbackModel(() => props.controller.model.selection.current())
   const command = useCommand()
   const language = useLanguage()
@@ -100,6 +102,7 @@ export function PromptInputV2Composer(props: PromptInputV2ComposerProps) {
   return (
     <div class="flex flex-col gap-3">
       <PromptInputV2
+        disabled={tabs.composerPending()}
         attachLabel={language.t("prompt.addFiles")}
         suggestionLabels={{
           empty: language.t("prompt.popover.emptyResults"),

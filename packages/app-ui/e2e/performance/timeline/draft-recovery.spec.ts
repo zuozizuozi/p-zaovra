@@ -119,3 +119,68 @@ test("a restored draft in a missing directory recovers to an available project",
   await page.keyboard.press("Control+n")
   await expect(page.getByText("Directory unavailable", { exact: true })).toHaveCount(0)
 })
+
+for (const change of ["finish", "switch"] as const) {
+  test(`a pending new chat cannot submit the previous draft, then ${change}`, async ({ page }) => {
+    await mockStressTimeline(page)
+    await installTimelineSettings(page)
+    await installStressSessionTabs(page)
+    const source = stressSessionHref(fixture.sourceID)
+    await page.goto(source)
+    const editor = page.locator('[data-component="prompt-input"]').first()
+    await expect(editor).toBeEditable()
+    await editor.fill("UNSENT_SOURCE_ONLY")
+    const sent: string[] = []
+    page.on("request", (request) => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.startsWith("/api/session"))
+        sent.push(request.url())
+    })
+    const waiting = Promise.withResolvers<void>()
+    const requested = page.waitForRequest("**/api/location*")
+    await page.route(
+      "**/api/location*",
+      async (route) => {
+        await waiting.promise
+        await route.fallback()
+      },
+      { times: 1 },
+    )
+    try {
+      await page.keyboard.press("Control+n")
+      await requested
+      await expect(editor).toHaveAttribute("aria-busy", "true")
+      await expect(editor).not.toBeEditable()
+      await editor.evaluate((element) => {
+        const clipboardData = new DataTransfer()
+        clipboardData.setData("text/plain", "NOT_FOR_SOURCE")
+        element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }))
+        element.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))
+        element.closest("form")?.requestSubmit()
+      })
+      await expect(editor).toHaveText("UNSENT_SOURCE_ONLY")
+      if (change === "switch") {
+        await page.evaluate((path) => {
+          const link = document.createElement("a")
+          link.href = path
+          document.body.append(link)
+          link.click()
+          link.remove()
+        }, stressSessionHref(fixture.targetID))
+        await expect(page).toHaveURL(new URL(stressSessionHref(fixture.targetID), page.url()).href)
+      }
+    } finally {
+      waiting.resolve()
+    }
+    const request = await requested
+    await (await request.response())?.finished()
+    await expect(editor).toBeEditable()
+    if (change === "switch") await expect(page).toHaveURL(new URL(stressSessionHref(fixture.targetID), page.url()).href)
+    else await expect(page).toHaveURL(/\/new-session\?draftId=/)
+    await expect(editor).toBeEmpty()
+    await editor.fill("DESTINATION_ONLY")
+    await page.goBack()
+    await expect(page).toHaveURL(new URL(source, page.url()).href)
+    await expect(editor).toHaveText("UNSENT_SOURCE_ONLY")
+    expect(sent).toEqual([])
+  })
+}

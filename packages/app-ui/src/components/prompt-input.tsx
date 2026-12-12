@@ -55,6 +55,7 @@ import { PermissionModeControl } from "./permission-mode-control"
 import { FollowupChip } from "./followup-chip"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
+import { useTabs } from "@/context/tabs"
 import { createSessionTabs } from "@/pages/session/helpers"
 import {
   createTextFragment,
@@ -143,6 +144,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const language = useLanguage()
   const platform = usePlatform()
   const tabs = () => props.controls.session.tabs
+  const navigation = useTabs()
   let editorRef!: HTMLDivElement
   let fileInputRef: HTMLInputElement | undefined
   let scrollRef!: HTMLDivElement
@@ -1512,20 +1514,28 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               role="textbox"
               aria-multiline="true"
               aria-label={placeholder()}
-              contenteditable="true"
+              aria-busy={navigation.composerPending() || undefined}
+              contenteditable={!navigation.composerPending()}
               autocapitalize={store.mode === "normal" ? "sentences" : "off"}
               autocorrect={store.mode === "normal" ? "on" : "off"}
               spellcheck={store.mode === "normal"}
               inputMode="text"
               // @ts-expect-error
               autocomplete="off"
-              onInput={handleInput}
-              onPaste={handlePaste}
+              onInput={() => {
+                if (!navigation.composerPending()) handleInput()
+              }}
+              onPaste={(event) => {
+                if (navigation.composerPending()) return event.preventDefault()
+                void handlePaste(event)
+              }}
               onCompositionStart={handleCompositionStart}
               onCompositionEnd={handleCompositionEnd}
               onFocus={handleFocus}
               onBlur={handleBlur}
-              onKeyDown={handleKeyDown}
+              onKeyDown={(event) => {
+                if (!navigation.composerPending()) handleKeyDown(event)
+              }}
               classList={{
                 "select-text": true,
                 "w-full pl-3 pr-2 pt-2 text-14-regular text-text-strong focus:outline-none whitespace-pre-wrap": true,

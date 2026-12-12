@@ -3,8 +3,8 @@ import { createSimpleContext } from "@zaovra-ai/ui/context"
 import { createStore, produce } from "solid-js/store"
 import { Persist, persisted, removePersisted, draftPersistedKeys } from "@/utils/persist"
 import { ServerConnection, useServer } from "./server"
-import { batch, createEffect, getOwner, onCleanup, onMount, startTransition } from "solid-js"
-import { useLocation, useNavigate } from "@solidjs/router"
+import { batch, createEffect, createSignal, getOwner, onCleanup, onMount, startTransition } from "solid-js"
+import { useBeforeLeave, useIsRouting, useLocation, useNavigate } from "@solidjs/router"
 import { usePlatform } from "./platform"
 import { uuid } from "@/utils/uuid"
 import { SessionTabsRemovedDetail } from "@/components/titlebar-session-events"
@@ -80,6 +80,12 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
 
     const navigate = useNavigate()
     const location = useLocation()
+    const routing = useIsRouting()
+    // The previous composer remains mounted during directory lookup, draft
+    // hydration and the router transition. Never submit to it after New chat.
+    const [opening, setOpening] = createSignal<symbol>()
+    useBeforeLeave(() => setOpening(undefined))
+    onCleanup(() => setOpening(undefined))
     const memory = createTabMemory(getOwner())
 
     const closing = new Set<string>()
@@ -215,6 +221,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
     }
 
     const actions = {
+      composerPending: () => !!opening() || routing(),
       addSessionTab: (tab: Omit<SessionTab, "type">) => {
         const next = { type: "session" as const, ...tab }
         const existing = store.find((item) => tabKey(item) === tabKey(next))
@@ -250,51 +257,61 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         model?: PromptModel,
         options?: { replace?: boolean },
       ) {
-        await ready.promise
-        const directory = await resolveDirectory(draft)
-        if (!directory) {
-          navigate("/?view=projects", options)
-          return
-        }
-        await Promise.all(
-          store
-            .filter((tab) => tab.type === "draft")
-            .map(
-              (tab) => memory.ensure(tabKey(tab), "prompt", () => createDraftPromptSession(tab.draftID)).ready.promise,
-            ),
-        )
-        // Re-read after hydration so rapid clicks reuse the draft created by the
-        // preceding call. Never replace text, attachments or selected context.
-        const existing =
-          !prompt &&
-          store.find((tab) => {
-            if (
-              tab.type !== "draft" ||
-              tab.server !== draft.server ||
-              pathKey(tab.directory) !== pathKey(directory) ||
-              tab.worktree !== draft.worktree
-            )
-              return false
-            const state = memory.get<PromptSession>(tabKey(tab), "prompt")
-            return state?.ready() && !state.dirty() && state.context.items().length === 0
-          })
-        if (existing) {
-          if (model) memory.get<PromptSession>(tabKey(existing), "prompt")?.model.set(model)
-          navigateTab(existing, options)
-          return existing
-        }
-        const draftID = uuid()
-        const tab = { type: "draft" as const, draftID, ...draft, directory }
-        memory.ensure(tabKey(tab), "prompt", () => createDraftPromptSession(draftID, { prompt, model }))
-        batch(() => {
-          setStore(
-            produce((tabs) => {
-              tabs.push(tab)
-            }),
+        const request = Symbol()
+        setOpening(request)
+        try {
+          await ready.promise
+          if (opening() !== request) return
+          const directory = await resolveDirectory(draft)
+          if (opening() !== request) return
+          if (!directory) {
+            navigate("/?view=projects", options)
+            return
+          }
+          await Promise.all(
+            store
+              .filter((tab) => tab.type === "draft")
+              .map(
+                (tab) =>
+                  memory.ensure(tabKey(tab), "prompt", () => createDraftPromptSession(tab.draftID)).ready.promise,
+              ),
           )
-          navigate(draftHref(draftID), options)
-        })
-        return tab
+          if (opening() !== request) return
+          // Re-read after hydration so rapid clicks reuse the draft created by the
+          // preceding call. Never replace text, attachments or selected context.
+          const existing =
+            !prompt &&
+            store.find((tab) => {
+              if (
+                tab.type !== "draft" ||
+                tab.server !== draft.server ||
+                pathKey(tab.directory) !== pathKey(directory) ||
+                tab.worktree !== draft.worktree
+              )
+                return false
+              const state = memory.get<PromptSession>(tabKey(tab), "prompt")
+              return state?.ready() && !state.dirty() && state.context.items().length === 0
+            })
+          if (existing) {
+            if (model) memory.get<PromptSession>(tabKey(existing), "prompt")?.model.set(model)
+            navigateTab(existing, options)
+            return existing
+          }
+          const draftID = uuid()
+          const tab = { type: "draft" as const, draftID, ...draft, directory }
+          memory.ensure(tabKey(tab), "prompt", () => createDraftPromptSession(draftID, { prompt, model }))
+          batch(() => {
+            setStore(
+              produce((tabs) => {
+                tabs.push(tab)
+              }),
+            )
+            navigate(draftHref(draftID), options)
+          })
+          return tab
+        } finally {
+          if (opening() === request) setOpening(undefined)
+        }
       },
       async recoverDraft(draftID: string) {
         const draft = actions.draft(draftID)
