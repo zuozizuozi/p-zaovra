@@ -550,6 +550,8 @@ export const dict = {
   "session.budget.tokens": "Total tokens",
   "session.recovery.budgetStopped": "The session budget was reached; work has stopped.",
   "session.recovery.failed": "This run failed. You can continue from the retained conversation.",
+  "session.recovery.requestUnknown":
+    "The last request may have completed and incurred a charge. Automatic retries have stopped. Check the result before continuing, which sends a new request.",
   "session.recovery.budgetHint": "Raise the limits for this session to continue. Default limits stay unchanged.",
   "session.recovery.invalidBudget":
     "Raise at least one limit above its current value and usage; keep the other limit unchanged or higher.",

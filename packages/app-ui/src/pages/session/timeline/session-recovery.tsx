@@ -60,6 +60,10 @@ export function SessionRecovery(props: { message: AssistantMessage; active: bool
       : undefined
   }
   const budgetStop = () => terminal()?.termination?.category === "budget"
+  const requestUnknown = () => {
+    const error = props.message.error
+    return error?.name === "APIError" && error.data.metadata?.requestOutcome === "unknown"
+  }
   const failed = () =>
     terminal()?.state === "failed" || (!!props.message.error && props.message.error.name !== "MessageAbortedError")
   const budget = createQuery(
@@ -168,9 +172,18 @@ export function SessionRecovery(props: { message: AssistantMessage; active: bool
         <Show
           when={outcome.isError && props.active}
           fallback={
-            <p class="text-text-weak">
-              {language.t(budgetStop() ? "session.recovery.budgetStopped" : "session.recovery.failed")}
-            </p>
+            <Show
+              when={!budgetStop() && requestUnknown()}
+              fallback={
+                <p class="text-text-weak">
+                  {language.t(budgetStop() ? "session.recovery.budgetStopped" : "session.recovery.failed")}
+                </p>
+              }
+            >
+              <p role="alert" class="text-text-strong">
+                {language.t("session.recovery.requestUnknown")}
+              </p>
+            </Show>
           }
         >
           <p role="alert">{language.t("session.recovery.outcomeUnavailable")}</p>
