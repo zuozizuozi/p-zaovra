@@ -33,7 +33,7 @@ export const dict = {
   "settings.memory.task.running": "正在整理",
   "settings.memory.task.paused": "待开始或已暂停，需要明确继续",
   "settings.memory.task.completed": "已完成",
-  "settings.memory.task.cancelled": "已取消",
+  "settings.memory.task.cancelled": "已取消。已保存的内容和用量记录仍保留。要继续整理，请重新确认新任务。",
   "settings.memory.task.stopped": "因错误停止，可打开整理对话查看原因",
   "settings.memory.task.charged": "已占用 tokens",
   "settings.memory.task.unknown": "仍保留的未确认占额",

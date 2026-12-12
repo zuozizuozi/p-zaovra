@@ -13,6 +13,7 @@ import { Hash } from "../util/hash"
 import { extractedKey, spoken } from "./extracted-source"
 import { MemoryFileEvidence } from "./file-evidence"
 import { MemoryNoteTable, MemoryRecoveryTable, MemoryRecoveryClaimTable } from "./sql"
+import { MemoryTidyRunTable } from "./tidy.sql"
 
 export { spoken } from "./extracted-source"
 
@@ -1013,8 +1014,12 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
           })
           .from(SessionMessageTable)
           .innerJoin(SessionTable, eq(SessionTable.id, SessionMessageTable.session_id))
+          // Tidy output can restate other layers or notes that have since been
+          // removed. Retrieve the current notes/pages, never the housekeeping chat.
+          .leftJoin(MemoryTidyRunTable, eq(MemoryTidyRunTable.session_id, SessionTable.id))
           .where(
             and(
+              isNull(MemoryTidyRunTable.id),
               eq(SessionTable.project_id, place.project),
               ...(place.project === ProjectV2.ID.global ? [eq(SessionTable.directory, place.directory)] : []),
               inArray(SessionMessageTable.type, ["user", "assistant"]),

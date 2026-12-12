@@ -30,7 +30,7 @@ export const dict = {
   "settings.memory.task.running": "Running",
   "settings.memory.task.paused": "Ready or paused — explicit start required",
   "settings.memory.task.completed": "Completed",
-  "settings.memory.task.cancelled": "Cancelled",
+  "settings.memory.task.cancelled": "Cancelled. Saved work and usage are retained. Confirm a new task to continue.",
   "settings.memory.task.stopped": "Stopped with an error — open the tidy conversation for details",
   "settings.memory.task.charged": "Charged tokens",
   "settings.memory.task.unknown": "Unconfirmed reservations retained",

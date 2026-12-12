@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
+import { sql } from "drizzle-orm"
 import { Database } from "@zaovra-ai/core/database/database"
 import { AppNodeBuilder } from "@zaovra-ai/core/effect/app-node-builder"
 import { LayerNode } from "@zaovra-ai/core/effect/layer-node"
@@ -254,6 +255,22 @@ describe("memory store", () => {
       expect(yield* store.list(project)).toEqual([])
       expect(yield* store.list(user)).toHaveLength(1)
       yield* store.clear(user)
+    }),
+  )
+
+  it.live("old tidy responses cannot reintroduce deleted notes through conversation search", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const store = yield* MemoryStore.Service
+      const { db } = yield* Database.Service
+      yield* say(first, 1, "assistant", "Status: goldenrod internal housekeeping output")
+      yield* say(second, 1, "assistant", "Use goldenrod as a color in the welcome screen")
+      yield* db.run(sql`INSERT INTO memory_tidy_run
+        (id,request_id,session_id,scope,directory,model,token_limit,daily_limit,state,time_created)
+        VALUES ('tidy','req',${first},${project},'/project','{}',100,200,'completed',1)`)
+      const found = yield* store.search({ scope: project, place, query: "goldenrod" })
+      expect(found.sessions.map((item) => item.sessionID)).toEqual([second])
+      expect(JSON.stringify(found)).not.toContain("housekeeping")
     }),
   )
 

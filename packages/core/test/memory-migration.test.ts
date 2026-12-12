@@ -6,6 +6,7 @@ import memoryMigration from "@zaovra-ai/core/database/migration/20261113202309_a
 import fileMigration from "@zaovra-ai/core/database/migration/20261115184829_memory-file-links"
 import digestMigration from "@zaovra-ai/core/database/migration/20261119153927_memory-extracted-digest"
 import deletedExtractions from "@zaovra-ai/core/database/migration/20261212194000_memory-deleted-extractions"
+import tidyHistory from "@zaovra-ai/core/database/migration/20261212205300_memory-tidy-history"
 import { Hash } from "../src/util/hash"
 import { Effect } from "effect"
 import { sql } from "drizzle-orm"
@@ -128,6 +129,62 @@ describe("agent memory migration", () => {
         yield* db.run(sql`DELETE FROM session_message`)
         yield* DatabaseMigration.applyOnly(db, [digestMigration, deletedExtractions])
         expect(yield* inspect()).toEqual(first)
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:", disableWAL: true })), Effect.scoped),
+    )
+  })
+
+  test("revokes unscoped tidy history once, preserving clean checkpoints, finished tasks and usage", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const db = yield* EffectDrizzleSqlite.makeWithDefaults()
+        yield* db.run(sql`CREATE TABLE memory_tidy_run (
+          id TEXT PRIMARY KEY, session_id TEXT UNIQUE, state TEXT, time_finished INTEGER, budget_pause TEXT)`)
+        yield* db.run(sql`CREATE TABLE session_message (session_id TEXT, type TEXT, data TEXT)`)
+        yield* db.run(sql`CREATE TABLE session_context_epoch (session_id TEXT, snapshot TEXT, baseline TEXT)`)
+        yield* db.run(sql`CREATE TABLE memory_tidy_attempt (run_id TEXT, reserved INTEGER, actual INTEGER)`)
+        const unsafe = ["mixed", "summary", "index", "matches", "system", "charged", "unknown", "broken"]
+        for (const id of [...unsafe, "admitted", "checkpoint", "completed", "failed", "cancelled"])
+          yield* db.run(sql`INSERT INTO memory_tidy_run VALUES (${id}, ${id}, 'active', NULL, 'checkpoint')`)
+        yield* db.run(sql`UPDATE memory_tidy_run SET state = id, time_finished = 42
+          WHERE id IN ('completed', 'failed', 'cancelled')`)
+        yield* db.run(sql`INSERT INTO session_message VALUES
+          ('mixed','assistant','{"content":[{"type":"tool","name":"memory_search"}]}'),
+          ('summary','compaction','{"text":"old summary"}'),
+          ('system','system','{"text":"<memory title=...>"}'),
+          ('broken','assistant','invalid'),
+          ('admitted','user','{}'),
+          ('checkpoint','assistant','{"content":[]}'),
+          ('completed','compaction','{}')`)
+        yield* db.run(sql`INSERT INTO session_context_epoch VALUES
+          ('index','{"memory/index": []}',''), ('matches','{"memory/task-search": {}}',''),
+          ('checkpoint','{}','Only configuration')`)
+        yield* db.run(sql`INSERT INTO memory_tidy_attempt VALUES ('charged', 120, 50), ('unknown', 130, NULL)`)
+        const accounting = () => db.all(sql`SELECT * FROM memory_tidy_attempt ORDER BY run_id`)
+        const previous = yield* accounting()
+        yield* DatabaseMigration.applyOnly(db, [tidyHistory])
+        const tasks = () =>
+          db.all<{ id: string; state: string; time_finished: number | null; budget_pause: string }>(
+            sql`SELECT * FROM memory_tidy_run ORDER BY id`,
+          )
+        const first = yield* tasks()
+        for (const row of first) {
+          expect(row.budget_pause).toBe("checkpoint")
+          if (unsafe.includes(row.id)) {
+            expect(row.state).toBe("cancelled")
+            expect(row.time_finished).toBeGreaterThan(42)
+          } else if (row.id === "admitted" || row.id === "checkpoint") {
+            expect(row.state).toBe("active")
+            expect(row.time_finished).toBeNull()
+          } else {
+            expect(row.state).toBe(row.id)
+            expect(row.time_finished).toBe(42)
+          }
+        }
+        expect(yield* accounting()).toEqual(previous)
+        expect(yield* db.get(sql`SELECT count(*) AS n FROM session_message`)).toEqual({ n: 7 })
+        yield* db.run(sql`INSERT INTO memory_tidy_attempt VALUES ('checkpoint', 100, 50)`)
+        yield* DatabaseMigration.applyOnly(db, [tidyHistory])
+        expect(yield* tasks()).toEqual(first)
       }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:", disableWAL: true })), Effect.scoped),
     )
   })
