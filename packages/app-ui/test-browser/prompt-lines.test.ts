@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test"
-import { editorCursor, parsePromptInputV2Editor } from "@zaovra-ai/session-ui/v2/prompt-input/editor-content"
+import {
+  editorCursor,
+  parsePromptInputV2Editor,
+  setEditorCursor,
+} from "@zaovra-ai/session-ui/v2/prompt-input/editor-content"
 
 test("V2 submits Chromium pasted paragraphs with their blank lines and spaces intact", () => {
   const editor = document.createElement("div")
@@ -51,6 +55,31 @@ test("V2 mention boundaries and cursor offsets use the submitted text including 
       window.getSelection()?.removeAllRanges()
       window.getSelection()?.addRange(range)
       expect(editorCursor(editor)).toBe(position)
+      setEditorCursor(editor, position)
+      expect(editorCursor(editor)).toBe(position)
+    }
+  } finally {
+    editor.remove()
+  }
+})
+
+test("refocusing preserves the caret in each pasted line and blank paragraph", () => {
+  const editor = document.createElement("div")
+  document.body.appendChild(editor)
+  try {
+    for (const html of [
+      "输入第一行<div>第二行A</div><div>第三行</div>",
+      "<div><br></div><div>a</div><div><br></div><div>b</div>",
+      "<div>one</div><div>two</div>three",
+      "one<br><br>two<br>",
+      "one\ntwo",
+    ]) {
+      editor.innerHTML = html
+      const length = parsePromptInputV2Editor(editor).at(-1)!.end
+      for (let offset = 0; offset <= length; offset++) {
+        setEditorCursor(editor, offset)
+        expect(editorCursor(editor), html + "@" + offset).toBe(offset)
+      }
     }
   } finally {
     editor.remove()

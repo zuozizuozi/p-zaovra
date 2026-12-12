@@ -151,7 +151,8 @@ export default function NewSessionPage() {
 
   createEffect(() => {
     if (!prompt.ready()) return
-    promptInputV2Controller.restoreFocus()
+    // Reading the saved caret here would seek on every arrow key and click.
+    untrack(() => promptInputV2Controller.restoreFocus())
   })
 
   const ready = Promise.resolve()

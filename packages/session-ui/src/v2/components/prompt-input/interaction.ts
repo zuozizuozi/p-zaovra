@@ -3,7 +3,7 @@ import { createStore, reconcile } from "solid-js/store"
 import { useFilteredList } from "@zaovra-ai/ui/hooks"
 import { createPromptInputV2Attachments, type PromptInputV2AttachmentConfig } from "./attachments"
 import { createPromptInputV2Store, type PromptInputV2StoreInput } from "./store"
-import { editorCursor } from "./editor-content"
+import { editorCursor, setEditorCursor } from "./editor-content"
 import type {
   PromptInputV2Attachment,
   PromptInputV2Comment,
@@ -246,10 +246,12 @@ export function createPromptInputV2Controller(input: {
     dispatch({ type: "popover.results", ids })
   })
 
-  const restoreFocus = (cursor = draft.state.cursor ?? promptLength(draft.state.prompt)) => {
+  const restoreFocus = (cursor?: number) => {
+    const target = editor
     requestAnimationFrame(() => {
-      editor?.focus()
-      setEditorCursor(editor, cursor)
+      if (!editor?.isConnected || (target && editor !== target)) return
+      editor.focus()
+      setEditorCursor(editor, cursor ?? draft.state.cursor ?? promptLength(draft.state.prompt))
     })
   }
 
@@ -456,25 +458,4 @@ function clonePrompt(prompt: PromptInputV2PersistedState["prompt"]): PromptInput
 
 function promptLength(prompt: PromptInputV2PersistedState["prompt"]) {
   return prompt.reduce((length, part) => length + ("content" in part ? part.content.length : 0), 0)
-}
-
-function setEditorCursor(editor: HTMLElement | undefined, cursor: number) {
-  if (!editor) return
-  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT)
-  let remaining = cursor
-  let node = walker.nextNode()
-  while (node) {
-    const length = node.textContent?.length ?? 0
-    if (remaining <= length) {
-      const range = document.createRange()
-      range.setStart(node, remaining)
-      range.collapse(true)
-      const selection = window.getSelection()
-      selection?.removeAllRanges()
-      selection?.addRange(range)
-      return
-    }
-    remaining -= length
-    node = walker.nextNode()
-  }
 }

@@ -3,11 +3,11 @@ import type { PromptInputV2Attachment, PromptInputV2Prompt } from "./types"
 // Chromium can paste a bare first line followed by DIVs. A lone BR inside
 // an empty line is its placeholder. Use identical boundaries for caret
 // offsets and the prompt sent to the server, including around file pills.
-export function visitEditorContent(node: Node, visit: (item: Node | "\n") => void) {
+export function visitEditorContent(node: Node, visit: (item: Node | "\n", boundary?: Node) => void) {
   if (node.nodeType === Node.TEXT_NODE) return visit(node)
   if (node.nodeType === Node.ELEMENT_NODE) {
     const el = node as HTMLElement
-    if (el.tagName === "BR") return visit("\n")
+    if (el.tagName === "BR") return visit("\n", el)
     if (el.dataset.mention || el.dataset.type === "file" || el.dataset.type === "agent") return visit(el)
   }
   let seen = false
@@ -16,7 +16,7 @@ export function visitEditorContent(node: Node, visit: (item: Node | "\n") => voi
     if (child.nodeType !== Node.ELEMENT_NODE && child.nodeType !== Node.TEXT_NODE) continue
     if (child.nodeType === Node.TEXT_NODE && !child.textContent) continue
     const block = child.nodeName === "DIV" || child.nodeName === "P"
-    if (seen && (previousBlock || block)) visit("\n")
+    if (seen && (previousBlock || block)) visit("\n", child)
     seen = true
     previousBlock = block
     if (block && child.childNodes.length === 1 && child.firstChild?.nodeName === "BR") continue
@@ -79,17 +79,50 @@ export function parsePromptInputV2Editor(editor: HTMLDivElement) {
 export function editorCursor(editor: HTMLElement) {
   const selection = window.getSelection()
   let contents: Node = editor
+  let length = 0
   if (selection?.rangeCount && editor.contains(selection.anchorNode)) {
     if (selection.anchorNode === editor.firstChild && editor.firstChild?.nodeType === Node.TEXT_NODE)
       return selection.anchorOffset
     const range = selection.getRangeAt(0).cloneRange()
     range.selectNodeContents(editor)
-    range.setEnd(selection.anchorNode!, selection.anchorOffset)
+    // Preserve a virtual line break before a bare text node at offset zero.
+    const anchor = selection.anchorNode!
+    const leading = anchor.nodeType === Node.TEXT_NODE && selection.anchorOffset === 0 && !!anchor.textContent
+    range.setEnd(anchor, leading ? 1 : selection.anchorOffset)
+    if (leading) length--
     contents = range.cloneContents()
   }
-  let length = 0
   visitEditorContent(contents, (item) => {
     length += item === "\n" ? 1 : (item.textContent?.length ?? 0)
   })
   return length
+}
+
+export function setEditorCursor(editor: HTMLElement, position: number) {
+  const range = document.createRange()
+  range.selectNodeContents(editor)
+  range.collapse(false)
+  let remaining = Math.max(0, position)
+  visitEditorContent(editor, (item, boundary) => {
+    if (remaining < 0) return
+    const length = item === "\n" ? 1 : (item.textContent?.length ?? 0)
+    if (remaining <= length) {
+      if (item === "\n" && boundary) {
+        if (!remaining) range.setStartBefore(boundary)
+        else if (boundary.nodeName === "BR") range.setStartAfter(boundary)
+        else range.setStart(boundary, 0)
+      } else if (item !== "\n") {
+        if (item.nodeType === Node.TEXT_NODE) range.setStart(item, remaining)
+        else if (remaining) range.setStartAfter(item)
+        else range.setStartBefore(item)
+      }
+      remaining = -1
+      return
+    }
+    remaining -= length
+  })
+  range.collapse(true)
+  const selection = window.getSelection()
+  selection?.removeAllRanges()
+  selection?.addRange(range)
 }
