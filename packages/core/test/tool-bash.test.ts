@@ -626,6 +626,9 @@ describe("BashTool", () => {
               )
               const check = Schema.decodeUnknownSync(SessionOutcome.Check)(structured.verification)
               expect(check.exit).toBe(stage === "broken" ? 1 : 0)
+              const feedback = JSON.stringify(settled.output?.content)
+              expect(feedback.includes("Trace the failing input")).toBe(stage === "broken")
+              expect(feedback.includes("UNCHANGED")).toBe(stage === "broken")
               expect(check.requirements).toEqual(input.verification_requirements)
               expect(check.assertions).toHaveLength(1)
               history.push({

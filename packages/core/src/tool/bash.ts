@@ -649,7 +649,11 @@ const layer = Layer.effectDiscard(
                   !input.verification_report &&
                   result.exitCode !== 0 &&
                   assertions.length
-                    ? `\nFailed assertion files are protected: ${assertions.map((file) => file.path).join(", ")}. Fix implementation and rerun this check with these files UNCHANGED first. Once that exact version passes, new tests can be added normally. Until then put additional tests in separate files. Changing expectations cannot prove a repair.`
+                    ? `\nFailed assertion files are protected: ${assertions.map((file) => file.path).join(", ")}. ` +
+                      (verification === "test" && result.exitCode !== 127
+                        ? "Trace the failing input through the implementation. Compare intermediate values with the original requirements, including units and boundaries. Fix the first divergence with a small edit. "
+                        : "") +
+                      "Rerun this check with these files UNCHANGED first. Until it passes, add tests only in separate files. Changing expectations cannot prove a repair."
                     : "")
                 if (result.exitCode === 127) {
                   const missing = output.match(/(?:^|\n)(?:.*?:\s*)?([\w./-]+): (?:command )?not found(?:\r?\n|$)/)?.[1]
