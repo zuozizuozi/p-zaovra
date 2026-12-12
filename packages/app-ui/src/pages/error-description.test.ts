@@ -14,4 +14,17 @@ describe("error description", () => {
       "error.page.description",
     )
   })
+
+  test("only gives port guidance for identified local startup failures", () => {
+    const startup = (message: string) => Object.assign(new Error(message), { localServerStartup: true })
+    const conflict = "Local server startup failed (listen, EADDRINUSE)"
+    expect(errorDescriptionKey(startup(conflict))).toBe("error.page.description.localPortBusy")
+    expect(errorDescriptionKey(startup("ZAOVRA_PORT must be between 0 and 65535"))).toBe(
+      "error.page.description.localPortInvalid",
+    )
+    expect(errorDescriptionKey(startup("Local server startup failed (load, EACCES)"))).toBe(
+      "error.page.description.localServerStartup",
+    )
+    expect(errorDescriptionKey(new Error(conflict))).toBe("error.page.description")
+  })
 })

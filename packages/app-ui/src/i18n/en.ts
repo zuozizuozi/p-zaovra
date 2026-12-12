@@ -1334,6 +1334,10 @@ export const dict = {
   "error.page.title": "Something went wrong",
   "error.page.description": "An error occurred while loading the application.",
   "error.page.description.localServerStartup": "An error occurred while starting the local server.",
+  "error.page.description.localPortBusy":
+    "The local server port is in use. If you set ZAOVRA_PORT, choose a free port or unset it, then restart Zaovra.",
+  "error.page.description.localPortInvalid":
+    "Invalid ZAOVRA_PORT. Unset it to choose a port automatically or enter a number from 1 to 65535, then restart Zaovra.",
   "error.page.details.label": "Error Details",
   "error.page.action.restart": "Restart",
   "error.page.action.report": "Report Error",

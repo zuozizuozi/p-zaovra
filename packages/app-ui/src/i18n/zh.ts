@@ -1247,6 +1247,10 @@ export const dict = {
   "error.page.title": "出了点问题",
   "error.page.description": "加载应用程序时发生错误。",
   "error.page.description.localServerStartup": "启动本地服务器时发生错误。",
+  "error.page.description.localPortBusy":
+    "本地服务端口已被占用。如果设置了 ZAOVRA_PORT，请改用空闲端口或移除该设置，再重新启动造物。",
+  "error.page.description.localPortInvalid":
+    "ZAOVRA_PORT 设置无效。请移除该设置让造物自动选择端口，或填写 1 到 65535 之间的整数，然后重新启动。",
   "error.page.details.label": "错误详情",
   "error.page.action.restart": "重启",
   "error.page.action.report": "上报错误",
