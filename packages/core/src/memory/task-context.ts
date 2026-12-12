@@ -31,6 +31,26 @@ export interface Interface {
 }
 export class Service extends Context.Service<Service, Interface>()("@zaovra/MemoryTaskContext") {}
 
+/** Project only intact verified snippets already admitted for this exact task.
+ * A generated checkpoint can omit or misquote separately refreshed agreements. */
+export function verifiedMatches(snapshot: unknown, request: Request) {
+  const cached = Schema.decodeUnknownOption(Snapshot)(snapshot)
+  if (Option.isNone(cached) || cached.value.request !== request.id) return
+  const matches = cached.value.results
+    .slice(0, 3)
+    .flatMap((item) =>
+      item.status === "verified" &&
+      item.summary.trim() &&
+      !item.summary.endsWith("…") &&
+      Array.from(item.summary).length <= 160 &&
+      !MemoryRetention.sensitive(item.title) &&
+      !MemoryRetention.sensitive(item.summary)
+        ? [{ layer: item.layer, text: item.summary }]
+        : [],
+    )
+  if (matches.length) return JSON.stringify(matches).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e")
+}
+
 function summary(text: string) {
   const sentence =
     text

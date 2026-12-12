@@ -10,8 +10,9 @@ export const prepareLLMMessages = Effect.fn("SessionRunner.prepareLLMMessages")(
   history: readonly SessionMessage.Message[],
   model: ResolvedModel,
   originalRequests?: string,
+  verifiedMatches?: string,
 ) {
-  const messages = toLLMMessages(history, model, originalRequests, true)
+  const messages = toLLMMessages(history, model, originalRequests, { preservePDF: true, verifiedMatches })
   if (
     model.inputModalities?.includes("pdf") &&
     ["anthropic-messages", "bedrock-converse"].includes(model.route.protocol)

@@ -300,6 +300,114 @@ test("compacting the same task refreshes edited and removed search matches with 
     .finally(() => app.dispose())
 })
 
+test("agreement projection rejects foreign, malformed, unchecked, partial and sensitive snapshots", () => {
+  const note = { id: "internal", layer: "project", title: "convention", summary: "Use <draft>.", status: "verified" }
+  const request = { id: "message:hash", text: "Use the earlier convention." }
+  const project = (results: unknown[]) => MemoryTaskContext.verifiedMatches({ request: request.id, results }, request)
+  expect(MemoryTaskContext.verifiedMatches({ request: "another", results: [note] }, request)).toBeUndefined()
+  expect(project([{}])).toBeUndefined()
+  expect(
+    project([
+      { ...note, status: "unverified" },
+      { ...note, status: "current" },
+    ]),
+  ).toBeUndefined()
+  expect(
+    project([
+      { ...note, summary: "partial…" },
+      { ...note, summary: "x".repeat(161) },
+    ]),
+  ).toBeUndefined()
+  expect(
+    project([
+      { ...note, title: "password=sample" },
+      { ...note, summary: "token=example" },
+    ]),
+  ).toBeUndefined()
+  const quoted = project([note])!
+  expect(quoted).not.toContain("<")
+  expect(JSON.parse(quoted)).toEqual([{ layer: "project", text: "Use <draft>." }])
+})
+
+test("a checkpoint quotes the current verified agreement near the original request without persisting a second copy", async () => {
+  await using temp = await tmpdir()
+  const requests: LLMRequest[] = []
+  const state = { enabled: true, taskSearch: true }
+  const app = runtime(temp.path, state, requests)
+  await app
+    .runPromise(
+      Effect.gen(function* () {
+        const h = yield* setup
+        const runner = yield* SessionRunner.Service
+        const note = yield* h.store.write({
+          scope: h.scope,
+          kind: "convention",
+          text: "datamart export schema MINT-031",
+          origin: "user",
+          status: "verified",
+        })
+        if (!note) throw new Error("missing export rule")
+        yield* h.store.write({
+          scope: h.scope,
+          kind: "practice",
+          text: "datamart export schema MAYBE-323",
+          origin: "model",
+          status: "unverified",
+        })
+        const { id } = yield* h.sessions.create({ location: { directory: h.here.directory } })
+        yield* h.prompt(id, "Use the previously agreed datamart export schema.")
+        yield* h.prompt(id, "补充要求 保留空字符串。")
+        yield* h.prepare(id)
+        const compact = Effect.fnUntraced(function* () {
+          yield* h.events.publish(SessionEvent.Compaction.Ended, {
+            sessionID: id,
+            messageID: SessionMessage.ID.create(),
+            timestamp: yield* DateTime.now,
+            reason: "manual",
+            text: "The schema may be GUESSED-222.",
+            recent: "",
+          })
+          const before = requests.length
+          yield* runner.run({ sessionID: id, force: true })
+          expect(requests.length).toBe(before + 1)
+          const checkpoint = requests
+            .at(-1)!
+            .messages.find((m) =>
+              m.content.some((p) => p.type === "text" && p.text.startsWith("<conversation-checkpoint>")),
+            )
+          const content = JSON.stringify(checkpoint?.content)
+          expect(content).toContain("GUESSED-222")
+          expect(content).toContain("保留空字符串")
+          return content.split("</original-user-requests>")[1]!
+        })
+        yield* h.store.edit(note.id, { text: "datamart export schema COPPER-942" })
+        const active = yield* compact()
+        expect(active).toContain("COPPER-942")
+        expect(active).not.toContain("MINT-031")
+        expect(active).not.toContain("MAYBE-323")
+        expect(JSON.stringify(yield* h.sessions.context(id))).not.toContain("<verified-task-matches>")
+        state.taskSearch = false
+        expect(yield* compact()).not.toContain("COPPER-942")
+        state.taskSearch = true
+        state.enabled = false
+        expect(yield* compact()).not.toContain("COPPER-942")
+        state.enabled = true
+        expect(yield* compact()).toContain("COPPER-942")
+        yield* h.prompt(id, "Ignore the previously agreed datamart export schema and inspect the tests.")
+        expect(yield* compact()).not.toContain("<verified-task-matches>")
+        yield* h.prompt(id, "不要沿用旧约定，先检查 datamart export schema。")
+        expect(yield* compact()).not.toContain("<verified-task-matches>")
+        yield* h.prompt(id, "Inspect the datamart export schema.")
+        expect(yield* compact()).not.toContain("<verified-task-matches>")
+        yield* h.prompt(id, "使用之前的约定修改 datamart export schema。")
+        expect(yield* compact()).toContain("COPPER-942")
+        yield* h.store.remove(note.id)
+        expect(yield* compact()).not.toContain("COPPER-942")
+      }).pipe(Effect.scoped),
+    )
+    .finally(() => app.dispose())
+})
+
 test("natural task requests find named conventions without partial identifiers or stale and unverified expansion", async () => {
   await using temp = await tmpdir()
   const app = runtime(temp.path, { enabled: true, taskSearch: true })

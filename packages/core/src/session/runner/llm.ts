@@ -1146,7 +1146,18 @@ const layer = Layer.effect(
         )
           ? SessionProgress.facts(factsInput)
           : undefined
-      const durableMessages = yield* prepareLLMMessages(context, model, originalRequests)
+      // Keep the quoted matches in this request's checkpoint only. They must
+      // never become host observations or be replayed under a different task.
+      const verifiedMatches =
+        checkpoint && originalRequests && inputSeq !== undefined && inputSeq <= checkpoint.seq && !tidyAllowed
+          ? yield* SessionMemoryContext.checkpointMatches(
+              db,
+              session.id,
+              requirements,
+              Config.latest(configuration, "memory"),
+            )
+          : undefined
+      const durableMessages = yield* prepareLLMMessages(context, model, originalRequests, verifiedMatches)
       const baseRequest = LLM.request({
         model,
         cache: { tools: true, system: true, messages: { tail: 1 } },
