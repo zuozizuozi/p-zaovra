@@ -12,6 +12,27 @@ export { reuseTimelineRows } from "./row-reconciliation"
 
 const emptyAssistantMessages: AssistantMessage[] = []
 
+// Older timelines and sessions without a delivery receipt can end at a
+// normal assistant stop. Only use tool evidence to decide whether to query
+// the host. The host still decides whether a failure has been superseded.
+function checkFailure(part: Part) {
+  if (part.type !== "tool" || (part.tool !== "bash" && part.tool !== "bash_job") || part.state.status !== "completed")
+    return false
+  const metadata = part.state.metadata
+  const reports =
+    Array.isArray(metadata.verifications) && metadata.verifications.length
+      ? metadata.verifications
+      : [metadata.verification]
+  return reports.some(
+    (report: unknown) =>
+      !!report &&
+      typeof report === "object" &&
+      "exit" in report &&
+      typeof report.exit === "number" &&
+      report.exit !== 0,
+  )
+}
+
 export function createTimelineProjection(input: {
   messages: Accessor<Message[]>
   userMessages: Accessor<UserMessage[]>
@@ -174,7 +195,13 @@ export function createTimelineProjection(input: {
         else if (
           !working &&
           last &&
-          ((last.id === recoveryID && (last.time.completed === undefined || last.finish === "tool-calls")) ||
+          ((last.id === recoveryID &&
+            (last.time.completed === undefined ||
+              last.finish === "tool-calls" ||
+              (last.finish === "stop" &&
+                assistantMessagesByTurn()
+                  .get(owner)
+                  ?.some((message) => input.parts(message.id).some(checkFailure))))) ||
             (last.time.completed !== undefined &&
               (last.error || (last.finish && last.finish !== "stop" && last.finish !== "tool-calls"))))
         )

@@ -1,5 +1,14 @@
 import { expect, test, type Page } from "@playwright/test"
-import { assistantMessage, assistantID, session, sessionID, setupTimeline, textPart, userMessage } from "./fixture"
+import {
+  assistantMessage,
+  assistantID,
+  session,
+  sessionID,
+  setupTimeline,
+  textPart,
+  toolPart,
+  userMessage,
+} from "./fixture"
 
 const errors = new WeakMap<Page, string[]>()
 test.beforeEach(({ page }) => {
@@ -161,12 +170,24 @@ test("failed run offers explicit continue without changing any budget", async ({
 })
 
 test("a passing claim cannot hide a failed check, and continuing the repair is explicit", async ({ page }) => {
-  const assistant = assistantMessage([textPart("prt_claim", "All tests passed.")])
+  const check = { kind: "test", callID: "call_prt_test", command: "node --test package.test.cjs", exit: 1 }
+  const assistant = assistantMessage([
+    toolPart(
+      "prt_test",
+      "bash",
+      "completed",
+      { command: check.command },
+      {
+        output: "not ok",
+        metadata: { exit: 1, verification: check },
+      },
+    ),
+    textPart("prt_claim", "All tests passed."),
+  ])
   await setupTimeline(page, {
     messages: [userMessage(), { ...assistant, info: { ...assistant.info, finish: "stop" } }],
   })
   const calls: unknown[] = []
-  const check = { kind: "test", callID: "c1", command: "node --test package.test.cjs", exit: 1 }
   await page.route(`**/api/session/${sessionID}/outcome*`, (route) =>
     route.fulfill({
       json: {
