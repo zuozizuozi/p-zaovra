@@ -259,32 +259,39 @@ export const MemoryGroup = HttpApiGroup.make("server.memory")
   .add(
     HttpApiEndpoint.patch("memory.update", "/api/memory/:id", {
       params: { id: Memory.ID },
+      query: Query,
       payload: Schema.Struct({
         text: Schema.optional(Schema.String),
         kind: Schema.optional(Memory.Kind),
         status: Schema.optional(Memory.Status),
       }),
       success: Schema.Struct({ data: Schema.NullOr(Memory.Note) }),
-    }).annotateMerge(
-      OpenApi.annotations({
-        identifier: "v2.memory.update",
-        summary: "Edit a memory note",
-        description:
-          "Change a note's text, kind or status. Returns null when the note does not exist, is a read-only legacy original, or recovery/deletion protection blocks the change.",
-      }),
-    ),
+    })
+      .annotateMerge(locationQueryOpenApi)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "v2.memory.update",
+          summary: "Edit a memory note",
+          description:
+            "Change a note in the selected layer of this location. Defaults to project. Returns null for absent, out-of-scope, read-only or protected notes.",
+        }),
+      ),
   )
   .add(
     HttpApiEndpoint.delete("memory.remove", "/api/memory/:id", {
       params: { id: Memory.ID },
+      query: Query,
       success: HttpApiSchema.NoContent,
-    }).annotateMerge(
-      OpenApi.annotations({
-        identifier: "v2.memory.remove",
-        summary: "Delete a memory note",
-        description: "Delete one note. The same fact is not recorded again.",
-      }),
-    ),
+    })
+      .annotateMerge(locationQueryOpenApi)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "v2.memory.remove",
+          summary: "Delete a memory note",
+          description:
+            "Delete one note in the selected layer of this location. Defaults to project. Absent and out-of-scope IDs have no effect.",
+        }),
+      ),
   )
   .add(
     HttpApiEndpoint.delete("memory.clear", "/api/memory", {

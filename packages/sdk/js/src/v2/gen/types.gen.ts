@@ -17889,7 +17889,13 @@ export type V2MemoryRemoveData = {
   path: {
     id: string
   }
-  query?: never
+  query?: {
+    location?: {
+      directory?: string
+      workspace?: string
+    }
+    layer?: "project" | "user"
+  }
   url: "/api/memory/{id}"
 }
 
@@ -17924,7 +17930,13 @@ export type V2MemoryUpdateData = {
   path: {
     id: string
   }
-  query?: never
+  query?: {
+    location?: {
+      directory?: string
+      workspace?: string
+    }
+    layer?: "project" | "user"
+  }
   url: "/api/memory/{id}"
 }
 

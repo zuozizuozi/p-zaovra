@@ -1219,6 +1219,8 @@ const Endpoint16_12 = (raw: RawClient["server.memory"]) => (input: Endpoint16_12
 type Endpoint16_13Request = Parameters<RawClient["server.memory"]["memory.update"]>[0]
 type Endpoint16_13Input = {
   readonly id: Endpoint16_13Request["params"]["id"]
+  readonly location?: Endpoint16_13Request["query"]["location"]
+  readonly layer?: Endpoint16_13Request["query"]["layer"]
   readonly text?: Endpoint16_13Request["payload"]["text"]
   readonly kind?: Endpoint16_13Request["payload"]["kind"]
   readonly status?: Endpoint16_13Request["payload"]["status"]
@@ -1226,6 +1228,7 @@ type Endpoint16_13Input = {
 const Endpoint16_13 = (raw: RawClient["server.memory"]) => (input: Endpoint16_13Input) =>
   raw["memory.update"]({
     params: { id: input["id"] },
+    query: { location: input["location"], layer: input["layer"] },
     payload: { text: input["text"], kind: input["kind"], status: input["status"] },
   }).pipe(
     Effect.mapError(mapClientError),
@@ -1233,9 +1236,16 @@ const Endpoint16_13 = (raw: RawClient["server.memory"]) => (input: Endpoint16_13
   )
 
 type Endpoint16_14Request = Parameters<RawClient["server.memory"]["memory.remove"]>[0]
-type Endpoint16_14Input = { readonly id: Endpoint16_14Request["params"]["id"] }
+type Endpoint16_14Input = {
+  readonly id: Endpoint16_14Request["params"]["id"]
+  readonly location?: Endpoint16_14Request["query"]["location"]
+  readonly layer?: Endpoint16_14Request["query"]["layer"]
+}
 const Endpoint16_14 = (raw: RawClient["server.memory"]) => (input: Endpoint16_14Input) =>
-  raw["memory.remove"]({ params: { id: input["id"] } }).pipe(Effect.mapError(mapClientError))
+  raw["memory.remove"]({
+    params: { id: input["id"] },
+    query: { location: input["location"], layer: input["layer"] },
+  }).pipe(Effect.mapError(mapClientError))
 
 type Endpoint16_15Request = Parameters<RawClient["server.memory"]["memory.clear"]>[0]
 type Endpoint16_15Input = {

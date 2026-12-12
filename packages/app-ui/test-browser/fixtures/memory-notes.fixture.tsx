@@ -244,6 +244,23 @@ test("user clear remains user scoped and rejects duplicate pending confirmation"
 })
 
 for (const layer of ["project", "user"] as const) {
+  test(`${layer} edit, verification and deletion send the selected layer and location`, async () => {
+    await mount()
+    button("common.edit", layer).click()
+    fill("Edited", true, layer)
+    button("common.save", layer).click()
+    await until(() => calls.length === 1 && !busy() && !!button("settings.memory.use", layer))
+    button("settings.memory.use", layer).click()
+    await until(() => calls.length === 2 && !busy())
+    button("common.delete", layer).click()
+    await until(() => calls.length === 3 && !busy())
+    for (const call of calls)
+      expect(call).toMatchObject({ directory: "/a", layer, server: "a", path: "/api/memory/note" })
+    expect(calls[0]).toMatchObject({ method: "PATCH", body: { text: "Edited" } })
+    expect(calls[1]).toMatchObject({ method: "PATCH", body: { status: "verified" } })
+    expect(calls[2].method).toBe("DELETE")
+  })
+
   test(`${layer} note read failure stays local and can reload without a write`, async () => {
     failedRead = layer
     await mount()

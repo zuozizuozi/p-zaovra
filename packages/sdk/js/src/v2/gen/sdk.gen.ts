@@ -6370,15 +6370,31 @@ export class Memory extends HeyApiClient {
   /**
    * Delete a memory note
    *
-   * Delete one note. The same fact is not recorded again.
+   * Delete one note in the selected layer of this location. Defaults to project. Absent and out-of-scope IDs have no effect.
    */
   public remove<ThrowOnError extends boolean = false>(
     parameters: {
       id: string
+      location?: {
+        directory?: string
+        workspace?: string
+      }
+      layer?: "project" | "user"
     },
     options?: Options<never, ThrowOnError>,
   ) {
-    const params = buildClientParams([parameters], [{ args: [{ in: "path", key: "id" }] }])
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "id" },
+            { in: "query", key: "location" },
+            { in: "query", key: "layer" },
+          ],
+        },
+      ],
+    )
     return (options?.client ?? this.client).delete<V2MemoryRemoveResponses, V2MemoryRemoveErrors, ThrowOnError>({
       url: "/api/memory/{id}",
       ...options,
@@ -6389,11 +6405,16 @@ export class Memory extends HeyApiClient {
   /**
    * Edit a memory note
    *
-   * Change a note's text, kind or status. Returns null when the note does not exist, is a read-only legacy original, or recovery/deletion protection blocks the change.
+   * Change a note in the selected layer of this location. Defaults to project. Returns null for absent, out-of-scope, read-only or protected notes.
    */
   public update<ThrowOnError extends boolean = false>(
     parameters: {
       id: string
+      location?: {
+        directory?: string
+        workspace?: string
+      }
+      layer?: "project" | "user"
       text?: string
       kind?: "practice" | "convention" | "pitfall" | "preference" | "decision"
       status?: "verified" | "unverified" | "stale"
@@ -6406,6 +6427,8 @@ export class Memory extends HeyApiClient {
         {
           args: [
             { in: "path", key: "id" },
+            { in: "query", key: "location" },
+            { in: "query", key: "layer" },
             { in: "body", key: "text" },
             { in: "body", key: "kind" },
             { in: "body", key: "status" },

@@ -37,6 +37,65 @@ const enabledConfig = {
   },
 }
 
+test("individual note changes stay in the requested project and layer even with a stale ID", async () => {
+  const a = path.join(root!, "notes-A")
+  const b = path.join(root!, "notes-B")
+  for (const directory of [a, b]) {
+    await fs.mkdir(directory, { recursive: true })
+    await Bun.write(path.join(directory, "zaovra.json"), JSON.stringify(enabledConfig))
+  }
+  const web = HttpRouter.toWebHandler(createEmbeddedRoutes().pipe(Layer.provide(HttpServer.layerServices)), {
+    disableLogger: true,
+  })
+  const call = async (
+    directory: string,
+    layer: "project" | "user" | undefined,
+    method: string,
+    id?: string,
+    text?: string,
+  ) => {
+    const url = new URL("http://localhost/api/memory" + (id ? "/" + id : ""))
+    url.searchParams.set("location[directory]", directory)
+    if (layer) url.searchParams.set("layer", layer)
+    const res = await web.handler(
+      new Request(url, {
+        method,
+        headers: { "content-type": "application/json" },
+        body: text ? JSON.stringify(method === "POST" ? { layer, kind: "practice", text } : { text }) : undefined,
+      }),
+    )
+    expect(res.status).toBe(method === "DELETE" ? 204 : 200)
+    if (method !== "DELETE") return (await res.json()).data
+  }
+  try {
+    const note = await call(a, "project", "POST", undefined, "A only")
+    const personal = await call(a, "user", "POST", undefined, "Across projects")
+    expect(note.id).toBeTruthy()
+    expect(personal.id).toBeTruthy()
+    expect(await call(b, "project", "GET")).toEqual([])
+    for (const [dir, layer, id] of [
+      [b, "project", note.id],
+      [b, undefined, note.id],
+      [a, "user", note.id],
+      [a, "project", personal.id],
+      [a, undefined, personal.id],
+    ] as const) {
+      expect(await call(dir, layer, "PATCH", id, "Wrong destination")).toBeNull()
+      await call(dir, layer, "DELETE", id)
+    }
+    expect(await call(a, "project", "GET")).toEqual([note])
+    expect(await call(b, "user", "GET")).toEqual([personal])
+    expect((await call(a, undefined, "PATCH", note.id, "A edited")).text).toBe("A edited")
+    expect((await call(b, "user", "PATCH", personal.id, "Personal edit")).text).toBe("Personal edit")
+    await call(a, "project", "DELETE", note.id)
+    await call(b, "user", "DELETE", personal.id)
+    expect(await call(a, "project", "GET")).toEqual([])
+    expect(await call(a, "user", "GET")).toEqual([])
+  } finally {
+    await web.dispose()
+  }
+}, 30000)
+
 test("production routes bind tidy globals outside Location without starting a provider", async () => {
   const directory = path.join(root!, "project")
   await fs.mkdir(directory, { recursive: true })

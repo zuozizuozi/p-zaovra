@@ -10395,6 +10395,14 @@ export type MemoryCreateOutput = {
 
 export type MemoryUpdateInput = {
   readonly id: { readonly id: string }["id"]
+  readonly location?: {
+    readonly location?: { readonly directory?: string | undefined; readonly workspace?: string | undefined } | undefined
+    readonly layer?: "project" | "user" | undefined
+  }["location"]
+  readonly layer?: {
+    readonly location?: { readonly directory?: string | undefined; readonly workspace?: string | undefined } | undefined
+    readonly layer?: "project" | "user" | undefined
+  }["layer"]
   readonly text?: {
     readonly text?: string | undefined
     readonly kind?: "practice" | "convention" | "pitfall" | "preference" | "decision" | undefined
@@ -10430,7 +10438,17 @@ export type MemoryUpdateOutput = {
   } | null
 }["data"]
 
-export type MemoryRemoveInput = { readonly id: { readonly id: string }["id"] }
+export type MemoryRemoveInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly location?: {
+    readonly location?: { readonly directory?: string | undefined; readonly workspace?: string | undefined } | undefined
+    readonly layer?: "project" | "user" | undefined
+  }["location"]
+  readonly layer?: {
+    readonly location?: { readonly directory?: string | undefined; readonly workspace?: string | undefined } | undefined
+    readonly layer?: "project" | "user" | undefined
+  }["layer"]
+}
 
 export type MemoryRemoveOutput = void
 

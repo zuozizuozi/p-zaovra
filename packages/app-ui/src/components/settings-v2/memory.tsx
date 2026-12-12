@@ -133,29 +133,25 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
     const client = memory()
     const server = serverSdk().scope
     const target = directory()
+    const selection = { location: target ? { directory: target } : undefined, layer }
     const revision = ++pendingNotes.revision
     const current = () => pendingNotes.revision === revision && serverSdk().scope === server && directory() === target
     setState({ noteBusy: true, noteError: undefined })
     try {
       const accepted = await (action === "add"
         ? client
-            .create(
-              { location: target ? { directory: target } : undefined, layer, kind: "preference", text },
-              { throwOnError: true },
-            )
+            .create({ ...selection, kind: "preference", text }, { throwOnError: true })
             .then((result) => result.data.data !== null)
         : action === "save" || action === "adopt"
           ? client
               .update(
-                { id: id!, ...(action === "save" ? { text } : { status: "verified" as const }) },
+                { ...selection, id: id!, ...(action === "save" ? { text } : { status: "verified" as const }) },
                 { throwOnError: true },
               )
               .then((result) => result.data.data !== null)
           : action === "remove"
-            ? client.remove({ id: id! }, { throwOnError: true }).then(() => true)
-            : client
-                .clear({ location: target ? { directory: target } : undefined, layer }, { throwOnError: true })
-                .then(() => true))
+            ? client.remove({ ...selection, id: id! }, { throwOnError: true }).then(() => true)
+            : client.clear(selection, { throwOnError: true }).then(() => true))
       if (!current()) return
       if (!accepted) {
         setState("noteError", layer)

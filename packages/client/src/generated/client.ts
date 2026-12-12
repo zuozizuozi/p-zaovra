@@ -1608,6 +1608,7 @@ export function make(options: ClientOptions) {
           {
             method: "PATCH",
             path: `/api/memory/${encodeURIComponent(input.id)}`,
+            query: { location: input["location"], layer: input["layer"] },
             body: { text: input["text"], kind: input["kind"], status: input["status"] },
             successStatus: 200,
             declaredStatuses: [401, 400],
@@ -1620,6 +1621,7 @@ export function make(options: ClientOptions) {
           {
             method: "DELETE",
             path: `/api/memory/${encodeURIComponent(input.id)}`,
+            query: { location: input["location"], layer: input["layer"] },
             successStatus: 204,
             declaredStatuses: [401, 400],
             empty: true,

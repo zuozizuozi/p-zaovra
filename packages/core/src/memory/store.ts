@@ -120,8 +120,8 @@ export interface Interface {
     readonly directory: string
     readonly paths?: ReadonlyArray<string>
   }) => Effect.Effect<void>
-  readonly edit: (id: Memory.ID, input: EditInput) => Effect.Effect<Memory.Note | undefined>
-  readonly remove: (id: Memory.ID) => Effect.Effect<void>
+  readonly edit: (id: Memory.ID, input: EditInput, scope?: Memory.Scope) => Effect.Effect<Memory.Note | undefined>
+  readonly remove: (id: Memory.ID, scope?: Memory.Scope) => Effect.Effect<void>
   readonly clear: (scope: Memory.Scope) => Effect.Effect<void>
   /**
    * Applies the outcome of a review to the notes of one scope. What the user wrote is theirs:
@@ -866,13 +866,14 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
           .pipe(Effect.orDie),
       )
 
-      const edit = Effect.fn("MemoryStore.edit")(function* (id: Memory.ID, input: EditInput) {
+      const edit = Effect.fn("MemoryStore.edit")(function* (id: Memory.ID, input: EditInput, scope?: Memory.Scope) {
         return yield* db
           .transaction(() =>
             Effect.gen(function* () {
               const current = yield* get(id)
               if (
                 !current ||
+                (scope !== undefined && current.scope !== scope) ||
                 (yield* frozen(current.scope)) ||
                 (input.text && (yield* suppressed(current.scope, input.text)))
               )
@@ -971,7 +972,9 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
           )
           .pipe(Effect.orDie)
 
-      const remove = Effect.fn("MemoryStore.remove")((id: Memory.ID) => erase(eq(MemoryNoteTable.id, id)))
+      const remove = Effect.fn("MemoryStore.remove")((id: Memory.ID, scope?: Memory.Scope) =>
+        erase(and(eq(MemoryNoteTable.id, id), scope === undefined ? undefined : eq(MemoryNoteTable.scope, scope))!),
+      )
       const clear = Effect.fn("MemoryStore.clear")((scope: Memory.Scope) => erase(eq(MemoryNoteTable.scope, scope)))
 
       const search = Effect.fn("MemoryStore.search")(function* (input: SearchInput) {

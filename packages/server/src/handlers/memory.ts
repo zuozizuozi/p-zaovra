@@ -171,14 +171,14 @@ export const MemoryHandler = HttpApiBuilder.group(Api, "server.memory", (handler
         "memory.update",
         Effect.fn(function* (ctx) {
           const store = yield* MemoryStore.Service
-          return { data: (yield* store.edit(ctx.params.id, ctx.payload)) ?? null }
+          return { data: (yield* store.edit(ctx.params.id, ctx.payload, yield* scope(ctx.query.layer))) ?? null }
         }),
       )
       .handle(
         "memory.remove",
         Effect.fn(function* (ctx) {
           const store = yield* MemoryStore.Service
-          yield* store.remove(ctx.params.id)
+          yield* store.remove(ctx.params.id, yield* scope(ctx.query.layer))
           return HttpApiSchema.NoContent.make()
         }),
       )
