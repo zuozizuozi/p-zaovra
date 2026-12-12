@@ -7,7 +7,7 @@ import { OpenAICompatibleChat, DeepSeekOptions } from "@zaovra-ai/llm/protocols/
 import * as OpenAIResponses from "@zaovra-ai/llm/protocols/openai-responses"
 import { Gemini } from "@zaovra-ai/llm/protocols/gemini"
 import { OpenRouter } from "@zaovra-ai/llm/providers/openrouter"
-import { Auth, type AnyRoute } from "@zaovra-ai/llm/route"
+import { Auth, type AnyRoute, RequestExecutor } from "@zaovra-ai/llm/route"
 import { Context, Effect, Layer, Option, Schema } from "effect"
 import { produce } from "immer"
 import { AgentV2 } from "../../agent"
@@ -87,6 +87,7 @@ export class MissingEndpointError extends Schema.TaggedErrorClass<MissingEndpoin
 ) {}
 
 export type ResolvedModel = Model & {
+  readonly localFirstEventTimeoutMs?: number
   readonly inputModalities?: readonly string[]
   readonly catalogModel?: ModelV2.Ref
   readonly pricing?: ModelV2.Info
@@ -313,6 +314,10 @@ export const resolve = (
         // custom aliases may share the same API ID with different settings.
         Effect.map((resolved) =>
           Object.assign(resolved, {
+            localFirstEventTimeoutMs: RequestExecutor.localFirstEventTimeout(
+              configured.api.url,
+              configured.api.settings?.localFirstEventTimeoutMs,
+            ),
             // Claude document input also applies through user-configured Anthropic endpoints.
             inputModalities:
               configured.api.type === "aisdk" &&

@@ -1453,7 +1453,7 @@ const layer = Layer.effect(
               onStart: () => contextWindow.start(request, windowEpoch),
             })
       ).pipe(
-        providerProgress,
+        (stream) => providerProgress(stream, 180_000, model.localFirstEventTimeoutMs),
         Stream.runForEach((event) =>
           Effect.gen(function* () {
             if (overflowFailure || publisher.hasProviderError()) return
@@ -1784,6 +1784,7 @@ const layer = Layer.effect(
           contextEpoch: Math.max(0, system.baselineSeq),
         }),
         Effect.provideService(RequestExecutor.AutomaticRetries, false),
+        Effect.provideService(RequestExecutor.LocalFirstEventTimeout, model.localFirstEventTimeoutMs),
         Effect.provideService(RequestExecutor.RetryObserver, ({ attempt, delayMs, error }) =>
           withPublication(
             Effect.gen(function* () {

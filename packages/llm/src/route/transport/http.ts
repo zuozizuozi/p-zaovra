@@ -1,6 +1,7 @@
 import { Effect, LogLevel, Stream } from "effect"
 import { Headers, HttpClientRequest } from "effect/unstable/http"
 import { Auth } from "../auth"
+import { RequestExecutor } from "../executor"
 import { requestShape } from "../diagnostics"
 import { render as renderEndpoint } from "../endpoint"
 import { Framing, type Framing as FramingDef } from "../framing"
@@ -139,24 +140,23 @@ export const httpJson = <Body, Frame>(input: HttpJsonInput<Body, Frame>): HttpJs
 })
 
 function open<Frame>(prepared: HttpPrepared<Frame>, request: LLMRequest, runtime: TransportRuntime) {
-  return runtime.http.executeAttempt(prepared.request).pipe(
-    Effect.map((attempt) => {
+  return Effect.all([runtime.http.executeAttempt(prepared.request), RequestExecutor.LocalFirstEventTimeout]).pipe(
+    Effect.map(([attempt, configured]) => {
+      const first = RequestExecutor.localFirstEventTimeout(prepared.request.url, configured)
       const response = attempt.response
       let receivedFrame = false
       const accepted = Date.now()
       const requestID = response.headers["x-generation-id"] ?? response.headers["x-request-id"]
       const timeout = (kind: string, message: string) =>
-        Stream.fail(
-          new LLMError({
-            module: "HttpTransport",
-            method: "frames",
-            reason: new TransportReason({
-              kind,
-              diagnostics: TransportReason.diagnostics(undefined, "stream", response.status),
-              message: `${message}${requestID ? ` (request: ${requestID})` : ""}`,
-            }),
+        new LLMError({
+          module: "HttpTransport",
+          method: "frames",
+          reason: new TransportReason({
+            kind,
+            diagnostics: TransportReason.diagnostics(undefined, "stream", response.status),
+            message: `${message}${requestID ? ` (request: ${requestID})` : ""}`,
           }),
-        )
+        })
       // These clocks start only after response headers arrive. Request
       // establishment and its bounded retries are owned by the executor.
       return {
@@ -176,11 +176,13 @@ function open<Frame>(prepared: HttpPrepared<Frame>, request: LLMRequest, runtime
                     }),
                   }),
               ),
-              Stream.timeoutOrElse({
-                duration: "120 seconds",
-                orElse: () =>
-                  timeout("StreamIdle", "模型连接已建立，但连续 120 秒未收到网络数据；请求已停止，未自动重放工具。"),
-              }),
+              (bytes) =>
+                RequestExecutor.withPullTimeout(bytes, 120_000, first, (ms) =>
+                  timeout(
+                    "StreamIdle",
+                    `模型连接已建立，但连续 ${ms / 1000} 秒未收到网络数据；请求已停止，未自动重放工具。`,
+                  ),
+                ),
             ),
           )
           .pipe(
@@ -194,16 +196,15 @@ function open<Frame>(prepared: HttpPrepared<Frame>, request: LLMRequest, runtime
                 })
               }),
             ),
-            Stream.timeoutOrElse({
-              duration: "180 seconds",
-              orElse: () =>
+            (frames) =>
+              RequestExecutor.withPullTimeout(frames, 180_000, first, (ms) =>
                 timeout(
                   receivedFrame ? "ProgressTimeout" : "FirstEventTimeout",
                   receivedFrame
                     ? "模型响应连续 180 秒没有新的有效数据；请求已停止，已执行的操作不会自动重放。"
-                    : "模型连接已建立，但 180 秒内没有有效响应（保活消息不算输出）；请求已停止。",
+                    : `模型连接已建立，但 ${ms / 1000} 秒内没有有效响应（保活消息不算输出）；请求已停止。`,
                 ),
-            }),
+              ),
             Stream.concat(
               Stream.unwrap(
                 Effect.sync(() =>

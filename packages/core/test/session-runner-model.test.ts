@@ -309,6 +309,45 @@ describe("SessionRunnerModel", () => {
     }),
   )
 
+  it.effect("only explicit loopback models can opt into a bounded longer first response", () =>
+    Effect.gen(function* () {
+      for (const [url, value, expected] of [
+        ["http://127.0.0.1:8181/v1", 600_000, 600_000],
+        ["http://[::1]:8181/v1", 900_000, 900_000],
+        ["https://localhost/v1", 400_000, 400_000],
+        ["http://localhost.example/v1", 600_000, undefined],
+        ["https://localhost@external.invalid", 600_000, undefined],
+        ["https://remote.invalid/v1", 600_000, undefined],
+        ["http://127.0.0.1/v1", 900_001, undefined],
+        ["http://127.0.0.1/v1", "600000", undefined],
+        ["http://127.0.0.1/v1", 0, undefined],
+      ] as const) {
+        const configured = model({
+          type: "aisdk",
+          package: "@ai-sdk/openai-compatible",
+          url,
+          settings: { localFirstEventTimeoutMs: value },
+        })
+        const session = SessionV2.Info.make({
+          id: SessionV2.ID.make("ses_local_timeout"),
+          projectID: ProjectV2.ID.global,
+          title: "cold local model",
+          model: { id: configured.id, providerID: configured.providerID },
+          cost: 0,
+          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+          time: { created: DateTime.makeUnsafe(0), updated: DateTime.makeUnsafe(0) },
+          location: { directory: AbsolutePath.make("/project") },
+        })
+        const resolved = yield* SessionRunnerModel.resolve(session, configured)
+        expect(resolved.localFirstEventTimeoutMs).toBe(expected)
+        const request = LLM.request({ model: resolved, prompt: "hello" })
+        const prepared = yield* LLMClient.prepare(request)
+        expect(JSON.stringify(prepared.body)).not.toContain("localFirstEventTimeoutMs")
+        expect(JSON.stringify(resolved.pricing)).not.toContain("localFirstEventTimeoutMs")
+      }
+    }),
+  )
+
   it.effect("retains catalog visual capabilities when the API model name is an alias", () =>
     Effect.gen(function* () {
       const configured = ModelV2.Info.make({

@@ -19,6 +19,35 @@ const secretRequest = HttpClientRequest.post("https://provider.test/v1/chat?api_
   HttpClientRequest.setHeaders(Headers.fromInput({ authorization: "Bearer header-secret-456" })),
 )
 
+for (const [url, allowance, expected] of [
+  ["http://127.0.0.1:9898/v1", 300_000, "Success"],
+  ["http://127.0.0.1:9898/v1", undefined, "Failure"],
+  ["https://provider.test/v1", 300_000, "Failure"],
+] as const) {
+  it.effect(`bounded local prefill at header time: ${url} with ${allowance}`, () =>
+    Effect.gen(function* () {
+      let attempts = 0
+      const client = HttpClient.make((input) =>
+        Effect.gen(function* () {
+          attempts++
+          yield* Effect.sleep("240 seconds")
+          return HttpClientResponse.fromWeb(input, new Response("ok"))
+        }),
+      )
+      const run = yield* RequestExecutor.Service.use((executor) => executor.execute(HttpClientRequest.post(url))).pipe(
+        Effect.provide(RequestExecutor.layer.pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, client)))),
+        Effect.provideService(RequestExecutor.LocalFirstEventTimeout, allowance),
+        Effect.provideService(RequestExecutor.AutomaticRetries, false),
+        Effect.exit,
+        Effect.forkChild,
+      )
+      yield* TestClock.adjust("240 seconds")
+      expect((yield* Fiber.join(run))._tag).toBe(expected)
+      expect(attempts).toBe(1)
+    }),
+  )
+}
+
 const responsesLayer = (responses: ReadonlyArray<Response>) =>
   RequestExecutor.layer.pipe(
     Layer.provide(

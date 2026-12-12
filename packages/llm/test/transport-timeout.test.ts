@@ -3,7 +3,7 @@ import { Deferred, Effect, Fiber, Stream } from "effect"
 import { adjust } from "effect/testing/TestClock"
 import { HttpClientRequest, HttpClientResponse } from "effect/unstable/http"
 import { LLM, LLMError } from "../src"
-import { HttpTransport, Framing } from "../src/route"
+import { HttpTransport, Framing, RequestExecutor } from "../src/route"
 import { route } from "../src/protocols/openai-chat"
 import { OpenAIChat } from "../src/protocols/openai-chat"
 import { OpenRouter } from "../src/providers/openrouter"
@@ -109,6 +109,44 @@ it.effect("allows long encrypted-only OpenRouter reasoning while fragments keep 
     expect(JSON.stringify(events)).toContain("signed-3")
   }),
 )
+
+for (const heartbeat of [false, true]) {
+  it.effect(`local first event allowance ends at the first frame, with heartbeats=${heartbeat}`, () =>
+    Effect.gen(function* () {
+      const endpoint = HttpClientRequest.post("http://127.0.0.1:8888/chat")
+      const data = new TextEncoder().encode("data: first\n\n")
+      const wait = new TextEncoder().encode(": preparing\n\n")
+      const body = heartbeat
+        ? Stream.fromIterable([
+            ...Array.from({ length: 7 }, () => wait),
+            data,
+            ...Array.from({ length: 10 }, () => wait),
+          ]).pipe(Stream.mapEffect((chunk) => Effect.sleep("30 seconds").pipe(Effect.as(chunk))))
+        : Stream.concat(Stream.fromEffect(Effect.sleep("240 seconds").pipe(Effect.as(data))), Stream.never)
+      const response = HttpClientResponse.fromWeb(endpoint, new Response(yield* Stream.toReadableStreamEffect(body)))
+      const frames: string[] = []
+      const run = yield* HttpTransport.sseJson
+        .with()
+        .frames({ request: endpoint, framing: Framing.sse }, input, {
+          http: { executeAttempt: () => Effect.succeed({ id: "cold", response }) },
+        })
+        .pipe(
+          Stream.runForEach((frame) =>
+            Effect.sync(() => {
+              frames.push(frame)
+            }),
+          ),
+          Effect.provideService(RequestExecutor.LocalFirstEventTimeout, 300_000),
+          Effect.flip,
+          Effect.forkChild,
+        )
+      yield* adjust("240 seconds")
+      expect(frames).toEqual(["first"])
+      yield* adjust(heartbeat ? "180 seconds" : "120 seconds")
+      expect((yield* Fiber.join(run)).reason).toMatchObject({ kind: heartbeat ? "ProgressTimeout" : "StreamIdle" })
+    }),
+  )
+}
 
 it.effect("does not charge slow downstream consumption to the provider timeout", () =>
   Effect.gen(function* () {

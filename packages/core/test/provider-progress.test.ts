@@ -34,6 +34,28 @@ it.effect("705 permits an active provider turn longer than the silence limit", (
   }),
 )
 
+it.effect("a local cold start can take longer, but later stalls still time out normally", () =>
+  Effect.gen(function* () {
+    const received: string[] = []
+    const pending = yield* Stream.make("first", "second").pipe(
+      Stream.mapEffect((value) => Effect.sleep(220).pipe(Effect.as(value))),
+      (stream) => providerProgress(stream, 100, 300),
+      Stream.runForEach((item) =>
+        Effect.sync(() => {
+          received.push(item)
+        }),
+      ),
+      Effect.exit,
+      Effect.forkChild,
+    )
+    yield* adjust(320)
+    expect(received).toEqual(["first"])
+    const result = yield* Fiber.join(pending)
+    expect(Exit.isFailure(result)).toBe(true)
+    if (Exit.isFailure(result)) expect(Cause.pretty(result.cause)).toContain("0.1 秒没有有效事件")
+  }),
+)
+
 it.effect("705 excludes downstream durable settlement from provider silence", () =>
   Effect.gen(function* () {
     const received: number[] = []

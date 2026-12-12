@@ -37,6 +37,39 @@ export const AutomaticRetries = Context.Reference<boolean>("@zaovra/LLM/Automati
   defaultValue: () => true,
 })
 
+/** Host-only, per turn. Never serialize a local inference allowance to a provider. */
+export const LocalFirstEventTimeout = Context.Reference<number | undefined>("@zaovra/LLM/LocalFirstEventTimeout", {
+  defaultValue: () => undefined,
+})
+
+export function localFirstEventTimeout(url: string | undefined, value: unknown) {
+  if (!url || typeof value !== "number" || !Number.isSafeInteger(value) || value <= 180_000 || value > 900_000) return
+  if (!URL.canParse(url)) return
+  const endpoint = new URL(url)
+  if (endpoint.protocol !== "http:" && endpoint.protocol !== "https:") return
+  if (["127.0.0.1", "[::1]", "localhost"].includes(endpoint.hostname)) return value
+}
+
+/** Time upstream pulls only. A cold-start allowance applies once per consumption,
+ * never to the gaps between subsequent chunks or to durable downstream work. */
+export function withPullTimeout<A, E, R>(
+  stream: Stream.Stream<A, E, R>,
+  normal: number,
+  first: number | undefined,
+  failure: (ms: number) => LLMError,
+) {
+  return Stream.transformPull(stream, (pull) =>
+    Effect.sync(() => {
+      let next = first ?? normal
+      return Effect.suspend(() => {
+        const duration = next
+        next = normal
+        return pull.pipe(Effect.timeoutOrElse({ duration, orElse: () => Effect.fail(failure(duration)) }))
+      })
+    }),
+  )
+}
+
 export const RetryObserver = Context.Reference<
   (input: { attempt: number; delayMs: number; error: LLMError }) => Effect.Effect<void>
 >("@zaovra/LLM/RetryObserver", { defaultValue: () => () => Effect.void })
@@ -512,8 +545,9 @@ export const layer: Layer.Layer<Service, never, HttpClient.HttpClient> = Layer.e
         const observe = yield* AttemptObserver
         yield* observe({ id, phase: "start" })
         yield* Effect.logInfo("provider.request.start", { host: new URL(request.url).hostname })
+        const first = localFirstEventTimeout(request.url, yield* LocalFirstEventTimeout)
         return yield* http.execute(request).pipe(
-          Effect.timeout(REQUEST_TIMEOUT),
+          Effect.timeout(first ?? REQUEST_TIMEOUT),
           Effect.mapError(toHttpError(redactedNames)),
           Effect.tap((response) =>
             Effect.logInfo("provider.request.headers", {
