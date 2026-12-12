@@ -1,8 +1,23 @@
+import { createHash } from "node:crypto"
 import { sql } from "drizzle-orm"
 import { Effect } from "effect"
 import type { DatabaseMigration } from "../migration"
-import { extractedKey, spoken } from "../../memory/extracted-source"
-import { Hash } from "../../util/hash"
+
+// Freeze the legacy wire format here. A runtime import from memory can point
+// back to the desktop bundle that awaits this migration at module load.
+const hash = (value: string) => createHash("sha256").update(value).digest("hex")
+
+function original(type: string, data: unknown) {
+  if (typeof data !== "object" || data === null) return ""
+  if (type === "user") return "text" in data && typeof data.text === "string" ? data.text : ""
+  if (type !== "assistant" || !("content" in data) || !Array.isArray(data.content)) return ""
+  return data.content
+    .flatMap((part: unknown) => {
+      if (typeof part !== "object" || !part || !("type" in part) || part.type !== "text") return []
+      return "text" in part && typeof part.text === "string" ? [part.text] : []
+    })
+    .join("\n")
+}
 
 export default {
   id: "20261212194000_memory-deleted-extractions",
@@ -32,7 +47,7 @@ export default {
         if (!page.length) break
         cursor = page.at(-1)!.id
         for (const row of page) {
-          const key = extractedKey(row.session_id, row.id, row.seq)
+          const key = "extracted:" + hash(JSON.stringify([row.session_id, row.id, row.seq]))
           const ids = missing.get(key)
           if (!ids) continue
           missing.delete(key)
@@ -40,9 +55,9 @@ export default {
             SELECT data FROM session_message WHERE id = ${row.id} AND json_valid(data)
           `)
           if (!source) continue
-          const text = spoken(row.type, JSON.parse(source.data))
+          const text = original(row.type, JSON.parse(source.data))
           if (!text.trim()) continue
-          const digest = Hash.sha256(text)
+          const digest = hash(text)
           for (const id of ids)
             yield* tx.run(sql`
               UPDATE memory_note SET extracted_digest = ${digest}
