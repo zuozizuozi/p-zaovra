@@ -151,6 +151,7 @@ export class Service extends Context.Service<Service, Interface>()("@zaovra/v2/M
 /** The basis recorded for a note taken from the user's own words. */
 export const said = "the user's own words"
 const replaced = "superseded by a later explicit user setting"
+const quoted = "quoted example or recall question"
 
 /** Free-form model evidence is not provenance. Only a host quote or explicit user action owns a note. */
 export function protectedByUser(note: { origin: Memory.Origin; verification?: string | null }) {
@@ -776,15 +777,13 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
               const existing = yield* find(input.scope, input.key)
               if (existing?.time_deleted) return undefined
               const now = Date.now()
-              const setting =
+              const instruction =
                 input.scope !== Memory.Scope.user &&
                 input.kind === "preference" &&
                 input.settled &&
                 input.verification === said &&
-                input.key.startsWith("said:") &&
-                !input.sourceText
-                  ? standingSetting(input.text)
-                  : undefined
+                input.key.startsWith("said:")
+              const setting = instruction && !input.sourceText ? standingSetting(input.text) : undefined
               if (!existing) {
                 const recorded = yield* insert({
                   id: Memory.ID.create(),
@@ -803,12 +802,14 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
                 return recorded
               }
               if (
-                setting &&
+                instruction &&
                 existing.origin === "program" &&
                 existing.kind === "preference" &&
-                standingSetting(existing.text) === setting &&
-                ((existing.verification === said && existing.status === "verified") ||
-                  (existing.verification === replaced && existing.status === "stale"))
+                ((existing.status === "stale" && existing.verification === quoted) ||
+                  (setting &&
+                    standingSetting(existing.text) === setting &&
+                    ((existing.verification === said && existing.status === "verified") ||
+                      (existing.verification === replaced && existing.status === "stale"))))
               ) {
                 yield* db
                   .update(MemoryNoteTable)
@@ -825,7 +826,7 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
                   .where(eq(MemoryNoteTable.id, existing.id))
                   .run()
                   .pipe(Effect.orDie)
-                yield* retirePrevious(input.scope, existing.id, setting)
+                if (setting) yield* retirePrevious(input.scope, existing.id, setting)
                 return yield* get(existing.id)
               }
               // A person's edit outranks what the host sees later: keep their wording, only count the sighting.
@@ -990,7 +991,9 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
                   ...(text
                     ? { text, status: "verified" as const, files: MemoryFileEvidence.edited(current.files ?? null) }
                     : {}),
-                  ...(current.verification === replaced && input.status === "stale" ? { verification: said } : {}),
+                  ...((current.verification === replaced || current.verification === quoted) && input.status === "stale"
+                    ? { verification: said }
+                    : {}),
                   ...(text || input.status === "verified"
                     ? { origin: "user" as const, verification: text ? "edited by the user" : "confirmed by the user" }
                     : {}),
