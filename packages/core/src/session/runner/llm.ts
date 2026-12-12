@@ -858,8 +858,13 @@ const layer = Layer.effect(
       }
       const durableHistory = yield* SessionOutcome.history(db, session.id)
       const operationSource = SessionOutcome.requested(durableHistory).sourceMessageID
-      if (!toolCallAttempts.overlap || toolCallAttempts.overlap.source !== operationSource)
-        toolCallAttempts.overlap = yield* SessionOperation.overlap(db, session.id, operationSource)
+      const inputSeq = durableHistory.findLast((message) => message.type === "user")?.seq
+      if (
+        !toolCallAttempts.overlap ||
+        toolCallAttempts.overlap.source !== operationSource ||
+        toolCallAttempts.overlap.inputSeq !== inputSeq
+      )
+        toolCallAttempts.overlap = yield* SessionOperation.overlap(db, session.id, operationSource, inputSeq)
       const overlap = toolCallAttempts.overlap
       const operationRows =
         currentStep <= 1 && !networkRecovery?.attempt
@@ -1284,7 +1289,7 @@ const layer = Layer.effect(
         status: "dispatched" | "settled" | "unknown",
         callID: string,
         effects: "reported" | "uncertain" = "uncertain",
-        localKey?: string,
+        local?: { localKey: string } | { rejected: true },
       ) =>
         Effect.gen(function* () {
           yield* events.publish(SessionEvent.QualityProgress, {
@@ -1298,7 +1303,7 @@ const layer = Layer.effect(
               effects,
               callID,
               sourceMessageID: operationSource ?? null,
-              ...(localKey ? { localKey } : {}),
+              ...local,
             },
           })
         })
@@ -1591,14 +1596,19 @@ const layer = Layer.effect(
                           .update(SessionEfficiency.fingerprint(event.name, event.input))
                           .digest("hex")
                         const localKey = SessionOperation.key(event.name, event.input, location.directory, fingerprint)
-                        if (overlap.keys.has(localKey))
+                        const reported = overlap.reported.has(localKey) || overlap.reported.has(fingerprint)
+                        if (reported || overlap.keys.has(localKey))
                           return {
                             inputRejected: true,
-                            errorMetadata: { phase: "input", reason: "unconfirmed-operation" },
+                            errorMetadata: {
+                              phase: "input",
+                              reason: reported ? "reported-operation" : "unconfirmed-operation",
+                            },
                             result: {
                               type: "error" as const,
-                              value:
-                                "Tool not executed: the same operation was interrupted with unknown effects while this input was waiting. Inspect the existing result, do not repeat the operation. Ask the user for a new instruction if a retry is necessary.",
+                              value: reported
+                                ? "Tool not executed: this operation already returned a result before the interruption. Use the recorded output or inspect the current state. Ask the user for a new instruction if a repeat is necessary."
+                                : "Tool not executed: the same operation was interrupted with unknown effects while this input was waiting. Inspect the existing result, do not repeat the operation. Ask the user for a new instruction if a retry is necessary.",
                             },
                           }
                         const occurrence = operationCounts.get(fingerprint) ?? 0
@@ -1621,7 +1631,9 @@ const layer = Layer.effect(
                         }
                         networkRecovery?.operations.set(key, operation)
                         activeOperations.set(event.id, { fingerprint, operation })
-                        yield* recordOperation(operation.id, fingerprint, "dispatched", event.id, "uncertain", localKey)
+                        yield* recordOperation(operation.id, fingerprint, "dispatched", event.id, "uncertain", {
+                          localKey,
+                        })
                         return yield* execute.pipe(
                           Effect.onExit((exit) =>
                             Effect.gen(function* () {
@@ -1724,6 +1736,7 @@ const layer = Layer.effect(
                                 active.operation.status,
                                 event.id,
                                 active.operation.effects,
+                                settlement.inputRejected ? { rejected: true } : undefined,
                               )
                               active.operation.settlement = settlement
                             }

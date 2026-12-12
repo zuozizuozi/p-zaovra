@@ -2433,6 +2433,58 @@ describe("S2 fixed recovery matrix", () => {
       }),
     )
   }
+  it.effect("explicit recovery after a lost response cannot reissue a successful local mutation", () =>
+    Effect.gen(function* () {
+      yield* setup
+      verificationEnabled = false
+      deliveryEnabled = false
+      const session = yield* SessionV2.Service
+      const registry = yield* ToolRegistry.Service
+      const commands: string[] = []
+      yield* registry.register({
+        bash: Tool.make({
+          description: "tracked local mutation",
+          input: Schema.Struct({ command: Schema.String, timeout: Schema.Number }),
+          output: Schema.Struct({}),
+          execute: (input) =>
+            Effect.sync(() => {
+              commands.push(input.command)
+              return {}
+            }),
+        }),
+      })
+      const call = (id: string, timeout: number) => [
+        LLMEvent.toolCall({ id, name: "bash", input: { command: "node post.cjs", timeout } }),
+        LLMEvent.stepFinish({ index: 0, reason: "tool-calls" }),
+      ]
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Post once, verify the result" }), resume: false })
+      responses = [
+        call("post", 1000),
+        new LLMError({
+          module: "fixed",
+          method: "read",
+          reason: new TransportReason({ message: "lost response", kind: "StreamReadError" }),
+        }),
+      ]
+      expect((yield* session.resume(sessionID).pipe(Effect.exit))._tag).toBe("Failure")
+      expect(commands).toEqual(["node post.cjs"])
+      const interrupted = yield* session.outcome(sessionID)
+      responses = [
+        call("retry-with-new-id", 2000),
+        fragmentFixture("text", "verify", ["Inspected the result."]).completeEvents,
+      ]
+      yield* session.recover({ sessionID, messageID: interrupted.messageID!, action: "continue" })
+      const execution = yield* SessionExecution.Service
+      yield* execution.wait!(sessionID)
+      expect(commands).toEqual(["node post.cjs"])
+      expect(JSON.stringify(requests.at(-1)?.messages)).toContain("already returned a result")
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Submit a second order now." }), resume: false })
+      responses = [call("new-order", 2000), fragmentFixture("text", "second", ["Submitted."]).completeEvents]
+      yield* session.resume(sessionID)
+      expect(commands).toEqual(["node post.cjs", "node post.cjs"])
+    }),
+  )
+
   it.effect("S2 blocks unknown local effects across explicit continue and new call IDs", () =>
     Effect.gen(function* () {
       yield* setup
