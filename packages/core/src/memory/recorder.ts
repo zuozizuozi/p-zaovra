@@ -80,7 +80,7 @@ const example =
 
 /** Keep the instruction's identity when retaining its adjacent, explicit reason. */
 export function standingInstructions(text: string) {
-  if (MemoryRetention.declined(text)) return []
+  if (MemoryRetention.excludesPrompt(text)) return []
   const input = text.slice(0, 4000)
   const fences = SessionRequest.fencedRanges(input)
   const sentences = Array.from(input.matchAll(/[\s\S]+?(?:[。！？!?\n]|(?<=\.)\s+|$)/g))

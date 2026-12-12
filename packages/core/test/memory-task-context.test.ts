@@ -303,6 +303,7 @@ test("natural task requests find named conventions without partial identifiers o
         const h = yield* setup
         for (const text of [
           "Datamart export schema is MART-42.",
+          "Datamart export schema password = TEST-ONLY-591.",
           "Datamart cleanup keeps seven snapshots.",
           "库存结算的单价按分记录。",
           "Run ledger.test.cjs with Node 24.13.1.",
@@ -321,6 +322,7 @@ test("natural task requests find named conventions without partial identifiers o
         })
         const natural = yield* search("Please check the datamart export schema and retain the current task.")
         expect(natural).toContain("MART-42")
+        expect(natural).not.toContain("TEST-ONLY-591")
         expect(natural).not.toContain("No relevant memory matches.")
         expect(natural).not.toContain("seven snapshots")
         expect(natural).not.toContain("UNCHECKED")

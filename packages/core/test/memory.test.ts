@@ -97,6 +97,53 @@ const check = {
 }
 
 describe("memory store", () => {
+  test("recognizes explicit credential values without discarding password handling rules", () => {
+    for (const text of [
+      "以后本项目的测试环境密码固定为 FABLE-019。",
+      "Remember that the staging API key is MOCK-LARK-073.",
+      "以后请在测试前检查目录。原因是 API_KEY=DEMO-THORN-510。",
+      "以后本项目的测试连接固定为 https://sample:DEMO-HERON-295@example.invalid/ 。",
+      'Always use {"access_token": "SAMPLE-ORCHID-17"}.',
+      "From now on, use Authorization: Bearer MOCK-169.",
+      "以后请使用测试账户。\n测试口令为：样例专用。",
+      "以后请使用本地连接。\n" + "x".repeat(4500) + "\nDB_PASSWORD=MOCK-486",
+    ])
+      expect(MemoryRecorder.standingInstructions(text)).toEqual([])
+    for (const instruction of [
+      "以后请禁止向日志输出密码。",
+      "以后本项目的密码长度下限为 16。",
+      "Always use API keys from the environment.",
+      "Always use token budgets below 4096.",
+    ])
+      expect(MemoryRecorder.standingInstructions(instruction)).toEqual([{ instruction, text: instruction }])
+  })
+
+  it.live("excludes labelled values and their replies from models while preserving local editing", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const store = yield* MemoryStore.Service
+      const text = "测试口令是 DEMO-CEDAR-928。"
+      const note = { scope: project, kind: "decision" as const, status: "verified" as const, text }
+      expect(yield* store.write({ ...note, origin: "model" })).toBeUndefined()
+      expect(yield* store.write({ ...note, origin: "model", text: "Use staging.", verification: text })).toBeUndefined()
+      expect(yield* store.observe({ ...check, text, sessionID: first })).toBeUndefined()
+      const local = yield* store.write({ ...note, origin: "user" })
+      expect((yield* store.get(local!.id))?.text).toBe(text)
+      expect(MemoryContext.lines(yield* store.list(project))).toEqual([])
+      yield* say(first, 1, "user", text)
+      yield* say(first, 2, "assistant", "Copying DEMO-CEDAR-928.")
+      yield* say(first, 3, "user", "Review the staging configuration.")
+      yield* say(first, 4, "assistant", "API_KEY=DEMO-ALDER-948")
+      yield* say(first, 5, "user", "Font: WALNUT-527.")
+      const search = (query: string) => store.search({ scope: project, query, place })
+      expect(yield* search("CEDAR")).toEqual({ notes: [], sessions: [] })
+      expect(yield* search("ALDER")).toEqual({ notes: [], sessions: [] })
+      expect((yield* search("WALNUT")).sessions).toHaveLength(1)
+      yield* store.edit(local!.id, { text: "Use the test account." })
+      expect(MemoryContext.lines(yield* store.list(project)).join(" ")).toContain("Use the test account.")
+    }),
+  )
+
   test("a repository is one scope; folders that are not repositories do not share notes", () => {
     const repository = Project.ID.make("prj_repo")
     expect(MemoryStore.scope({ project: repository, directory: "/a" })).toBe(

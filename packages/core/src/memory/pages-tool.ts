@@ -9,6 +9,7 @@ import { Tool } from "../tool/tool"
 import { Tools } from "../tool/tools"
 import { ToolRegistry } from "../tool/registry"
 import { MemoryPages } from "./pages"
+import { MemoryRetention } from "./retention"
 import { MemoryStore } from "./store"
 import { MemoryTidyStore } from "./tidy-store"
 
@@ -84,7 +85,8 @@ const layer = Layer.effectDiscard(
               }
               if (input.action === "read") {
                 const page = input.id ? yield* lookup(pages.get(target, input.id)) : undefined
-                if (!page) return yield* new Tool.Failure({ message: "Page not found in this memory layer." })
+                if (!page || !MemoryRetention.sharePage(page))
+                  return yield* new Tool.Failure({ message: "Page not found in this memory layer." })
                 return { page }
               }
               if (input.action === "sources") {

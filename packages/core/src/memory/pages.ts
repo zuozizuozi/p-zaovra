@@ -8,6 +8,7 @@ import { makeGlobalNode } from "../effect/app-node"
 import { Hash } from "../util/hash"
 import { MemoryPageTable, MemoryPageTombstoneTable } from "./pages.sql"
 import { MemoryStore } from "./store"
+import { MemoryRetention } from "./retention"
 import { MemoryTidyStore } from "./tidy-store"
 import { MemoryFileEvidence } from "./file-evidence"
 
@@ -75,7 +76,8 @@ export function source(note: Memory.Note): Memory.PageSource {
   }
 }
 
-export function lookup(pages: ReadonlyArray<Memory.Page>, query = "") {
+export function lookup(input: ReadonlyArray<Memory.Page>, query = "") {
+  const pages = input.filter(MemoryRetention.sharePage)
   const limit = 10
   const card = ({ id, title, summary, revision, status }: Memory.Page) => ({ id, title, summary, revision, status })
   const words = MemoryStore.terms(query)
@@ -117,15 +119,14 @@ const layer = Layer.effect(
         .all()
         .pipe(Effect.orDie)
     const sources = (scope: Memory.Scope) =>
-      memory
-        .list(scope)
-        .pipe(
-          Effect.map((notes) =>
-            notes
-              .filter((note) => note.status === "verified" && MemoryFileEvidence.usable(note))
-              .map((note) => ({ note, source: source(note) })),
-          ),
-        )
+      memory.list(scope).pipe(
+        Effect.map((notes) =>
+          notes
+            .filter((note) => note.status === "verified" && MemoryFileEvidence.usable(note))
+            .filter(MemoryRetention.shareNote)
+            .map((note) => ({ note, source: source(note) })),
+        ),
+      )
     const view = (row: typeof MemoryPageTable.$inferSelect, notes: ReadonlyMap<Memory.ID, string>): Memory.Page => ({
       id: row.id,
       scope: row.scope,
@@ -241,6 +242,7 @@ const layer = Layer.effect(
               Buffer.byteLength(summary) > 512 ||
               !body ||
               Buffer.byteLength(body) > 16_384 ||
+              !MemoryRetention.sharePage(input) ||
               input.sources.length === 0 ||
               input.sources.length > 20 ||
               new Set(input.sources.map((item) => item.id)).size !== input.sources.length

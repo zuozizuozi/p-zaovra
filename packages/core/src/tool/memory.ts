@@ -15,6 +15,7 @@ import { makeLocationNode } from "../effect/app-node"
 import { Location } from "../location"
 import { MemoryStore } from "../memory/store"
 import { MemoryPages } from "../memory/pages"
+import { MemoryRetention } from "../memory/retention"
 import { MemoryFileEvidence } from "../memory/file-evidence"
 import { MemoryReadSource } from "../memory/read-source"
 import { MemoryTidyStore } from "../memory/tidy-store"
@@ -102,6 +103,7 @@ const layer = Layer.effectDiscard(
               const words = MemoryStore.terms(input.query)
               return {
                 pages: topics
+                  .filter(MemoryRetention.sharePage)
                   .map((page) => ({
                     page,
                     score: MemoryStore.relevance(page.title + " " + page.summary + " " + page.body, words),
@@ -272,7 +274,7 @@ const layer = Layer.effectDiscard(
                     : {
                         kept: false,
                         reason:
-                          "Memory was not saved: legacy recovery may be pending, or this content was deleted. Check Memory settings; do not retry automatically.",
+                          "Memory was not saved. Respect privacy, recording preferences, deletions and pending legacy recovery. Do not retry automatically.",
                       }
                 }),
               )
@@ -325,7 +327,7 @@ const layer = Layer.effectDiscard(
                 Effect.gen(function* () {
                   if (!input.decisions?.length)
                     return {
-                      notes: (yield* store.list(target)).map((note) => ({
+                      notes: (yield* store.list(target)).filter(MemoryRetention.shareNote).map((note) => ({
                         id: note.id,
                         kind: note.kind,
                         text: note.text,

@@ -9,6 +9,7 @@ import { SessionOwnership } from "../session/ownership"
 import { SystemContext } from "../system-context/index"
 import { SystemContextRegistry } from "../system-context/registry"
 import { MemoryRecorder } from "./recorder"
+import { MemoryRetention } from "./retention"
 import { MemoryStore } from "./store"
 import { MemoryPages } from "./pages"
 import { MemoryFileEvidence } from "./file-evidence"
@@ -26,6 +27,7 @@ export function lines(notes: ReadonlyArray<Memory.Note>, limits = { maxLines, ma
   return bounded(
     notes
       .filter((note) => note.status === "verified" && MemoryFileEvidence.usable(note))
+      .filter(MemoryRetention.shareNote)
       .toSorted(
         (left, right) =>
           order.indexOf(left.kind) - order.indexOf(right.kind) ||
@@ -50,7 +52,7 @@ export function index(
   limits = { maxLines, maxBytes },
   modelTools = true,
 ) {
-  const current = pages.filter((page) => page.status === "current")
+  const current = pages.filter((page) => page.status === "current" && MemoryRetention.sharePage(page))
   const covered = new Set(current.flatMap((page) => page.sources.map((source) => source.id)))
   return bounded(
     [

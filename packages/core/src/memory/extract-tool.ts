@@ -220,8 +220,9 @@ const layer = Layer.effectDiscard(
                         messages: rows
                           .slice(0, 10)
                           .filter((row) => !retention.hidden(id, row.seq))
-                          .map((row) => {
-                            const text = MemoryStore.spoken(row.type, row.data)
+                          .map((row) => ({ row, text: MemoryStore.spoken(row.type, row.data) }))
+                          .filter(({ text }) => !MemoryRetention.sensitive(text))
+                          .map(({ row, text }) => {
                             return {
                               source: { sessionID: id, messageID: row.id, seq: row.seq, digest: Hash.sha256(text) },
                               role: row.type,

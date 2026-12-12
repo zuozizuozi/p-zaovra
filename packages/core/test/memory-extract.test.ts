@@ -137,6 +137,37 @@ const setup = Effect.gen(function* () {
   }
 })
 
+test("tidy omits credential-bearing prompts, replies and forged source saves", () =>
+  withExtraction((h) =>
+    Effect.gen(function* () {
+      const original = yield* h.create()
+      yield* h.turn(original.id, "Using MOCK-FABLE-19.", "测试密码为 MOCK-FABLE-19。")
+      const reply = "API_KEY=TEST-ONLY-LARK-47"
+      const hidden = yield* h.turn(original.id, reply, "Read the test report.")
+      yield* h.turn(original.id, "Use a dedicated test folder.")
+      const run = yield* h.grant()
+      const visible = yield* h.read(run.session_id, original.id)
+      expect(JSON.stringify(visible)).not.toContain("FABLE")
+      expect(JSON.stringify(visible)).not.toContain("LARK")
+      expect(visible.map((item) => item.text)).toContain("Use a dedicated test folder.")
+      const row = yield* h.database.db
+        .select()
+        .from(SessionMessageTable)
+        .where(eq(SessionMessageTable.id, hidden))
+        .get()
+        .pipe(Effect.orDie)
+      const forged = yield* h.call(run.session_id, {
+        action: "save",
+        source: { sessionID: original.id, messageID: hidden, seq: row!.seq, digest: Hash.sha256(reply) },
+        quote: "LARK",
+        kind: "decision",
+        text: "Use a dedicated test environment.",
+      })
+      expect(forged.output?.structured).toMatchObject({ kept: false })
+      expect(yield* h.store.list(h.project)).toEqual([])
+    }),
+  ))
+
 test("memory opt-out keeps a prompt and its reply out of recall, notes and tidy while later turns remain useful", () =>
   withExtraction((h) =>
     Effect.gen(function* () {

@@ -56,6 +56,10 @@ test("page lookup retains heading rank, fills spare results with current text ma
   const weak = page(7, "Weak", "Details", "alpha")
   const stale = page(8, "Outdated", "Details", "alpha beta gamma delta", "stale")
   const pages = [body, firstTie, secondTie, heading, combined, anotherBody, weak, stale]
+  const privatePage = page(9, "alpha", "beta", "API_KEY=DEMO-FINCH-108")
+  expect(MemoryPages.lookup([privatePage], "alpha")).toEqual([])
+  expect(MemoryPages.lookup([privatePage])).toEqual([])
+  expect(MemoryContext.index([], [privatePage])).toEqual([])
   const query = "alpha beta gamma delta"
 
   const matches = MemoryPages.lookup(pages, query)
@@ -165,6 +169,11 @@ const setup = Effect.gen(function* () {
 it.live("page publication is user-confirmed, scope-bound and revoked with the tidy task", () =>
   Effect.gen(function* () {
     const h = yield* setup
+    expect(
+      Exit.isFailure(
+        yield* h.pages.publish(h.authority, { ...h.input, summary: "测试密码为 DEMO-HARE-012" }).pipe(Effect.exit),
+      ),
+    ).toBe(true)
     for (const authority of [
       { ...h.authority, enabled: false },
       { ...h.authority, sessionID: SessionSchema.ID.make("ses_ordinary") },

@@ -14,8 +14,32 @@ const zh =
 const en =
   /(?:^|[.!?,:;。！？\n][ \t]*)(?:please\s+)?(?:do\s+not|don['’]t|never)\s+(?:ever\s+)?(?:remember\b|memori[sz]e\b|(?:store|save|keep|put|add|record)\s+(?:this|that|it|these|the following)\b[^.!?\r\n]{0,48}?\b(?:as|in|to|into)\s+(?:(?:a|your|my|project|long[- ]term|persistent)\s+){0,3}memory\b)/i
 
-export function declined(text: string) {
+function declined(text: string) {
   return zh.test(text) || en.test(text.trimStart())
+}
+
+// Avoid promoting literal credentials from otherwise ordinary instructions,
+// reasons, tool output and older notes. Rules about password handling and token
+// budgets must still work. This is a narrow safeguard for explicit values.
+const assignment =
+  /(?:密码|口令|密钥|秘钥|令牌|(?<![a-z0-9])(?:api[-_ ]?key|password|passwd|passphrase|(?:access|refresh|auth|api)?token|(?:client)?secret|authorization|credential))["']?\s*(?:[=：:]|(?:固定|默认|设置|设)?为|是|is\b)\s*\S/i
+const literal =
+  /:\/\/[^\s/@:]+:[^\s/@]+@|--(?:api[-_]key|password|passwd|token|secret|authorization|credential)\s+\S|\bBearer\s+[\w.-]{8,}|-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----/i
+
+export function sensitive(text: string) {
+  return assignment.test(text) || literal.test(text)
+}
+
+export function shareNote(note: { text: string; verification?: string | null }) {
+  return !sensitive(note.text) && (!note.verification || !sensitive(note.verification))
+}
+
+export function sharePage(page: { title: string; summary: string; body: string }) {
+  return !sensitive(page.title) && !sensitive(page.summary) && !sensitive(page.body)
+}
+
+export function excludesPrompt(text: string) {
+  return declined(text) || sensitive(text)
 }
 
 const prompt = sql<string | null>`json_extract(${SessionMessageTable.data}, '$.text')`
@@ -39,7 +63,7 @@ export const at = Effect.fn("MemoryRetention.at")(function* (
     .orderBy(desc(SessionMessageTable.seq))
     .get()
     .pipe(Effect.orDie)
-  return typeof row?.text === "string" && declined(row.text)
+  return typeof row?.text === "string" && excludesPrompt(row.text)
 })
 
 /** Load only user prompts of candidate sessions, once per page. Replies can
@@ -62,7 +86,7 @@ export const history = Effect.fn("MemoryRetention.history")(function* (
       const ranges = excluded.get(row.id) ?? []
       const last = ranges.at(-1)
       if (last && last.end === Infinity) last.end = row.seq
-      if (typeof row.text !== "string" || !declined(row.text)) continue
+      if (typeof row.text !== "string" || !excludesPrompt(row.text)) continue
       ranges.push({ start: row.seq, end: Infinity })
       excluded.set(row.id, ranges)
     }
@@ -70,6 +94,6 @@ export const history = Effect.fn("MemoryRetention.history")(function* (
   return {
     hidden: (id: SessionSchema.ID, seq: number) =>
       excluded.get(id)?.some((r) => r.start <= seq && seq < r.end) ?? false,
-    title: (id: SessionSchema.ID, title: string) => (excluded.has(id) ? "Conversation" : title),
+    title: (id: SessionSchema.ID, title: string) => (excluded.has(id) || sensitive(title) ? "Conversation" : title),
   }
 })

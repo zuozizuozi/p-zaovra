@@ -625,7 +625,10 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
                 Effect.gen(function* () {
                   const basis = decision.basis.trim().slice(0, 200)
                   const row = yield* held(decision.id)
-                  if (!row) return { id: decision.id, result: "not found in this project" }
+                  if (!row || !MemoryRetention.shareNote(row))
+                    return { id: decision.id, result: "not found in this project" }
+                  if (MemoryRetention.sensitive(decision.basis) || MemoryRetention.sensitive(decision.text ?? ""))
+                    return { id: decision.id, result: "refused: omit credentials from memory" }
                   if (!basis) return { id: decision.id, result: "refused: say what the decision rests on" }
                   if (protectedByUser(row))
                     return { id: decision.id, result: "refused: written by the user; only the user changes it" }
@@ -640,7 +643,8 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
                     return { id: decision.id, result: "marked out of date" }
                   }
                   const target = decision.into && decision.into !== row.id ? yield* held(decision.into) : undefined
-                  if (!target) return { id: decision.id, result: "refused: the note to merge into was not found" }
+                  if (!target || !MemoryRetention.shareNote(target))
+                    return { id: decision.id, result: "refused: the note to merge into was not found" }
                   if (protectedByUser(target))
                     return {
                       id: decision.id,
@@ -747,6 +751,7 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
               }
               if (
                 silent.has(input.scope) ||
+                !MemoryRetention.shareNote(input) ||
                 (yield* frozen(input.scope)) ||
                 (yield* automaticFrozen(input.scope)) ||
                 (yield* suppressed(input.scope, input.text, input.key)) ||
@@ -865,6 +870,12 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
               if ((yield* frozen(input.scope)) || (input.origin !== "user" && (yield* automaticFrozen(input.scope))))
                 return undefined
               const text = input.text.trim()
+              if (
+                input.origin !== "user" &&
+                (!MemoryRetention.shareNote(input) ||
+                  (input.extractedPassage && MemoryRetention.sensitive(input.extractedPassage.text)))
+              )
+                return undefined
               if (
                 (input.origin === "model" || input.extractedMessageID) &&
                 input.sessionID &&
@@ -1088,6 +1099,7 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
           )
           .all()
           .pipe(Effect.orDie))
+          .filter(MemoryRetention.shareNote)
           .map((row) => ({ row, score: relevance(row.text, words) }))
           .filter((item) => item.score > 0)
           .toSorted((left, right) => right.score - left.score || right.row.time_observed - left.row.time_observed)
@@ -1135,6 +1147,7 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
           (found, row) => {
             if (retention.hidden(row.session_id, row.seq)) return found
             const text = spoken(row.type, row.data)
+            if (MemoryRetention.sensitive(text)) return found
             const score = relevance(text, words)
             if (score === 0) return found
             const match = found.get(row.session_id) ?? {

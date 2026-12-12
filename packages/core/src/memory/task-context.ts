@@ -8,6 +8,7 @@ import { Location } from "../location"
 import { SystemContext } from "../system-context"
 import { MemoryStore } from "./store"
 import { MemoryPages } from "./pages"
+import { MemoryRetention } from "./retention"
 import { MemoryFileEvidence } from "./file-evidence"
 import { rankTask } from "./task-relevance"
 
@@ -72,7 +73,13 @@ const layer = Layer.effect(
           const read = Effect.gen(function* () {
             // The Session owns this persisted snapshot. Notes changing in another
             // Session must not silently change this task's admitted context.
-            if (Option.isSome(cached) && cached.value.request === request.id) return cached.value
+            if (Option.isSome(cached) && cached.value.request === request.id)
+              return {
+                request: request.id,
+                results: cached.value.results.filter(
+                  (item) => !MemoryRetention.sensitive(item.title) && !MemoryRetention.sensitive(item.summary),
+                ),
+              }
             const rank = rankTask(request.text)
             const words = MemoryStore.terms(request.text)
             if (!words.length) return { request: request.id, results: [] }
@@ -84,7 +91,7 @@ const layer = Layer.effect(
               pages.list(Memory.Scope.user),
             ])
             const topics = [...userPages, ...projectPages]
-              .filter((page) => page.status === "current")
+              .filter((page) => page.status === "current" && MemoryRetention.sharePage(page))
               .map((page) => ({ page, score: rank(page.title + "\n" + page.summary + "\n" + page.body) }))
               .filter((item) => item.score > 0)
             const covered = new Set(topics.flatMap(({ page }) => page.sources.map((source) => source.id)))
@@ -102,6 +109,7 @@ const layer = Layer.effect(
               })),
               ...[...user, ...project]
                 .filter((note) => note.status !== "stale" && MemoryFileEvidence.usable(note) && !covered.has(note.id))
+                .filter(MemoryRetention.shareNote)
                 // Do not broaden recall for a note that has not been verified.
                 .filter((note) => note.status === "verified" || MemoryStore.relevance(note.text, words) > 0)
                 .map((note) => ({
