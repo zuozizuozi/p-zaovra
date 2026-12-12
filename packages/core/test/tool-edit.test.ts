@@ -201,6 +201,40 @@ describe("EditTool", () => {
     }
   })
 
+  test("flags an adjacent declaration introduced by an edit without exposing surrounding code", () => {
+    const line = "const { normalize } = require('./normalize.cjs')"
+    const show = (patch: string) =>
+      EditTool.toModelOutput(
+        {
+          files: [{ file: "module.cjs", status: "modified", additions: 1, deletions: 1, patch }],
+          replacements: 1,
+        },
+        "function sum() {}",
+        line + "\nfunction sum() {return 0}",
+      )
+    const duplicate = "Edit check: lines 7 and 8"
+    for (const diff of [
+      [" " + line, "+" + line, " function sum() {}"],
+      ["-// unrelated", "+" + line, " " + line],
+      [" " + line, "-// unrelated", "+" + line],
+      [" import {foo} from './pkg'", "+import {foo} from './pkg'"],
+      ["+from lib import item", "+from lib import item"],
+    ]) {
+      const report = show(["--- a", "+++ b", "@@ -5,6 +6,7 @@", " unrelated private context", ...diff].join("\r\n"))
+      expect(report).toContain(duplicate)
+      expect(report).not.toContain("private context")
+    }
+    for (const diff of [
+      [" " + line, " " + line, "+// unrelated"],
+      ["-" + line, "+" + line],
+      [" " + line, "@@ -1 +8 @@", "+" + line],
+      ["+log('repeat')", " log('repeat')"],
+      [" " + line, "+const item = 'other'"],
+      ["+}", " }"],
+    ])
+      expect(show(["@@ -7 +7,2 @@", ...diff].join("\n"))).not.toContain("Edit check:")
+  })
+
   it.live("returns the formatted diff and reports formatter failures after a successful edit", () =>
     Effect.acquireUseRelease(
       Effect.promise(() => tmpdir()),

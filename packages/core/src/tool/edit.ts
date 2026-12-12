@@ -137,6 +137,34 @@ function candidateLines(content: string, search: string) {
     : `\nCandidate lines (bounded hints only; no fuzzy replacement was performed). Read the file and retry with exact text:\n${candidates.join("\n")}`
 }
 
+// The requested replacement alone cannot show an import or declaration
+// duplicated just outside its match. Report line numbers from the actual
+// patch, without copying additional file content or silently fixing the edit.
+function duplicateDeclaration(patch: string | undefined) {
+  if (!patch || patch.length > 128 * 1024) return
+  let row = 0
+  let previous = ""
+  let added = false
+  for (const line of patch.split(/\r?\n/)) {
+    if (line.startsWith("@@")) {
+      row = Number(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line)?.[1] ?? 0)
+      previous = ""
+      continue
+    }
+    if (!row || (line[0] !== "+" && line[0] !== " ")) continue
+    const text = line.slice(1).trim()
+    if (
+      (added || line[0] === "+") &&
+      text === previous &&
+      /^(?:(?:export\s+)?(?:const|let|class|function|import|def)\s+|from\s+\S+\s+import\s+)/.test(text)
+    )
+      return `Edit check: lines ${row - 1} and ${row} now repeat the same declaration. Check the file and remove only an unintended duplicate.`
+    previous = text
+    added = line[0] === "+"
+    row++
+  }
+}
+
 export const toModelOutput = (output: Output, oldString: string, newString: string) =>
   [
     `Edited file successfully: ${output.files[0]?.file}`,
@@ -144,6 +172,7 @@ export const toModelOutput = (output: Output, oldString: string, newString: stri
     "```diff",
     ...(output.formatting ? (output.files[0]?.patch ?? "").split("\n").slice(0, 20) : preview(oldString, newString)),
     "```",
+    duplicateDeclaration(output.files[0]?.patch),
     ...(output.formatting?.failed.length
       ? [
           `Automatic formatting failed: ${output.formatting.failed.join(", ")}. Read the file before making further edits.`,
