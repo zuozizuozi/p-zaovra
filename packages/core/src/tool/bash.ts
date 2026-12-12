@@ -6,6 +6,7 @@ import { Clock, DateTime, Deferred, Duration, Effect, Exit, Layer, Schema, Optio
 import { Snapshot } from "../snapshot"
 import { SessionOutcome } from "@zaovra-ai/schema/session-outcome"
 import { fingerprint, assertionPath, singleCommand } from "../session/outcome"
+import { inferredCheck } from "../check-command"
 import { ToolOutputStore } from "../tool-output-store"
 import { Config } from "../config"
 import { EventV2 } from "../event"
@@ -394,9 +395,6 @@ const layer = Layer.effectDiscard(
                 return yield* new ToolFailure({ message: "A zero timeout requires run_in_background=true" })
               let lastProgress = Number.NEGATIVE_INFINITY
               const capture = Option.getOrUndefined(yield* Effect.serviceOption(ToolOutputStore.Capture))
-              const inferred = input.command.match(
-                /^(?:bun|npm|pnpm|yarn)(?: run)? (build|test|lint|typecheck)(?:\s+[^;&|<>]*)?$/,
-              )?.[1]
               const reportValid =
                 !input.verification_report || (!input.verification && !!input.verification_targets?.length)
               if (!reportValid) {
@@ -407,7 +405,7 @@ const layer = Layer.effectDiscard(
               }
               const declaredVerification = input.verification_report
                 ? "test"
-                : (input.verification ?? (inferred as "build" | "test" | "lint" | "typecheck" | undefined))
+                : (input.verification ?? inferredCheck(input.command))
               const verificationAllowed = !input.run_in_background && singleCommand(input.command)
               const verification = verificationAllowed ? declaredVerification : undefined
               if (declaredVerification && !verificationAllowed)

@@ -318,6 +318,31 @@ describe("memory store", () => {
 })
 
 describe("memory recorder", () => {
+  test("remembers the executed check, never command examples, pipelines, secrets or an external cwd", () => {
+    const root = "/project"
+    for (const command of ["node --test", "node --test package.test.cjs", "python -m pytest -q", "npx vitest run"]) {
+      expect(MemoryRecorder.practice({ command, root })?.key).toBe("check:test::" + command)
+    }
+    for (const command of [
+      "Write-Output 'npm test'",
+      "echo pytest",
+      "ls tools/jest",
+      "npm test | tail -1",
+      "npm test && echo done",
+      "npm run test; echo success",
+      "node --test-only",
+      "bun test --token=fixture",
+      "pytest --password placeholder",
+      "bun test $(echo one)",
+      "npm test -- --env=API_KEY=fake",
+      "node --test --help",
+    ])
+      expect(MemoryRecorder.practice({ command, root })).toBeUndefined()
+    expect(MemoryRecorder.practice({ command: "echo ok", declared: "test", root })).toBeUndefined()
+    expect(MemoryRecorder.practice({ command: "bun test; echo done", declared: "test", root })).toBeUndefined()
+    expect(MemoryRecorder.practice({ command: "bun test", cwd: "/other/project", root })).toBeUndefined()
+  })
+
   test("recognises checks worth repeating and ignores everything else", () => {
     expect(MemoryRecorder.practice({ command: "bun test", root: "/project", cwd: "/project/packages/core" })).toEqual({
       kind: "practice",
@@ -553,6 +578,26 @@ describe("memory recorder", () => {
       yield* store.clear(project)
       const base = { timestamp: DateTime.makeUnsafe(1), sessionID: first }
       const tool = { ...base, assistantMessageID: SessionMessage.ID.make("msg_a"), provider: { executed: false } }
+      // A provider, another tool or an unmatched result cannot attest a local check.
+      for (const [id, name, executed, structured] of [
+        ["external", "bash", false, { executionRecord: { scope: { cwd: "/other" } } }],
+        ["remote", "bash", true, { verification: { kind: "test", command: "bun test" } }],
+        ["spoof", "read", false, { verification: { kind: "test", command: "bun test" } }],
+        ["mismatch", "bash", false, { verification: { kind: "test", command: "npm test" } }],
+        ["missing-target", "bash", false, { executionRecord: { scope: { kind: "test" } } }],
+      ] as const) {
+        const identity = { ...tool, callID: id, provider: { executed } }
+        yield* events.publish(SessionEvent.Tool.Called, {
+          ...identity,
+          tool: name,
+          input: { command: "bun test" },
+        })
+        yield* events.publish(SessionEvent.Tool.Success, {
+          ...identity,
+          structured: { ...structured, exit: 0, truncated: false },
+          content: [],
+        })
+      }
       yield* events.publish(SessionEvent.Tool.Called, {
         ...tool,
         callID: "c1",

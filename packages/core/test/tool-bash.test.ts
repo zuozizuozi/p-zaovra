@@ -660,6 +660,31 @@ describe("BashTool", () => {
       ),
   )
 
+  it.live("recognizes the Node test runner without certifying help output or a command example", () =>
+    Effect.acquireUseRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) =>
+        Effect.gen(function* () {
+          reset()
+          yield* Effect.promise(() =>
+            Bun.write(path.join(tmp.path, "unit.test.cjs"), "require('node:test')('ok', () => {})"),
+          )
+          yield* withTool(tmp.path, (registry) =>
+            Effect.gen(function* () {
+              const command = "node --test unit.test.cjs"
+              const result = yield* settleTool(registry, call({ command, verification_targets: ["unit.test.cjs"] }))
+              expect(result.output?.structured).toMatchObject({ verification: { kind: "test", command } })
+              for (const text of ["node --test --help", "node --test-only", "echo 'node --test'", "npm test --help"]) {
+                const other = yield* settleTool(registry, call({ command: text }))
+                expect(other.output?.structured).not.toHaveProperty("verification")
+              }
+            }),
+          )
+        }),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    ),
+  )
+
   it.live("runs compound commands without certifying verification", () =>
     Effect.acquireUseRelease(
       Effect.promise(() => tmpdir()),

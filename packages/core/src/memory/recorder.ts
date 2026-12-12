@@ -4,6 +4,7 @@ import path from "node:path"
 import { eq } from "drizzle-orm"
 import { Effect, Layer, Stream } from "effect"
 import { SessionRequest } from "@zaovra-ai/schema/session-request"
+import { type CheckKind, inferredCheck, informational } from "../check-command"
 import { Database } from "../database/database"
 import { makeGlobalNode } from "../effect/app-node"
 import { EventV2 } from "../event"
@@ -18,39 +19,42 @@ import { MemoryStore } from "./store"
  * instructions the user gave in their own words. Nothing here asks a model what to remember.
  */
 
-const kinds = ["test", "typecheck", "lint", "build"] as const
-type CheckKind = (typeof kinds)[number]
-
-const runner = String.raw`(?:bun|npm|pnpm|yarn)`
+const kinds: readonly CheckKind[] = ["test", "typecheck", "lint", "build"]
 const recognised: ReadonlyArray<readonly [CheckKind, RegExp]> = [
   [
     "test",
-    new RegExp(
-      String.raw`\b${runner}\s+(?:run\s+)?test\b|\b(?:pytest|vitest|jest)\b|\b(?:go|cargo|dotnet|mvn)\s+test\b|\bgradlew?\s+test\b`,
-    ),
+    /^(?:(?:python3?\s+-m\s+)?pytest|(?:npx\s+)?(?:vitest|jest)|(?:go|cargo|dotnet|mvn|(?:\.\/)?gradlew?)\s+test)(?:\s|$)/,
   ],
-  ["typecheck", new RegExp(String.raw`\b${runner}\s+(?:run\s+)?typecheck\b|\btsc\b.*--noEmit\b|\bmypy\b`)],
-  ["lint", new RegExp(String.raw`\b${runner}\s+(?:run\s+)?lint\b|\b(?:eslint|ruff)\b`)],
-  ["build", new RegExp(String.raw`\b${runner}\s+(?:run\s+)?build\b|\b(?:go|cargo|dotnet)\s+build\b`)],
+  ["typecheck", /^(?:(?:npx\s+)?tsc\s+(?:.*\s)?--noEmit|mypy)(?:\s|$)/],
+  ["lint", /^(?:(?:npx\s+)?eslint|ruff\s+check)(?:\s|$)/],
+  ["build", /^(?:go|cargo|dotnet)\s+build(?:\s|$)/],
 ]
 
 /** The check a command performs, from what the model declared or from the command itself. */
 export function checkKind(command: string, declared?: string): CheckKind | undefined {
+  if (informational(command) || /^(?:echo|printf|write-(?:output|host)|out-string)(?:\s|$)/i.test(command)) return
   const known = kinds.find((kind) => kind === declared)
   if (known) return known
   if (declared) return undefined
-  return recognised.find(([, expression]) => expression.test(command))?.[0]
+  return inferredCheck(command) ?? recognised.find(([, expression]) => expression.test(command))?.[0]
 }
 
 /** A passed check as a note, or nothing when the command is not something to repeat later. */
 export function practice(input: { command: string; declared?: string; cwd?: string; root: string }) {
   const command = input.command.trim()
   // A script pasted inline or a one-off pipeline is not how the project is checked.
-  if (!command || command.length > 160 || /[\r\n]/.test(command)) return undefined
+  if (!command || command.length > 160 || /[\r\n;&|<>$`]/.test(command)) return undefined
+  if (
+    /(?:^|[\s_=-])(?:api[-_]?key|token|password|secret|authorization|credential)(?:[=:\s]|$)|:\/\/[^\s/]+@/i.test(
+      command,
+    )
+  )
+    return
   const kind = checkKind(command, input.declared)
   if (!kind) return undefined
   const relative = input.cwd ? path.relative(input.root, input.cwd).replaceAll("\\", "/") : ""
-  const where = relative && !relative.startsWith("..") && !path.isAbsolute(relative) ? relative : ""
+  if (relative === ".." || relative.startsWith("../") || path.isAbsolute(relative)) return
+  const where = relative
   return {
     kind: "practice" as const,
     key: `check:${kind}:${where}:${command}`,
@@ -135,14 +139,20 @@ const layer = Layer.effectDiscard(
         .get()
         .pipe(Effect.orDie)
 
-    // Commands of bash calls still running, for checks the model did not label.
+    // A structured result on its own is not evidence that a local shell ran it.
     const commands = new Map<string, string>()
     const callKey = (data: { sessionID: string; assistantMessageID: string; callID: string }) =>
       JSON.stringify([data.sessionID, data.assistantMessageID, data.callID])
     yield* events.subscribe(SessionEvent.Tool.Called).pipe(
       Stream.runForEach((event) =>
         Effect.sync(() => {
-          if (event.data.tool !== "bash" || typeof event.data.input.command !== "string") return
+          if (
+            event.data.tool !== "bash" ||
+            event.data.provider.executed ||
+            typeof event.data.input.command !== "string" ||
+            event.data.input.command.length > 160
+          )
+            return
           if (commands.size >= 512) commands.delete(commands.keys().next().value!)
           commands.set(callKey(event.data), event.data.input.command)
         }),
@@ -158,22 +168,34 @@ const layer = Layer.effectDiscard(
         Effect.gen(function* () {
           const command = commands.get(callKey(event.data))
           commands.delete(callKey(event.data))
+          if (!command || event.data.provider.executed) return
           const structured = event.data.structured
           const check =
             typeof structured.verification === "object" && structured.verification !== null
-              ? (structured.verification as { kind?: unknown; command?: unknown; cwd?: unknown })
+              ? (structured.verification as { kind?: unknown; command?: unknown; cwd?: unknown; exit?: unknown })
               : undefined
+          const scope = (
+            structured.executionRecord as { scope?: { cwd?: unknown; kind?: unknown; command?: unknown } } | undefined
+          )?.scope
+          if (
+            (check?.command !== undefined && check.command !== command) ||
+            (check?.exit !== undefined && check.exit !== 0) ||
+            (scope?.command !== undefined && scope.command !== command) ||
+            (scope?.cwd !== undefined && check?.cwd !== undefined && scope.cwd !== check.cwd)
+          )
+            return
+          // When the tool declined to certify a requested check (e.g. a missing
+          // target), do not promote it later by matching just its command text.
+          if (!check && scope?.kind) return
           // Only a foreground command that finished cleanly; a job handed to the background has no result yet.
           if (structured.exit !== 0 || structured.timeout === true || structured.job_id !== undefined) return
-          const text = typeof check?.command === "string" ? check.command : command
-          if (!text) return
           const row = yield* session(event.data.sessionID)
           // Child results are suggestions for the parent, not another memory writer.
           if (!row || row.parent) return
           const found = practice({
-            command: text,
+            command,
             declared: typeof check?.kind === "string" ? check.kind : undefined,
-            cwd: typeof check?.cwd === "string" ? check.cwd : undefined,
+            cwd: typeof check?.cwd === "string" ? check.cwd : typeof scope?.cwd === "string" ? scope.cwd : undefined,
             root: row.directory,
           })
           if (!found) return
