@@ -1,6 +1,47 @@
 import { expect, test } from "bun:test"
 import { rankTask } from "../src/memory/task-relevance"
 
+test("quoted paths retain spaces, punctuation and drive identity across matching path tails", () => {
+  const score = rankTask('Check "modules/West console/rules file.test.ts" for the retry policy.')
+  expect(score("Use a retry policy of three in “modules/West console/rules file.test.ts”")).toBeGreaterThan(0)
+  expect(score("Run 'C:\\dev\\modules\\West console\\rules file.test.ts' for the retry policy.")).toBeGreaterThan(0)
+  expect(score('Retry policy for "modules/East console/rules file.test.ts" is four.')).toBe(0)
+  expect(score("Retry policy for 'modules/West console/other file.test.ts' is six.")).toBe(0)
+  const rooted = rankTask('Check "C:\\Build work\\apps (prod)\\task.js" for the export limit.')
+  expect(rooted('Export limit for "D:\\Build work\\apps (prod)\\task.js"')).toBe(0)
+  expect(rooted('Export limit for "C:\\Build work\\apps (dev)\\task.js"')).toBe(0)
+  expect(rooted("Export limit for 'apps (prod)/task.js'")).toBeGreaterThan(0)
+  const drives = rankTask("Read C:\\repo\\apps\\task.js to check the export limit.")
+  expect(drives("D:\\repo\\apps\\task.js export limit")).toBe(0)
+  expect(drives("apps/task.js export limit")).toBeGreaterThan(0)
+})
+
+test("quoted commands and multiple adjacent files stay searchable without widening to same-tail siblings", () => {
+  const score = rankTask("核对「产品 东区/导出 记录.ts」和“工具 管理/验证 价格.ts”的导出格式。")
+  expect(score("「产品 东区/导出 记录.ts」的导出格式是 CSV。")).toBeGreaterThan(0)
+  expect(score("“工具 管理/验证 价格.ts”的导出格式是 CSV。")).toBeGreaterThan(0)
+  expect(score("「产品 西区/导出 记录.ts」的导出格式是 TSV。")).toBe(0)
+  expect(score("“工具 管理/校验 价格.ts”的导出格式是 XML。")).toBe(0)
+  const command = rankTask('Check the retry policy via `node --test "packages/Buyer UI/x.test.ts"`')
+  expect(command('Retry policy for "packages/Buyer UI/x.test.ts" is 7.')).toBeGreaterThan(0)
+  expect(command('Retry policy for "packages/Seller UI/x.test.ts" is 5.')).toBe(0)
+  const legacy = rankTask("Run `node --test packages/a.test.ts` and verify the retry policy.")
+  expect(legacy("Retry policy for packages/a.test.ts is 7.")).toBeGreaterThan(0)
+  expect(legacy("Retry policy for packages/b.test.ts is 5.")).toBe(0)
+  const script = rankTask("Run `node jobs/import.js` and check the retry policy.")
+  expect(script("Retry policy for jobs/import.js is 7.")).toBeGreaterThan(0)
+  expect(script("Retry policy for legacy/import.js is 5.")).toBe(0)
+})
+
+test("dot-prefixed project files are distinct from similarly named visible files", () => {
+  const hidden = rankTask("Verify the release branch rule in `.github/rules.json`.")
+  expect(hidden("./.github/rules.json defines a release branch rule.")).toBeGreaterThan(0)
+  expect(hidden("github/rules.json defines a release branch rule.")).toBe(0)
+  const visible = rankTask("Verify the release branch rule in github/rules.json.")
+  expect(visible(".github/rules.json defines the release branch rule.")).toBe(0)
+  expect(visible("release branch rule for ./github/rules.json")).toBeGreaterThan(0)
+})
+
 test("a named file excludes a conflicting sibling while keeping compatible path suffixes", () => {
   const score = rankTask("Read packages/one/src/math.test.ts and verify the rounding policy.")
   for (const path of [

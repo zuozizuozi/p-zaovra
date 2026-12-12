@@ -41,14 +41,26 @@ function scan(text: string, visit: (term: string, weight: number, strong: boolea
 function references(text: string) {
   const files = new Set<string>()
   const names = new Set<string>()
-  // Chinese prose often touches both ends of a path. Break after the
-  // extension, including when another filename follows a conjunction.
+  // Splitting a quoted path on whitespace would make "Buyer UI/x.ts"
+  // and "Seller UI/x.ts" both become "UI/x.ts". Match shell arguments
+  // before outer code spans and leave commands with flags to the scanner.
+  const quotedFile = (literal: string) => {
+    const path = literal.slice(1, -1).trim()
+    if (!/\.[a-z][a-z0-9]*$/.test(path) || /\s--?\w|[|;&<>]/.test(path)) return literal
+    if (literal.startsWith("`") && /^(?:node|bun|deno|python3?|pytest)\s+\S+$/.test(path)) return literal
+    files.add(path.replace(/^(?:\.\/)+/, ""))
+    return " "
+  }
   const normalized = text
     .normalize("NFKC")
     .toLowerCase()
     .replaceAll("\\", "/")
+    .replace(/"[^"\r\n]+"|'[^'\r\n]+'/gu, quotedFile)
+    .replace(/`[^`\r\n]+`|“[^“”\r\n]+”|‘[^‘’\r\n]+’|「[^「」\r\n]+」|『[^『』\r\n]+』/gu, quotedFile)
+    // Prose can touch both the drive prefix and the extension.
+    .replace(/(\p{Script=Han})(?=[a-z]:\/)/gu, "$1 ")
     .replace(/(\.[a-z][a-z0-9]*)(?=\p{Script=Han})(?:和|与|或|以及)?/gu, "$1 ")
-  for (const match of normalized.matchAll(/[\p{L}\p{N}_@./-]+/gu)) {
+  for (const match of normalized.matchAll(/(?:[a-z]:\/)?[\p{L}\p{N}_@./-]+/gu)) {
     // Strip a leading instruction only, never an arbitrary Han prefix:
     // 成都api/ and 合肥api/ can be different directories.
     const quoted = /["'`“‘「『]/u.test(normalized[match.index - 1] ?? "")
@@ -60,7 +72,7 @@ function references(text: string) {
             "",
           )
           .replace(/^(?:请|帮我)(?:查看|检查|确认|核对|修改|修复|看|查)(?=\p{Script=Han})/u, "")
-    const word = path.replace(/^[./]+|[.-]+$/g, "")
+    const word = path.replace(/^(?:\.\/)+|[.-]+$/g, "")
     if (/\.[a-z][a-z0-9]*$/.test(word)) files.add(word)
     else if (/^[a-z][a-z0-9]*_[a-z0-9_]+$/.test(word)) names.add(word)
   }
