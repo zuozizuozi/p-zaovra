@@ -1,0 +1,112 @@
+export * as SessionAttempt from "./attempt"
+
+import { randomUUID } from "node:crypto"
+import { and, desc, eq, inArray, or, sql } from "drizzle-orm"
+import { Effect } from "effect"
+import { Event } from "@zaovra-ai/schema/event"
+import { SessionEvent } from "@zaovra-ai/schema/session-event"
+import type { Database } from "../database/database"
+import { EventTable } from "../event/sql"
+
+// Local to this backend. A live transport without a response isn't a crash.
+export const owner = randomUUID()
+
+const types = [
+  SessionEvent.QualityProgress,
+  SessionEvent.Step.Started,
+  SessionEvent.Prompted,
+  SessionEvent.Step.Ended,
+  SessionEvent.Step.Failed,
+  SessionEvent.Compaction.Ended,
+  SessionEvent.Compaction.Failed,
+].map((item) => Event.versionedType(item.type, item.durable?.version ?? 1))
+const [progress, started, prompted] = types
+const terminals = types.slice(3)
+
+export const trace = and(
+  eq(EventTable.type, progress),
+  sql`json_extract(${EventTable.data}, '$.category') = 'cache'`,
+  or(
+    sql`json_extract(${EventTable.data}, '$.details.phase') = 'usage'`,
+    and(
+      sql`json_extract(${EventTable.data}, '$.details.phase') = 'attempt'`,
+      sql`json_extract(${EventTable.data}, '$.details.attempt.phase') = 'start'`,
+    ),
+  ),
+)
+
+type Row = { aggregate_id: string; seq: number; type: string; data: Record<string, unknown> }
+type Lost = { session: string; seq: number; requestID: string; assistant?: string; round?: number }
+
+// A request can reach a provider before Step.Started exists. The stream
+// finalizer writes the matching cache usage record, even for handled errors.
+// An earlier backend that died before that point left an unresolved attempt.
+// Input rows must be in event order, independently for each session.
+export function missing(rows: readonly Row[]) {
+  const unresolved = new Map<string, Lost>()
+  const active = new Map<string, string>()
+  const prompts = new Map<string, number>()
+  for (const row of rows) {
+    const session = row.aggregate_id
+    if (row.type === prompted) {
+      active.delete(session)
+      prompts.set(session, row.seq)
+      continue
+    }
+    if (row.type === progress) {
+      if (row.data.category !== "cache") continue
+      const detail = row.data.details as {
+        phase?: string
+        requestID?: string
+        owner?: string
+        attempt?: { phase?: string }
+      }
+      if (!detail?.requestID) continue
+      const key = session + ":" + detail.requestID
+      if (detail.phase === "usage") {
+        unresolved.delete(key)
+        if (active.get(session) === key) active.delete(session)
+      }
+      if (detail.phase !== "attempt" || detail.attempt?.phase !== "start") continue
+      active.delete(session)
+      if (detail.owner === owner) continue
+      active.set(session, key)
+      unresolved.set(key, { session, seq: row.seq, requestID: detail.requestID, round: prompts.get(session) })
+      continue
+    }
+    const key = active.get(session)
+    if (!key) continue
+    const current = unresolved.get(key)
+    if (current && row.type === started && typeof row.data.assistantMessageID === "string")
+      current.assistant = row.data.assistantMessageID
+    // Explicit continuation settles an existing partial response durably.
+    // Its normal interrupted settlement replaces the provisional unknown.
+    if (terminals.includes(row.type)) {
+      active.delete(session)
+      unresolved.delete(key)
+    }
+  }
+  return [...unresolved.values()]
+}
+
+// Only the current durable tail can expose a recovery action. A historical
+// unknown must not turn a later completed answer back into an interruption.
+export const interrupted = Effect.fn("SessionAttempt.interrupted")(function* (
+  db: Database.Interface["db"],
+  session: string,
+) {
+  const last = yield* db
+    .select({
+      aggregate_id: EventTable.aggregate_id,
+      seq: EventTable.seq,
+      type: EventTable.type,
+      data: EventTable.data,
+    })
+    .from(EventTable)
+    .where(and(eq(EventTable.aggregate_id, session), or(trace, inArray(EventTable.type, [prompted, ...terminals]))))
+    .orderBy(desc(EventTable.seq))
+    .limit(1)
+    .get()
+    .pipe(Effect.orDie)
+  return !!last && missing([last]).length > 0
+})

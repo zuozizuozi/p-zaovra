@@ -4,6 +4,7 @@ export * from "./session/schema"
 
 import { DateTime, Effect, Layer, Schema, Context, Stream, Cause, Exit, Deferred, RcMap } from "effect"
 import { SessionOutcome } from "./session/outcome"
+import { SessionAttempt } from "./session/attempt"
 import type { Info } from "@zaovra-ai/schema/session-outcome"
 import { Config } from "./config"
 import { ListAnchor } from "@zaovra-ai/schema/session"
@@ -679,6 +680,21 @@ const layer = Layer.effect(
           session.location.directory,
         )
         if (active) return preliminary
+        if (
+          (preliminary.state === "failed" || preliminary.state === "interrupted") &&
+          (yield* SessionAttempt.interrupted(db, sessionID))
+        )
+          return {
+            ...preliminary,
+            state: "interrupted" as const,
+            runtime: "interrupted" as const,
+            outcomeUnknown: true,
+            termination: {
+              category: "interrupted" as const,
+              source: "process-exit" as const,
+              message: "进程已中断，上次请求是否完成及用量未知。请核对现场后继续。",
+            },
+          }
         const required = yield* SessionOutcome.requirements(fs, session.location.directory)
         const artifacts = yield* DeliveryAudit.inspect(
           fs,

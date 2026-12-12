@@ -5,6 +5,7 @@ import { evidenceScope } from "./fixture/evidence-scope"
 import { createHash } from "node:crypto"
 import { BackgroundJob } from "@zaovra-ai/core/background-job"
 import { SessionProgress } from "@zaovra-ai/core/session/progress"
+import { SessionOperation } from "../src/session/operation"
 import { ShellIdentity } from "@zaovra-ai/core/shell-identity"
 import { SessionOwnership } from "@zaovra-ai/core/session/ownership"
 import { describe, expect } from "bun:test"
@@ -2433,6 +2434,82 @@ describe("S2 fixed recovery matrix", () => {
       }),
     )
   }
+  it.effect("a crash before response headers counts once and protects earlier effects at first reconnect", () =>
+    Effect.gen(function* () {
+      yield* setup
+      verificationEnabled = false
+      deliveryEnabled = false
+      const session = yield* SessionV2.Service
+      const events = yield* EventV2.Service
+      const database = yield* Database.Service
+      const registry = yield* ToolRegistry.Service
+      let writes = 0
+      yield* registry.register({
+        bash: Tool.make({
+          description: "record the order",
+          input: Schema.Struct({ command: Schema.String, description: Schema.String }),
+          output: Schema.Struct({}),
+          execute: () =>
+            Effect.sync(() => {
+              writes++
+              return {}
+            }),
+        }),
+      })
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Post one order" }), resume: false })
+      yield* SessionInput.promoteSteers(database.db, events, sessionID, Number.MAX_SAFE_INTEGER)
+      const source = (yield* session.context(sessionID)).at(-1)!.id
+      const command = "node post.cjs"
+      const localKey = SessionOperation.key(
+        "bash",
+        { command },
+        (yield* session.get(sessionID)).location.directory,
+        "other",
+      )
+      for (const status of ["dispatched", "settled"] as const)
+        yield* events.publish(SessionEvent.QualityProgress, {
+          sessionID,
+          timestamp: yield* DateTime.now,
+          category: "operation",
+          details: {
+            operationID: "local-operation",
+            sourceMessageID: source,
+            status,
+            effects: status === "dispatched" ? "uncertain" : "reported",
+            localKey,
+          },
+        })
+      yield* SessionProgress.record(events, sessionID, "cache", {
+        phase: "attempt",
+        requestID: "crashed",
+        attempt: { id: "wire-call", phase: "start" },
+      })
+      const previous = yield* session.outcome(sessionID)
+      expect(previous).toMatchObject({
+        state: "interrupted",
+        outcomeUnknown: true,
+        termination: { source: "process-exit" },
+      })
+      expect((yield* SessionUsageQuery.read(sessionID)).total).toMatchObject({ calls: 1, unreported: 1, total: 0 })
+      expect(yield* SessionUsageQuery.readTotal(sessionID)).toMatchObject({ calls: 1, unreported: 1, total: 0 })
+      expect(requests).toHaveLength(0)
+      responses = [
+        [
+          LLMEvent.toolCall({ id: "again", name: "bash", input: { command, description: "another id" } }),
+          LLMEvent.stepFinish({ index: 0, reason: "tool-calls" }),
+        ],
+        fragmentFixture("text", "done", ["Inspected."]).completeEvents,
+      ]
+      yield* session.recover({ sessionID, messageID: previous.messageID!, action: "continue" })
+      yield* session.wait(sessionID)
+      expect(requests).toHaveLength(2)
+      expect(writes).toBe(0)
+      expect(JSON.stringify(requests.at(-1)?.messages)).toContain("already returned")
+      expect((yield* SessionUsageQuery.read(sessionID)).total.calls).toBe(3)
+      expect((yield* session.outcome(sessionID)).state).toBe("completed")
+    }),
+  )
+
   it.effect("explicit recovery after a lost response cannot reissue a successful local mutation", () =>
     Effect.gen(function* () {
       yield* setup

@@ -11,6 +11,7 @@ import type { Database } from "../database/database"
 import type { EventV2 } from "../event"
 import { EventTable } from "../event/sql"
 import { SessionMessage } from "./message"
+import { SessionAttempt } from "./attempt"
 import type { SessionSchema } from "./schema"
 import { SessionProgress } from "./progress"
 
@@ -293,7 +294,12 @@ export function track<E, R>(
       let systemFingerprint: string | null = null
       return stream.pipe(
         Stream.provideService(RequestExecutor.AttemptObserver, (attempt) =>
-          SessionProgress.record(input.events, input.sessionID, "cache", { phase: "attempt", requestID, attempt }),
+          SessionProgress.record(input.events, input.sessionID, "cache", {
+            phase: "attempt",
+            requestID,
+            attempt,
+            ...(attempt.phase === "start" ? { owner: SessionAttempt.owner } : {}),
+          }),
         ),
         Stream.tap((event) =>
           Effect.sync(() => {

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { DateTime, Effect } from "effect"
 import { SessionUsageQuery } from "@zaovra-ai/core/session/usage"
+import { SessionAttempt } from "@zaovra-ai/core/session/attempt"
 import { usageTokens, usageReported } from "@zaovra-ai/core/session/usage-tokens"
 import { Usage } from "@zaovra-ai/llm"
 import { AppNodeBuilder } from "@zaovra-ai/core/effect/app-node-builder"
@@ -123,6 +124,50 @@ test("missing usage, interrupted calls and synthetic delegation are not represen
   expect(result.total.unreported).toBe(2)
   expect(result.total.total).toBe(165)
   expect(result.billing).toBe("unavailable")
+})
+
+test("lost provider attempts are unknown before the first assistant event and settle once after recovery", () => {
+  const trace = (seq: number, id: string, phase: "start" | "headers" | "usage") =>
+    row("session.next.quality.progress.1", seq, {
+      category: "cache",
+      details:
+        phase === "usage"
+          ? { phase, requestID: id }
+          : { phase: "attempt", requestID: id, attempt: { id: "wire-" + id, phase } },
+    })
+  const lost = [trace(1, "req1", "start"), trace(2, "req1", "headers")]
+  const live = row("session.next.quality.progress.1", 4, {
+    category: "cache",
+    details: { phase: "attempt", requestID: "active", owner: SessionAttempt.owner, attempt: { phase: "start" } },
+  })
+  expect(SessionUsageQuery.summarize([live]).total).toMatchObject({ calls: 0, unreported: 0 })
+  expect(SessionUsageQuery.summarize([...lost, live]).total).toMatchObject({ calls: 1, unreported: 1 })
+  const pending = [...lost, start(3, "msg_1")]
+  const interrupted = end(4, "msg_1", {
+    finish: "interrupted",
+    usageReported: false,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  })
+  for (const rows of [[lost[0]], lost, pending, [...pending, interrupted]]) {
+    expect(SessionUsageQuery.summarize(rows.toReversed()).total).toMatchObject({ calls: 1, unreported: 1, total: 0 })
+    expect(SessionUsageQuery.requestUsage(rows, undefined).unreported).toBe(1)
+  }
+  expect(SessionUsageQuery.summarize([...lost, trace(3, "req1", "usage")]).total.calls).toBe(0)
+  const next = [
+    row("session.next.prompted.1", 5),
+    trace(6, "req2", "start"),
+    start(7, "msg_2"),
+    trace(8, "req2", "usage"),
+    end(9, "msg_2"),
+  ]
+  for (const rows of [lost, [...pending, interrupted]]) {
+    expect(SessionUsageQuery.summarize([...rows, ...next]).total).toMatchObject({ calls: 2, unreported: 1, total: 165 })
+  }
+  expect(SessionUsageQuery.summarize([...lost, trace(5, "req2", "start")]).total.unreported).toBe(2)
+  expect(
+    SessionUsageQuery.summarize([...lost, ...lost.map((item) => ({ ...item, aggregate_id: "ses_other" }))]).total
+      .unreported,
+  ).toBe(2)
 })
 
 test("advancing context inputSequence during tool execution does not split a user turn", () => {

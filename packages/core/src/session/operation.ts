@@ -10,6 +10,7 @@ import { EventTable } from "../event/sql"
 import { SessionEvent } from "./event"
 import { SessionMessage } from "./message"
 import { SessionOutcome } from "./outcome"
+import { SessionAttempt } from "./attempt"
 import type { SessionSchema } from "./schema"
 import { SessionInputTable } from "./sql"
 
@@ -155,7 +156,12 @@ export const overlap = Effect.fn("SessionOperation.overlap")(function* (
     .get()
     .pipe(Effect.orDie)
   const rows = yield* db
-    .select({ type: EventTable.type, data: EventTable.data })
+    .select({
+      aggregate_id: EventTable.aggregate_id,
+      seq: EventTable.seq,
+      type: EventTable.type,
+      data: EventTable.data,
+    })
     .from(EventTable)
     .where(
       and(
@@ -165,6 +171,7 @@ export const overlap = Effect.fn("SessionOperation.overlap")(function* (
         or(
           eq(EventTable.type, ended),
           eq(EventTable.type, failed),
+          SessionAttempt.trace,
           and(eq(EventTable.type, progress), sql`json_extract(${EventTable.data}, '$.category') = 'operation'`),
         ),
       ),
@@ -176,7 +183,16 @@ export const overlap = Effect.fn("SessionOperation.overlap")(function* (
   const running = new Map<string, { key?: string; source?: string }>()
   const completed = new Set<string>()
   const uncertain = new Set<string>()
+  const lost = new Set(SessionAttempt.missing(rows).map((item) => item.seq))
+  const protect = () => {
+    for (const key of completed) result.reported.add(key)
+    for (const key of uncertain) result.keys.add(key)
+  }
   for (const row of rows) {
+    if (row.type === progress && row.data.category === "cache") {
+      if (lost.has(row.seq)) protect()
+      continue
+    }
     if (row.type !== progress) {
       const step = row.data as {
         finish?: string
@@ -184,8 +200,7 @@ export const overlap = Effect.fn("SessionOperation.overlap")(function* (
         error?: { metadata?: { requestOutcome?: string } }
       }
       if (step.termination?.source === "process-exit" || step.error?.metadata?.requestOutcome === "unknown") {
-        for (const key of completed) result.reported.add(key)
-        for (const key of uncertain) result.keys.add(key)
+        protect()
       }
       // Step.Failed can immediately follow a usage-only Step.Ended(error).
       if (step.finish !== "tool-calls" && step.finish !== "error") {

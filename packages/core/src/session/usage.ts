@@ -1,7 +1,7 @@
 export * as SessionUsageQuery from "./usage"
 
 import { Effect, Schema } from "effect"
-import { and, eq, inArray, sql } from "drizzle-orm"
+import { and, eq, inArray, or, sql } from "drizzle-orm"
 import { alias } from "drizzle-orm/sqlite-core"
 import { SessionUsage } from "@zaovra-ai/schema/session-usage"
 import { SessionEvent } from "@zaovra-ai/schema/session-event"
@@ -10,6 +10,7 @@ import { Database } from "../database/database"
 import { EventTable } from "../event/sql"
 import { Model } from "@zaovra-ai/schema/model"
 import { SessionCache } from "./cache"
+import { SessionAttempt } from "./attempt"
 import { SessionSchema } from "./schema"
 import { MemoryTidyStore } from "../memory/tidy-store"
 import { MemoryTidyRunTable } from "../memory/tidy.sql"
@@ -81,7 +82,7 @@ function tidyLifetimes(db: Database.Interface["db"], sessionID?: string) {
     .all()
 }
 
-/** Budget checks read settlement events only, avoiding full history/cache reports. */
+/** Budget checks need settlements and transport boundaries, never full prompt or cache snapshots. */
 export const readTotal = Effect.fn("SessionUsage.readTotal")(function* (sessionID: string) {
   const database = yield* Database.Service
   const rows = yield* database.db
@@ -92,7 +93,12 @@ export const readTotal = Effect.fn("SessionUsage.readTotal")(function* (sessionI
       data: sql`json_remove(${EventTable.data}, '$.text', '$.recent', '$.prompt', '$.files')`.mapWith(EventTable.data),
     })
     .from(EventTable)
-    .where(and(eq(EventTable.aggregate_id, sessionID), inArray(EventTable.type, types.slice(1, 5))))
+    .where(
+      and(
+        eq(EventTable.aggregate_id, sessionID),
+        or(inArray(EventTable.type, types.slice(1, 6)), SessionAttempt.trace),
+      ),
+    )
     .all()
     .pipe(Effect.orDie)
   return summarize(rows).total
@@ -221,7 +227,9 @@ export function requestUsage(rows: Parameters<typeof summarize>[0], model: Model
   return {
     amount: requests.reduce((sum, request) => sum + (request.known ? request.amount : 0), 0),
     calls: totals.calls,
-    unreported: totals.unreported + requests.filter((request) => !request.known && !request.tokens.unreported).length,
+    unreported:
+      totals.unreported +
+      requests.filter((request) => request.tokens.calls > 0 && !request.known && !request.tokens.unreported).length,
     // An admission estimate may reuse only the last actually reported cache
     // count, never an assumed future hit ratio or an unknown request's usage.
     cacheRead: requests.at(-1)?.known ? requests.at(-1)!.tokens.cacheRead : 0,
@@ -248,60 +256,59 @@ export function summarize(
   const prompts = new Map<string, number>()
   const callRounds = new Map<string, string>()
   const settlements = new Map<string, { session: string; seq: number; tokens: SessionUsage.Totals }>()
-  rows
-    .toSorted((a, b) => a.seq - b.seq)
-    .forEach((row) => {
-      if (row.type === types[5]) {
-        prompts.set(row.aggregate_id, row.seq)
-        return
-      }
-      const key = `${row.aggregate_id}:${row.data.assistantMessageID}`
-      if (row.type === types[0]) {
-        starts.set(key, Schema.decodeUnknownSync(SessionEvent.Step.Started.data)(row.data))
-        callRounds.set(key, `${row.aggregate_id}:${prompts.get(row.aggregate_id) ?? row.data.inputSequence ?? key}`)
-        return
-      }
-      if (row.type === types[3] || row.type === types[4]) {
-        if (prompts.has(row.aggregate_id))
-          callRounds.set(
-            `${row.aggregate_id}:compaction:${row.data.messageID}`,
-            `${row.aggregate_id}:${prompts.get(row.aggregate_id)}`,
-          )
-        return
-      }
-      const previous = settlements.get(key)
-      if (previous && previous.seq <= row.seq) return
-      if (row.type === types[2]) {
-        settlements.set(key, {
-          session: row.aggregate_id,
-          seq: row.seq,
-          tokens: { ...empty(), calls: 1, unreported: 1 },
-        })
-        return
-      }
-      if (row.type !== types[1]) return
-      const data = Schema.decodeUnknownSync(SessionEvent.Step.Ended.data)(row.data)
-      if (data.requestPerformed === false) return
-      const safe = (value: number) => Math.max(0, Number.isFinite(value) ? value : 0)
-      const values = {
-        input: safe(data.tokens.input),
-        output: safe(data.tokens.output),
-        reasoning: safe(data.tokens.reasoning),
-        cacheRead: safe(data.tokens.cache.read),
-        cacheWrite: safe(data.tokens.cache.write),
-      }
-      const total = Object.values(values).reduce((sum, value) => sum + value, 0)
+  const ordered = rows.toSorted((a, b) => a.seq - b.seq)
+  ordered.forEach((row) => {
+    if (row.type === types[5]) {
+      prompts.set(row.aggregate_id, row.seq)
+      return
+    }
+    const key = `${row.aggregate_id}:${row.data.assistantMessageID}`
+    if (row.type === types[0]) {
+      starts.set(key, Schema.decodeUnknownSync(SessionEvent.Step.Started.data)(row.data))
+      callRounds.set(key, `${row.aggregate_id}:${prompts.get(row.aggregate_id) ?? row.data.inputSequence ?? key}`)
+      return
+    }
+    if (row.type === types[3] || row.type === types[4]) {
+      if (prompts.has(row.aggregate_id))
+        callRounds.set(
+          `${row.aggregate_id}:compaction:${row.data.messageID}`,
+          `${row.aggregate_id}:${prompts.get(row.aggregate_id)}`,
+        )
+      return
+    }
+    const previous = settlements.get(key)
+    if (previous && previous.seq <= row.seq) return
+    if (row.type === types[2]) {
       settlements.set(key, {
         session: row.aggregate_id,
         seq: row.seq,
-        tokens: {
-          ...values,
-          total,
-          calls: 1,
-          unreported: data.usageReported === false || (data.usageReported === undefined && total === 0) ? 1 : 0,
-        },
+        tokens: { ...empty(), calls: 1, unreported: 1 },
       })
+      return
+    }
+    if (row.type !== types[1]) return
+    const data = Schema.decodeUnknownSync(SessionEvent.Step.Ended.data)(row.data)
+    if (data.requestPerformed === false) return
+    const safe = (value: number) => Math.max(0, Number.isFinite(value) ? value : 0)
+    const values = {
+      input: safe(data.tokens.input),
+      output: safe(data.tokens.output),
+      reasoning: safe(data.tokens.reasoning),
+      cacheRead: safe(data.tokens.cache.read),
+      cacheWrite: safe(data.tokens.cache.write),
+    }
+    const total = Object.values(values).reduce((sum, value) => sum + value, 0)
+    settlements.set(key, {
+      session: row.aggregate_id,
+      seq: row.seq,
+      tokens: {
+        ...values,
+        total,
+        calls: 1,
+        unreported: data.usageReported === false || (data.usageReported === undefined && total === 0) ? 1 : 0,
+      },
     })
+  })
   // Compaction is a real provider request too, even though it has no assistant bubble.
   rows
     .filter((row) => row.type === types[3] || row.type === types[4])
@@ -346,6 +353,12 @@ export function summarize(
           }),
         )
     })
+  for (const item of SessionAttempt.missing(ordered)) {
+    const key = item.assistant ? item.session + ":" + item.assistant : item.session + ":attempt:" + item.requestID
+    if (settlements.has(key)) continue
+    settlements.set(key, { session: item.session, seq: item.seq, tokens: { ...empty(), calls: 1, unreported: 1 } })
+    if (item.round !== undefined) callRounds.set(key, item.session + ":" + item.round)
+  }
   const result = {
     total: empty(),
     own: empty(),
