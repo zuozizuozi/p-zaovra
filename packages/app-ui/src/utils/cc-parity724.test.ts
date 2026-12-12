@@ -64,6 +64,13 @@ test("724 only a successful settled delivery may summarize a completed todo list
   expect(todoDeliveryComplete({ todos: done, working: false, userCreated: 4, message: success })).toBe(false)
   expect(todoDeliveryComplete({ todos: [], working: false, userCreated: 1, message: success })).toBe(false)
 })
+test("a previous answer cannot complete work that was queued earlier and promoted later", () => {
+  const input = { todos: done, working: false, userCreated: 1, userID: "queued", userSeq: 12 }
+  expect(todoDeliveryComplete({ ...input, message: { ...success, seq: 9 } })).toBe(false)
+  expect(todoDeliveryComplete({ ...input, message: { ...success, seq: 13, turn: "prior" } })).toBe(false)
+  expect(todoDeliveryComplete({ ...input, message: { ...success, seq: 13, turn: "queued" } })).toBe(true)
+  expect(todoDeliveryComplete({ ...input, pending: true, message: success })).toBe(false)
+})
 test.each(["pending", "in_progress", "cancelled"])("724 retains %s todos without announcing completion", (status) => {
   expect(
     todoDeliveryComplete({ todos: [{ ...done[0], status }], working: false, userCreated: 1, message: success }),

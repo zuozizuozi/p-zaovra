@@ -9,7 +9,7 @@ import { useLanguage } from "@/context/language"
 import { usePermission } from "@/context/permission"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
-import { newestPrompt } from "@/context/newest-message"
+import { newestMessage, newestPrompt } from "@/context/newest-message"
 import { sessionPermissionRequest, sessionQuestionRequest } from "./session-request-tree"
 import { todoDeliveryComplete } from "./todo-delivery"
 
@@ -88,17 +88,18 @@ export function createSessionComposerController() {
     ),
   )
   const lastMessage = createMemo(() =>
-    (sync().data.message[params.id ?? ""] ?? []).findLast((message) => message.role === "assistant"),
+    newestMessage((sync().data.message[params.id ?? ""] ?? []).filter((message) => message.role === "assistant")),
   )
-  const lastUser = createMemo(() =>
-    newestPrompt(sync().data.message[params.id ?? ""], (id) => sync().data.part[id]),
-  )
+  const lastUser = createMemo(() => newestPrompt(sync().data.message[params.id ?? ""], (id) => sync().data.part[id]))
   const delivered = createMemo(() =>
     todoDeliveryComplete({
       todos: todos(),
       working: live(),
       message: lastMessage(),
       userCreated: lastUser()?.time.created,
+      userID: lastUser()?.id,
+      userSeq: lastUser()?.seq,
+      pending: !!serverSync().session.pendingDelivery(params.id ?? "", lastUser()?.id ?? ""),
     }),
   )
   const [store, setStore] = createStore({ responding: undefined as string | undefined })

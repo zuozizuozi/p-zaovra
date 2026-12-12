@@ -2200,6 +2200,26 @@ export function createServerSession(client: ZaovraClient, options?: { retry?: ty
       if (!ownership.data.data[sessionID]) setData("streaming_text", sessionID, undefined)
     })
 
+  function pendingDelivery(sessionID: string, messageID: string) {
+    const inputs = data.pending_input[sessionID] ?? []
+    const parts = data.part[messageID] ?? []
+    if (capable) {
+      // Admitted inputs come from the kernel; a message it has not confirmed yet is still local.
+      const admittedDelivery = inputs.find((input) => input.id === messageID)?.delivery
+      if (admittedDelivery) return admittedDelivery
+      if (!optimistic.get(sessionID)?.has(messageID)) return
+      const local = parts.find((part) => part.type === "text")?.metadata?.zaovraDelivery
+      return local === "steer" || local === "queue" ? local : undefined
+    }
+    const known = admitted.get(sessionID)?.get(messageID)
+    if (known === false) return
+    if (known) return known
+    const delivery = inputs.find((input) => input.id === messageID)?.delivery
+    if (delivery) return delivery
+    const value = parts.find((part) => part.type === "text")?.metadata?.zaovraDelivery
+    return value === "steer" || value === "queue" ? value : undefined
+  }
+
   return {
     data,
     resync,
@@ -2230,8 +2250,14 @@ export function createServerSession(client: ZaovraClient, options?: { retry?: ty
     async interrupt(sessionID: string) {
       const active = generation(sessionID)
       const messages = data.message[sessionID] ?? []
-      // The turn being stopped is the user's last prompt, not a command record that came after it.
-      const user = data.session_working(sessionID) ? newestPrompt(messages, (id) => data.part[id]) : undefined
+      // Only a promoted prompt can own a Stop. A later queued input or
+      // unconsumed steer may already have its own bubble at this point.
+      const user = data.session_working(sessionID)
+        ? newestPrompt(
+            messages.filter((message) => message.role === "user" && !pendingDelivery(sessionID, message.id)),
+            (id) => data.part[id],
+          )
+        : undefined
       await client.v2.session.interrupt({ sessionID }, { throwOnError: true })
       // A missed start event or failed earlier watch must not leave a confirmed Stop busy forever.
       void watchExecution(sessionID).catch(() => {})
@@ -2246,7 +2272,7 @@ export function createServerSession(client: ZaovraClient, options?: { retry?: ty
         (data.message[sessionID] ?? []).some(
           (message) =>
             message.role === "assistant" &&
-            message.parentID === user.id &&
+            (message.turn ?? message.parentID) === user.id &&
             (data.part[message.id] ?? []).some(
               (part) =>
                 part.type === "tool" || ((part.type === "text" || part.type === "reasoning") && part.text.trim()),
@@ -2275,25 +2301,7 @@ export function createServerSession(client: ZaovraClient, options?: { retry?: ty
     },
     sync,
     watchExecution,
-    pendingDelivery(sessionID: string, messageID: string) {
-      const inputs = data.pending_input[sessionID] ?? []
-      const parts = data.part[messageID] ?? []
-      if (capable) {
-        // Admitted inputs come from the kernel; a message it has not confirmed yet is still local.
-        const admittedDelivery = inputs.find((input) => input.id === messageID)?.delivery
-        if (admittedDelivery) return admittedDelivery
-        if (!optimistic.get(sessionID)?.has(messageID)) return
-        const local = parts.find((part) => part.type === "text")?.metadata?.zaovraDelivery
-        return local === "steer" || local === "queue" ? local : undefined
-      }
-      const known = admitted.get(sessionID)?.get(messageID)
-      if (known === false) return
-      if (known) return known
-      const delivery = inputs.find((input) => input.id === messageID)?.delivery
-      if (delivery) return delivery
-      const value = parts.find((part) => part.type === "text")?.metadata?.zaovraDelivery
-      return value === "steer" || value === "queue" ? value : undefined
-    },
+    pendingDelivery,
     prefetch,
     shouldPrefetch(sessionID: string, limit: number) {
       if (capable) return !feeds.get(sessionID)?.ready

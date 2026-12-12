@@ -1071,6 +1071,30 @@ test("732 Stop stays busy until process ownership can be confirmed idle", async 
   expect(ctx.store.data.session_working("ses_child")).toBe(false)
 })
 
+for (const delivery of ["queue", "steer"] as const) {
+  test(`Stop never marks a still-pending ${delivery} before the first assistant output`, async () => {
+    const ctx = setup({
+      pages: [{ data: [user("msg_first", "Task", 1)] }],
+      pending: [
+        {
+          id: "msg_waiting",
+          sessionID: "ses_child",
+          delivery,
+          prompt: { text: "Not running yet" },
+          admittedSeq: 3,
+          timeCreated: 3,
+        },
+      ],
+    })
+    await ctx.store.sync("ses_child")
+    expect(ctx.store.pendingDelivery("ses_child", "msg_waiting")).toBe(delivery)
+    ctx.store.set("session_status", "ses_child", { type: "busy" })
+    await ctx.store.interrupt("ses_child")
+    expect(ctx.store.stopped("msg_first")).toBe(true)
+    expect(ctx.store.stopped("msg_waiting")).toBe(false)
+  })
+}
+
 test("a confirmed Stop before any assistant belongs to the captured turn, not a later input", async () => {
   const gate = Promise.withResolvers<void>()
   const ctx = setup({ pages: [{ data: [user("msg_first", "Task", 1)] }], interrupt: () => gate.promise })
