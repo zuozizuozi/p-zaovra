@@ -49,7 +49,7 @@ afterEach(() => {
   document.body.removeAttribute("data-new-layout")
 })
 
-function project(raw: SessionMessage[]) {
+function project(raw: SessionMessage[], recoveryID?: string) {
   const adapted = adapt(raw)
   const [state, setState] = createStore<{ messages: Message[]; parts: Record<string, Part[]>; status: SessionStatus }>({
     messages: adapted.map((item) => item.message).toSorted((a, b) => a.id.localeCompare(b.id)),
@@ -67,10 +67,28 @@ function project(raw: SessionMessage[]) {
       showReasoningSummaries: () => true,
       inlineComments: () => false,
       historyComplete: () => true,
+      recoveryID: () => recoveryID,
     })
   })
   return { state, setState, projection }
 }
+
+test("only the interrupted tail can offer recovery, including before the first assistant frame", () => {
+  for (const frame of [false, true]) {
+    const messages = [user("old", 1), answer("old-partial", 2), user("task", 3)]
+    if (frame) messages.push(answer("task-partial", 4))
+    messages.push(user("waiting", 5))
+    const target = frame ? "task-partial" : "task"
+    const ctx = project(messages, target)
+    const rows = () => ctx.projection.rows().filter((row) => row._tag === "Recovery")
+    expect(rows()).toHaveLength(0)
+    ctx.setState("status", { type: "idle" })
+    expect(rows()).toHaveLength(1)
+    expect(rows()[0]).toMatchObject({ userMessageID: "task", messageID: target })
+    ctx.setState("status", { type: "busy" })
+    expect(rows()).toHaveLength(0)
+  }
+})
 
 test("790 old unfinished history cannot steal a newly promoted current turn", () => {
   const ctx = project([user("old", 1), answer("old-finished", 3, 4), user("current", 5)])

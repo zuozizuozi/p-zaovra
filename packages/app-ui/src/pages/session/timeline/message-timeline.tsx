@@ -375,6 +375,15 @@ export function MessageTimeline(props: {
     return language.t("command.session.new")
   })
   const showHeader = createMemo(() => !!(titleValue() || parentID()))
+  const recoveryTarget = createMemo(() => {
+    const id = sessionID()
+    if (!id || sessionStatus().type !== "idle" || info()?.time.archived) return
+    const session = serverSync().session
+    // An ordered feed has the current turn even when older pages remain unloaded.
+    if (session.ordered()) return session.history.recovery(id)
+    const last = sessionMessages().at(-1)
+    if (last?.role === "assistant" && session.history.complete(id)) return { visibleID: last.id, messageID: last.id }
+  })
   const projection = createTimelineProjection({
     messages: sessionMessages,
     userMessages: () => props.userMessages,
@@ -388,6 +397,7 @@ export function MessageTimeline(props: {
     },
     stopped: (messageID) => serverSync().session.stopped(messageID),
     pending: (messageID) => !!serverSync().session.pendingDelivery(sessionID() ?? "", messageID),
+    recoveryID: () => recoveryTarget()?.visibleID,
   })
   const activeMessageID = projection.activeMessageID
   const [turns, setTurns] = createStore<Record<string, boolean>>({})
@@ -1720,10 +1730,7 @@ export function MessageTimeline(props: {
       }
       case "Recovery": {
         const recoveryRow = row as Accessor<TimelineRowByTag<"Recovery">>
-        const message = () => {
-          const current = messageByID().get(recoveryRow().messageID)
-          return current?.role === "assistant" ? current : undefined
-        }
+        const message = () => messageByID().get(recoveryRow().messageID)
         // Recovery queries must not suspend the scroll viewport or composer.
         return (
           <TimelineRowFrame row={recoveryRow}>
@@ -1733,12 +1740,7 @@ export function MessageTimeline(props: {
                   <Suspense>
                     <SessionRecovery
                       message={message}
-                      active={
-                        sessionStatus().type === "idle" &&
-                        sessionMessages().at(-1)?.id === message.id &&
-                        serverSync().session.history.complete(sessionID() ?? "") &&
-                        !info()?.time.archived
-                      }
+                      targetID={recoveryTarget()?.visibleID === message.id ? recoveryTarget()?.messageID : undefined}
                     />
                   </Suspense>
                 )}

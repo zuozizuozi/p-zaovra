@@ -1,7 +1,7 @@
 import { createEffect, createMemo, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { createQuery } from "@tanstack/solid-query"
-import type { AssistantMessage } from "@zaovra-ai/sdk/v2"
+import type { Message } from "@zaovra-ai/sdk/v2"
 import { Button } from "@zaovra-ai/ui/button"
 import { useSDK } from "@/context/sdk"
 import { useServerSDK } from "@/context/server-sdk"
@@ -9,7 +9,7 @@ import { useServerSync } from "@/context/server-sync"
 import { useLanguage } from "@/context/language"
 import { showToast } from "@/utils/toast"
 
-export function SessionRecovery(props: { message: AssistantMessage; active: boolean }) {
+export function SessionRecovery(props: { message: Message; targetID?: string }) {
   const sdk = useSDK()
   const server = useServerSDK()
   const sync = useServerSync()
@@ -18,8 +18,8 @@ export function SessionRecovery(props: { message: AssistantMessage; active: bool
     client: sdk().client,
     scope: server().scope,
     sessionID: props.message.sessionID,
-    messageID: props.message.id,
-    active: props.active,
+    messageID: props.targetID ?? props.message.id,
+    active: !!props.targetID,
   }))
   const [state, setState] = createStore({
     tokens: "",
@@ -54,18 +54,21 @@ export function SessionRecovery(props: { message: AssistantMessage; active: bool
   )
   const terminal = () => {
     const current = outcome.data
-    if (current?.messageID !== props.message.id) return
+    if (!props.targetID || current?.messageID !== props.targetID) return
     return current.state === "failed" || current.state === "stopped" || current.state === "interrupted"
       ? current
       : undefined
   }
   const budgetStop = () => terminal()?.termination?.category === "budget"
+  const interrupted = () =>
+    terminal()?.state === "interrupted" &&
+    (props.message.role === "user" || props.message.time.completed === undefined || terminal()?.outcomeUnknown)
+  const failure = () => (props.message.role === "assistant" ? props.message.error : undefined)
   const requestUnknown = () => {
-    const error = props.message.error
+    const error = failure()
     return error?.name === "APIError" && error.data.metadata?.requestOutcome === "unknown"
   }
-  const failed = () =>
-    terminal()?.state === "failed" || (!!props.message.error && props.message.error.name !== "MessageAbortedError")
+  const failed = () => terminal()?.state === "failed" || (!!failure() && failure()?.name !== "MessageAbortedError")
   const budget = createQuery(
     () => {
       const current = selection()
@@ -167,13 +170,13 @@ export function SessionRecovery(props: { message: AssistantMessage; active: bool
       })
   }
   return (
-    <Show when={budgetStop() || failed() || (props.active && outcome.isError)}>
+    <Show when={budgetStop() || failed() || interrupted() || (props.targetID && outcome.isError)}>
       <section data-component="session-recovery" class="py-2 text-12-regular">
         <Show
-          when={outcome.isError && props.active}
+          when={outcome.isError && props.targetID}
           fallback={
             <Show
-              when={!budgetStop() && requestUnknown()}
+              when={interrupted() || (!budgetStop() && requestUnknown())}
               fallback={
                 <p class="text-text-weak">
                   {language.t(budgetStop() ? "session.recovery.budgetStopped" : "session.recovery.failed")}
@@ -181,7 +184,7 @@ export function SessionRecovery(props: { message: AssistantMessage; active: bool
               }
             >
               <p role="alert" class="text-text-strong">
-                {language.t("session.recovery.requestUnknown")}
+                {language.t(interrupted() ? "session.recovery.interrupted" : "session.recovery.requestUnknown")}
               </p>
             </Show>
           }
@@ -191,7 +194,7 @@ export function SessionRecovery(props: { message: AssistantMessage; active: bool
             {language.t("common.retry")}
           </Button>
         </Show>
-        <Show when={props.active && terminal() && !outcome.isError}>
+        <Show when={props.targetID && terminal() && !outcome.isError}>
           <Show
             when={budgetStop()}
             fallback={

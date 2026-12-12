@@ -277,6 +277,7 @@ export function createServerSession(client: ZaovraClient, options?: { retry?: ty
     limit: {} as Record<string, number | undefined>,
     cursor: {} as Record<string, string | undefined>,
     complete: {} as Record<string, boolean | undefined>,
+    recovery: {} as Record<string, { visibleID: string; messageID: string } | undefined>,
     loading: {} as Record<string, boolean | undefined>,
     at: {} as Record<string, number | undefined>,
   })
@@ -550,6 +551,7 @@ export function createServerSession(client: ZaovraClient, options?: { retry?: ty
           delete draft.limit[sessionID]
           delete draft.cursor[sessionID]
           delete draft.complete[sessionID]
+          delete draft.recovery[sessionID]
           delete draft.loading[sessionID]
           delete draft.at[sessionID]
         }
@@ -1003,7 +1005,8 @@ export function createServerSession(client: ZaovraClient, options?: { retry?: ty
     if (!feed?.ready || !session) return
     const cache = adaptCaches.get(sessionID) ?? new WeakMap()
     adaptCaches.set(sessionID, cache)
-    const adapted = adaptSessionMessages(session, feed.messages() as SessionMessage[], undefined, cache)
+    const history = feed.messages() as SessionMessage[]
+    const adapted = adaptSessionMessages(session, history, undefined, cache)
     const known = new Set(adapted.map((item) => item.message.id))
     const inputs = feed.pending()
     const context = [session.agent, session.model?.providerID, session.model?.id, session.model?.variant].join("|")
@@ -1061,6 +1064,17 @@ export function createServerSession(client: ZaovraClient, options?: { retry?: ty
       }
       for (const id of previous.keys()) if (!next.has(id)) setData(produce((draft) => deleteMessageParts(draft, id)))
       setData("pending_input", sessionID, reconcile(inputs, { key: "id" }))
+      // Recovery is fenced by the kernel's last durable message. Its ID can
+      // belong to hidden system context before the first assistant frame.
+      // Neither pending input bubbles nor the UI's ID sort define this tail.
+      const current = meta.recovery[sessionID]
+      const visible = adapted.at(-1)?.message
+      const tail = history.at(-1)
+      if (feed.gap || feed.stale || unconfirmed.length || !visible || !tail) {
+        if (current) setMeta("recovery", sessionID, undefined)
+      } else if (current?.visibleID !== visible.id || current.messageID !== tail.id) {
+        setMeta("recovery", sessionID, { visibleID: visible.id, messageID: tail.id })
+      }
       setMeta("limit", sessionID, items.length)
       setMeta("at", sessionID, Date.now())
     })
@@ -1103,6 +1117,7 @@ export function createServerSession(client: ZaovraClient, options?: { retry?: ty
     const feed = feeds.get(sessionID)
     if (!feed) return
     if (feed.stale) {
+      setMeta("recovery", sessionID, undefined)
       // Read a new snapshot once whatever request is already running for this session has finished.
       void (inflight.get(sessionID) ?? Promise.resolve())
         .catch(() => {})
@@ -2404,6 +2419,7 @@ export function createServerSession(client: ZaovraClient, options?: { retry?: ty
     },
     history: {
       complete: (sessionID: string) => meta.complete[sessionID] === true,
+      recovery: (sessionID: string) => meta.recovery[sessionID],
       more: (sessionID: string) =>
         data.message[sessionID] !== undefined &&
         meta.limit[sessionID] !== undefined &&

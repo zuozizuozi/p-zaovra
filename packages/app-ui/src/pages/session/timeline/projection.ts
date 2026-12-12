@@ -22,6 +22,7 @@ export function createTimelineProjection(input: {
   historyComplete?: Accessor<boolean>
   stopped?: (messageID: string) => boolean
   pending?: (messageID: string) => boolean
+  recoveryID?: Accessor<string | undefined>
 }) {
   const messageByID = createMemo(() => new Map(input.messages().map((message) => [message.id, message] as const)))
   const chronologicalMessages = createMemo(() =>
@@ -128,6 +129,7 @@ export function createTimelineProjection(input: {
         if (!group) groups.set(owner, [row])
       }),
     )
+    const recoveryID = input.status().type === "idle" ? input.recoveryID?.() : undefined
     const projected = [...groups]
       .sort(
         ([a], [b]) =>
@@ -165,10 +167,16 @@ export function createTimelineProjection(input: {
         const last = assistantMessagesByTurn().get(owner)?.at(-1)
         const working =
           input.status().type !== "idle" && (displayTurns().get(activeMessageID() ?? "") ?? activeMessageID()) === owner
-        if (
+        // A killed process never got to set time.completed. Ask the server
+        // for the outcome only at the confirmed tail, even with queued inputs.
+        const interrupted = recoveryID && (displayTurns().get(recoveryID) ?? recoveryID) === owner
+        if (interrupted) filtered.push(new TimelineRow.Recovery({ userMessageID: owner, messageID: recoveryID }))
+        else if (
           !working &&
-          last?.time.completed !== undefined &&
-          (last.error || (last.finish && last.finish !== "stop" && last.finish !== "tool-calls"))
+          last &&
+          ((last.id === recoveryID && (last.time.completed === undefined || last.finish === "tool-calls")) ||
+            (last.time.completed !== undefined &&
+              (last.error || (last.finish && last.finish !== "stop" && last.finish !== "tool-calls"))))
         )
           filtered.push(new TimelineRow.Recovery({ userMessageID: owner, messageID: last.id }))
         return placeToolFailuresAfterAnswer(

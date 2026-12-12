@@ -511,6 +511,8 @@ export const dict = {
   "session.budget.tokens": "总 token 上限",
   "session.recovery.budgetStopped": "已达到会话预算，任务已停止。",
   "session.recovery.failed": "这次执行失败，可从保留的对话继续。",
+  "session.recovery.interrupted":
+    "任务意外中断。上次请求可能已计费，部分操作可能已完成。请先核对文件和日志，再继续执行。",
   "session.recovery.requestUnknown":
     "无法确认上次请求是否完成，可能已计费。已停止自动重发。请先核对结果，继续会发起新请求。",
   "session.recovery.budgetHint": "提高本会话的预算后继续，默认预算保持不变。",

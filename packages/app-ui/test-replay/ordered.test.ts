@@ -40,6 +40,36 @@ function server() {
 
 const connected = { type: "server.connected", properties: { replay: "initial", sync: 1 } }
 
+test("recovery uses the last durable context, excluding waiting inputs and unloaded older pages", async () => {
+  const { kernel, commit, prompt } = server()
+  Array.from({ length: 40 }, (_, index) => commit("prompted", prompt("msg_page_" + index)))
+  commit("prompted", prompt("msg_active"))
+  commit("context.updated", { messageID: "msg_context", text: "task facts" })
+  commit("prompt.admitted", prompt("msg_steer"))
+  commit("prompt.admitted", prompt("msg_queued", "queue"))
+  const store = createServerSession(kernel.client as unknown as ZaovraClient)
+  store.apply(connected)
+  await store.sync(sessionID)
+  const expected = { visibleID: "msg_active", messageID: "msg_context" }
+  expect(store.history.complete(sessionID)).toBe(false)
+  expect(store.history.recovery(sessionID)).toEqual(expected)
+  expect(store.data.pending_input[sessionID].map((row) => row.id)).toEqual(["msg_steer", "msg_queued"])
+  await store.history.loadMore(sessionID, 10)
+  expect(store.history.recovery(sessionID)).toEqual(expected)
+  store.evict(sessionID)
+  expect(store.history.recovery(sessionID)).toBeUndefined()
+})
+
+test("an unfinished assistant owns recovery instead of a later queued input", async () => {
+  const { kernel, commit, prompt } = server()
+  commit("step.started", { assistantMessageID: "msg_partial", agent: "build", model: { id: "m", providerID: "p" } })
+  commit("prompt.admitted", prompt("msg_queued", "queue"))
+  const store = createServerSession(kernel.client as unknown as ZaovraClient)
+  store.apply(connected)
+  await store.sync(sessionID)
+  expect(store.history.recovery(sessionID)).toEqual({ visibleID: "msg_partial", messageID: "msg_partial" })
+})
+
 test("ordered snapshots request real turn boundaries and older pages inherit the opaque cursor mode", async () => {
   const { kernel, commit, prompt } = server()
   Array.from({ length: 40 }, (_, index) => commit("prompted", prompt(`msg_page_${index}`)))
