@@ -78,15 +78,20 @@ export function SessionRecovery(props: {
     if (!props.targetID || current?.messageID !== props.targetID) return
     return current
   }
-  const failedCheck = createMemo(() => {
+  const checkIssue = createMemo(() => {
     const current = currentOutcome()
-    if (current?.runtime !== "completed" || current.verification !== "failed" || current.outcomeUnknown) return
-    return current.checks.findLast((check) => check.exit !== 0 && !check.supersededBy && !check.execution)
+    if (current?.runtime !== "completed" || current.outcomeUnknown) return
+    if (current.verification === "failed")
+      return current.checks.findLast((check) => check.exit !== 0 && !check.supersededBy && !check.execution)
+    if (current.verification !== "unverified") return
+    const check = current.checks.findLast((check) => check.exit !== 0 && !check.supersededBy)
+    if (check?.execution === "not-run" && check.notRunReason === "invalid-workdir") return check
   })
+  const skipped = () => checkIssue()?.execution === "not-run"
   const terminal = () => {
     const current = currentOutcome()
     if (!current) return
-    return failedCheck() || current.state === "failed" || current.state === "stopped" || current.state === "interrupted"
+    return checkIssue() || current.state === "failed" || current.state === "stopped" || current.state === "interrupted"
       ? current
       : undefined
   }
@@ -213,7 +218,7 @@ export function SessionRecovery(props: {
       })
   }
   return (
-    <Show when={failedCheck() || budgetStop() || failed() || interrupted() || (props.targetID && outcome.isError)}>
+    <Show when={checkIssue() || budgetStop() || failed() || interrupted() || (props.targetID && outcome.isError)}>
       <section data-component="session-recovery" class="py-2 text-12-regular">
         <Switch
           fallback={
@@ -228,15 +233,21 @@ export function SessionRecovery(props: {
               {language.t("common.retry")}
             </Button>
           </Match>
-          <Match when={failedCheck()}>
+          <Match when={checkIssue()}>
             {(check) => (
               <div role="alert" class="flex flex-col items-start gap-1">
-                <p class="text-13-medium text-icon-critical-base">{language.t("session.recovery.checkFailed")}</p>
+                <p class="text-13-medium text-icon-critical-base">
+                  {language.t(skipped() ? "session.recovery.checkNotRun" : "session.recovery.checkFailed")}
+                </p>
                 <div class="flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 text-text-strong">
                   <code class="min-w-0 whitespace-pre-wrap break-all line-clamp-2">{check().command}</code>
-                  <span class="tabular-nums">{language.t("session.recovery.exitCode", { code: check().exit })}</span>
+                  <Show when={!skipped()}>
+                    <span class="tabular-nums">{language.t("session.recovery.exitCode", { code: check().exit })}</span>
+                  </Show>
                 </div>
-                <p class="text-text-weak">{language.t("session.recovery.repairHint")}</p>
+                <p class="text-text-weak">
+                  {language.t(skipped() ? "session.recovery.workdirHint" : "session.recovery.repairHint")}
+                </p>
               </div>
             )}
           </Match>
@@ -259,9 +270,11 @@ export function SessionRecovery(props: {
                 {language.t(
                   draft().state.sent
                     ? "session.recovery.requested"
-                    : failedCheck()
-                      ? "session.recovery.repair"
-                      : "session.recovery.continue",
+                    : skipped()
+                      ? "session.recovery.verify"
+                      : checkIssue()
+                        ? "session.recovery.repair"
+                        : "session.recovery.continue",
                 )}
               </Button>
             }

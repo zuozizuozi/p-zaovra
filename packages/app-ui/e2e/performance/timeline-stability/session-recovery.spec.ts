@@ -270,6 +270,79 @@ test("a passing claim cannot hide a failed check, and continuing the repair is e
   expect(calls).toEqual([{ messageID: assistantID, action: "continue" }])
 })
 
+for (const blocked of [true, false]) {
+  test(
+    blocked
+      ? "workdir repair requires explicit intent and does not invent an exit code"
+      : "a permission rejection offers no automatic directory repair",
+    async ({ page }) => {
+      const command = "node --test package.test.cjs"
+      const assistant = assistantMessage([
+        toolPart(
+          "prt_blocked",
+          "bash",
+          "error",
+          { command, workdir: "source.cjs" },
+          {
+            metadata: blocked ? { phase: "input", reason: "invalid-workdir" } : { phase: "permission" },
+            error: "Command did not run.",
+          },
+        ),
+        textPart("prt_claim", "All passed."),
+      ])
+      await setupTimeline(page, {
+        messages: [userMessage(), { ...assistant, info: { ...assistant.info, finish: "stop" } }],
+      })
+      const calls: unknown[] = []
+      await page.route(`**/api/session/${sessionID}/outcome*`, (route) =>
+        route.fulfill({
+          json: {
+            data: {
+              state: "completed",
+              runtime: "completed",
+              verification: "unverified",
+              outcomeUnknown: false,
+              messageID: assistantID,
+              missing: ["not-run: test (blocked)"],
+              checks: [
+                {
+                  kind: "test",
+                  callID: "blocked",
+                  command,
+                  exit: -1,
+                  execution: "not-run",
+                  ...(blocked ? { notRunReason: "invalid-workdir" } : {}),
+                },
+              ],
+            },
+          },
+        }),
+      )
+      await page.route(`**/api/session/${sessionID}/recover*`, async (route) => {
+        calls.push(route.request().postDataJSON())
+        await route.fulfill({ json: { data: {} } })
+      })
+      const response = page.waitForResponse((r) => r.url().includes("/outcome"))
+      await page.reload()
+      await response
+      const card = page.locator('[data-component="session-recovery"]')
+      if (!blocked) {
+        await expect(page.getByText("All passed.", { exact: true }).last()).toBeVisible()
+        await expect(card).toHaveCount(0)
+        expect(calls).toEqual([])
+        return
+      }
+      await expect(card.getByRole("alert")).toContainText("Check did not run")
+      await expect(card).toContainText("new model request")
+      await expect(card.locator("code")).toHaveText(command)
+      await expect(card).not.toContainText("Exit code")
+      expect(calls).toEqual([])
+      await card.getByRole("button", { name: "Continue verification", exact: true }).click()
+      await expect.poll(() => calls).toEqual([{ messageID: assistantID, action: "continue" }])
+    },
+  )
+}
+
 test("a repair without a new test still shows the preceding failed check at the current answer", async ({ page }) => {
   const check = { kind: "test", callID: "previous", command: "node --test ledger.test.cjs", exit: 1 }
   const assistant = assistantMessage([

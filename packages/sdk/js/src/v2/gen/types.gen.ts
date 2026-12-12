@@ -3859,6 +3859,7 @@ export type SessionOutcomeCheck = {
   command: string
   exit: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
   execution?: "not-run" | "invalid-report" | "timeout"
+  notRunReason?: "invalid-workdir"
   requirements?: Array<string>
   assertions?: Array<{
     path: string
@@ -7168,6 +7169,7 @@ export type SessionOutcomeCheck1 = {
   command: string
   exit: number | "NaN" | "Infinity" | "-Infinity"
   execution?: "not-run" | "invalid-report" | "timeout"
+  notRunReason?: "invalid-workdir"
   requirements?: Array<string>
   assertions?: Array<{
     path: string
@@ -10142,6 +10144,7 @@ export type SessionOutcomeCheck2 = {
   command: string
   exit: number | "NaN" | "Infinity" | "-Infinity"
   execution?: "not-run" | "invalid-report" | "timeout"
+  notRunReason?: "invalid-workdir"
   requirements?: Array<string>
   assertions?: Array<{
     path: string

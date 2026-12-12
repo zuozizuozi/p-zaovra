@@ -564,6 +564,82 @@ for (const [label, metadata] of [
     ).toBe("completed")
   })
 
+test("an invalid directory for a Node test is actionable without treating it as a failed test", () => {
+  const directory = path.resolve("workspace")
+  const command = "node --test src.test.cjs"
+  const rejected = (phase = "input", reason = "invalid-workdir", name = command): SessionMessage.AssistantTool => ({
+    id: "bad-dir",
+    type: "tool",
+    name: "bash",
+    time: assistant.time,
+    state: {
+      status: "error",
+      input: { command: name, workdir: "src.cjs" },
+      content: [],
+      structured: {},
+      error: { type: "unknown", message: "Invalid directory", metadata: { phase, reason } },
+    },
+  })
+  const run = (name = command, exit = 0, subdir = "."): SessionMessage.AssistantTool => ({
+    id: "ran",
+    type: "tool",
+    name: "bash",
+    time: assistant.time,
+    state: {
+      status: "completed",
+      input: { command: name, workdir: subdir },
+      content: [],
+      structured: {
+        exit,
+        verification: { kind: "test", command: name, cwd: path.resolve(directory, subdir), exit, callID: "ran" },
+      },
+    },
+  })
+  const outcome = (...content: SessionMessage.AssistantTool[]) =>
+    SessionOutcome.derive(
+      [{ ...assistant, metadata: { verificationEnabled: false }, content }],
+      false,
+      undefined,
+      [],
+      [],
+      undefined,
+      directory,
+    )
+  const blocked = outcome(rejected())
+  expect(blocked).toMatchObject({
+    runtime: "completed",
+    verification: "unverified",
+    outcomeUnknown: false,
+    checks: [{ execution: "not-run", notRunReason: "invalid-workdir", command, exit: -1 }],
+  })
+  expect(blocked.missing).toContain("not-run: test (bad-dir)")
+  const legacy = rejected()
+  if (legacy.state.status !== "error") throw new Error("expected input failure")
+  const old: SessionMessage.AssistantTool = {
+    ...legacy,
+    provider: { executed: false, resultMetadata: { zaovra: { inputRejected: true } } },
+    state: {
+      ...legacy.state,
+      error: {
+        type: "unknown",
+        message: "Not executed: working directory does not exist or is not a directory: src.cjs",
+      },
+    },
+  }
+  expect(outcome(old).checks[0]?.notRunReason).toBe("invalid-workdir")
+  expect(outcome({ ...old, provider: undefined }).checks[0]?.notRunReason).toBeUndefined()
+  expect(outcome(rejected("permission")).checks[0]).not.toHaveProperty("notRunReason")
+  expect(outcome(rejected("input", "other")).checks[0]).not.toHaveProperty("notRunReason")
+  expect(outcome(rejected("input", "invalid-workdir", "node --test --help")).checks).toEqual([])
+  expect(outcome(rejected("input", "invalid-workdir", "node --test a.cjs && echo ok")).checks).toEqual([])
+  expect(outcome(rejected(), run()).checks).toMatchObject([{ callID: "ran", exit: 0 }])
+  expect(outcome(rejected(), run("node --test other.cjs")).checks).toHaveLength(2)
+  expect(outcome(rejected(), run(command, 0, "unrelated")).checks).toHaveLength(2)
+  expect(outcome(run(), rejected()).checks).toHaveLength(2)
+  expect(outcome(rejected(), run(command, 2)).verification).toBe("failed")
+  expect(outcome(run(command, 2), rejected()).verification).toBe("failed")
+})
+
 test("N2 actual execution failure cannot be relabeled by diagnostic text", () => {
   const tool: SessionMessage.AssistantTool = {
     id: "failed",

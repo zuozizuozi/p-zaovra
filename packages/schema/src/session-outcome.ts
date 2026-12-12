@@ -92,6 +92,7 @@ export const Check = Schema.Struct({
   command: Schema.String,
   exit: Schema.Number,
   execution: Schema.Literals(["not-run", "invalid-report", "timeout"]).pipe(optional),
+  notRunReason: Schema.Literal("invalid-workdir").pipe(optional),
   requirements: Schema.Array(Schema.String).pipe(optional),
   assertions: Schema.Array(Schema.Struct({ path: Schema.String, digest: Schema.String })).pipe(optional),
   supersededBy: Schema.String.pipe(optional),

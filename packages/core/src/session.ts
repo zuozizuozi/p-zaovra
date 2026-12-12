@@ -591,15 +591,20 @@ const layer = Layer.effect(
                         .filter((job) => job.type === "bash" && job.metadata?.kind === "preview")
                         .map((job) => job.id),
                     ),
+                    session.location.directory,
                   )
-                  const repair =
-                    input.action === "continue" &&
-                    previous.runtime === "completed" &&
-                    previous.verification === "failed" &&
-                    !previous.outcomeUnknown
+                  const canContinue =
+                    input.action === "continue" && previous.runtime === "completed" && !previous.outcomeUnknown
+                  const repair = canContinue && previous.verification === "failed"
+                  const verify =
+                    canContinue &&
+                    previous.verification === "unverified" &&
+                    previous.checks.findLast((check) => check.exit !== 0 && !check.supersededBy)?.notRunReason ===
+                      "invalid-workdir"
                   if (
                     previous.messageID !== input.messageID ||
                     (!repair &&
+                      !verify &&
                       previous.state !== "interrupted" &&
                       previous.state !== "failed" &&
                       previous.state !== "stopped") ||
@@ -632,7 +637,11 @@ const layer = Layer.effect(
                     input.action === "retry"
                       ? Prompt.fromUserMessage(user)
                       : Prompt.make({
-                          text: repair ? SessionOutcome.REPAIR_PROMPT : SessionOutcome.RECOVERY_PROMPT,
+                          text: repair
+                            ? SessionOutcome.REPAIR_PROMPT
+                            : verify
+                              ? SessionOutcome.CHECK_PROMPT
+                              : SessionOutcome.RECOVERY_PROMPT,
                         })
                   yield* result.prompt({ sessionID: input.sessionID, prompt, resume: false })
                   return { ...previous, state: "running" as const, outcomeUnknown: previous.outcomeUnknown }

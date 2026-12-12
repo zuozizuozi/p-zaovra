@@ -438,6 +438,29 @@ describe("BashTool", () => {
     ),
   )
 
+  it.live("explains how to fix a file passed as workdir without running or requesting permissions", () =>
+    Effect.acquireUseRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) =>
+        Effect.gen(function* () {
+          reset()
+          yield* Effect.promise(() => fs.writeFile(path.join(tmp.path, "source.cjs"), "module.exports = 1"))
+          const result = yield* withTool(tmp.path, (registry) =>
+            settleTool(registry, call({ command: "node --test unit.cjs", workdir: "source.cjs" })),
+          )
+          expect(result.result.type).toBe("error")
+          const feedback = JSON.stringify(result.result)
+          expect(feedback).toContain("not run")
+          expect(feedback).toContain("file")
+          expect(feedback).toContain("omit workdir")
+          expect(result.errorMetadata).toEqual({ phase: "input", reason: "invalid-workdir" })
+          expect(assertions).toEqual([])
+          expect(runs).toEqual([])
+        }),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    ),
+  )
+
   it.live("rejects missing external workdir before any permission request", () =>
     Effect.acquireUseRelease(
       Effect.promise(() => tmpdir()),

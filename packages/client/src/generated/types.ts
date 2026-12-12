@@ -1463,6 +1463,7 @@ export type SessionsContextOutput = {
           readonly command: string
           readonly exit: number | "Infinity" | "-Infinity" | "NaN"
           readonly execution?: "not-run" | "invalid-report" | "timeout"
+          readonly notRunReason?: "invalid-workdir"
           readonly requirements?: ReadonlyArray<string>
           readonly assertions?: ReadonlyArray<{ readonly path: string; readonly digest: string }>
           readonly supersededBy?: string
@@ -2442,6 +2443,7 @@ export type SessionsHistoryOutput = {
             readonly command: string
             readonly exit: number | "Infinity" | "-Infinity" | "NaN"
             readonly execution?: "not-run" | "invalid-report" | "timeout"
+            readonly notRunReason?: "invalid-workdir"
             readonly requirements?: ReadonlyArray<string>
             readonly assertions?: ReadonlyArray<{ readonly path: string; readonly digest: string }>
             readonly supersededBy?: string
@@ -3704,6 +3706,7 @@ export type SessionsEventsOutput =
           readonly command: string
           readonly exit: number
           readonly execution?: "not-run" | "invalid-report" | "timeout"
+          readonly notRunReason?: "invalid-workdir"
           readonly requirements?: ReadonlyArray<string>
           readonly assertions?: ReadonlyArray<{ readonly path: string; readonly digest: string }>
           readonly supersededBy?: string
@@ -4330,6 +4333,7 @@ export type SessionsRecoverOutput = {
       readonly command: string
       readonly exit: number | "Infinity" | "-Infinity" | "NaN"
       readonly execution?: "not-run" | "invalid-report" | "timeout"
+      readonly notRunReason?: "invalid-workdir"
       readonly requirements?: ReadonlyArray<string>
       readonly assertions?: ReadonlyArray<{ readonly path: string; readonly digest: string }>
       readonly supersededBy?: string
@@ -4469,6 +4473,7 @@ export type SessionsRecoverOutput = {
         readonly command: string
         readonly exit: number | "Infinity" | "-Infinity" | "NaN"
         readonly execution?: "not-run" | "invalid-report" | "timeout"
+        readonly notRunReason?: "invalid-workdir"
         readonly requirements?: ReadonlyArray<string>
         readonly assertions?: ReadonlyArray<{ readonly path: string; readonly digest: string }>
         readonly supersededBy?: string
@@ -4694,6 +4699,7 @@ export type SessionsOutcomeOutput = {
       readonly command: string
       readonly exit: number | "Infinity" | "-Infinity" | "NaN"
       readonly execution?: "not-run" | "invalid-report" | "timeout"
+      readonly notRunReason?: "invalid-workdir"
       readonly requirements?: ReadonlyArray<string>
       readonly assertions?: ReadonlyArray<{ readonly path: string; readonly digest: string }>
       readonly supersededBy?: string
@@ -4833,6 +4839,7 @@ export type SessionsOutcomeOutput = {
         readonly command: string
         readonly exit: number | "Infinity" | "-Infinity" | "NaN"
         readonly execution?: "not-run" | "invalid-report" | "timeout"
+        readonly notRunReason?: "invalid-workdir"
         readonly requirements?: ReadonlyArray<string>
         readonly assertions?: ReadonlyArray<{ readonly path: string; readonly digest: string }>
         readonly supersededBy?: string
@@ -5382,6 +5389,7 @@ export type SessionsMessageOutput = {
           readonly command: string
           readonly exit: number | "Infinity" | "-Infinity" | "NaN"
           readonly execution?: "not-run" | "invalid-report" | "timeout"
+          readonly notRunReason?: "invalid-workdir"
           readonly requirements?: ReadonlyArray<string>
           readonly assertions?: ReadonlyArray<{ readonly path: string; readonly digest: string }>
           readonly supersededBy?: string
@@ -8654,6 +8662,7 @@ export type MessagesListOutput = {
           readonly command: string
           readonly exit: number | "Infinity" | "-Infinity" | "NaN"
           readonly execution?: "not-run" | "invalid-report" | "timeout"
+          readonly notRunReason?: "invalid-workdir"
           readonly requirements?: ReadonlyArray<string>
           readonly assertions?: ReadonlyArray<{ readonly path: string; readonly digest: string }>
           readonly supersededBy?: string

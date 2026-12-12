@@ -14,10 +14,13 @@ export const RECOVERY_PROMPT =
 export const REPAIR_PROMPT =
   "继续修复。上一轮仍有验证未通过，请核对原始失败输出和当前文件，在原任务范围内修复并重新验证。不要重复已完成或效果不明的操作。请依据实际退出码和断言结果汇报，未通过的检查要明确说明。"
 
+export const CHECK_PROMPT =
+  "继续验证。上一次检查因工作目录无效而未执行。请核对原任务、当前项目目录和测试文件，纠正目录后再运行尚未执行的检查。在项目目录运行时省略 workdir，文件名放在命令中。保留原断言和权限要求，不重复已完成或结果不明的操作。请报告实际退出码和未验证的部分。"
+
 // Only explicit continuation syntax establishes this relationship. Delivery
 // scheduling (steer/queue) and model-generated summaries are not task identity.
 export function continuationText(text = "") {
-  if (text === RECOVERY_PROMPT || text === REPAIR_PROMPT) return ""
+  if (text === RECOVERY_PROMPT || text === REPAIR_PROMPT || text === CHECK_PROMPT) return ""
   if (/^(?:取消要求|撤销要求|将要求|修改要求)\s*[“「]/u.test(text.trim())) return text.trim()
   if (
     /^(?:请\s*)?(?:继续|继续执行|继续完成|继续修复|接着做)[。.!！\s]*$/u.test(text.trim()) ||

@@ -16,9 +16,11 @@ import { SessionMessageTable } from "./sql"
 import { DeliveryAudit } from "./delivery-audit"
 import { DeliveryContract } from "./delivery-contract"
 import { ExecutionContext } from "./execution-context"
+import { inferredCheck } from "../check-command"
 
 export const RECOVERY_PROMPT = SessionRequest.RECOVERY_PROMPT
 export const REPAIR_PROMPT = SessionRequest.REPAIR_PROMPT
+export const CHECK_PROMPT = SessionRequest.CHECK_PROMPT
 
 export function acceptanceHistory(messages: readonly SessionMessage.Message[]) {
   return SessionRequest.acceptanceHistory(messages)
@@ -593,8 +595,18 @@ export function derive(
             ? part.state.input.workdir
             : undefined
         const kind =
-          (part.state.input.verification_report ? "test" : part.state.input.verification) ??
-          command.match(/^(?:bun|npm|pnpm|yarn)(?: run)? (build|test|lint|typecheck)(?:\s+[^;&|<>]*)?$/)?.[1]
+          (part.state.input.verification_report ? "test" : part.state.input.verification) ?? inferredCheck(command)
+        const metadata = part.state.error.metadata
+        // Only host input validation establishes that correcting the directory
+        // can help. Older hosts recorded only the rejected-input flag.
+        const invalidDirectory =
+          typeof part.state.input.workdir === "string" &&
+          ((metadata?.phase === "input" && metadata.reason === "invalid-workdir") ||
+            (!metadata?.phase &&
+              part.provider?.resultMetadata?.zaovra?.inputRejected === true &&
+              part.state.error.message.startsWith(
+                "Not executed: working directory does not exist or is not a directory:",
+              )))
         const failed = Schema.decodeUnknownOption(SessionOutcome.Check)({
           kind,
           command,
@@ -603,6 +615,7 @@ export function derive(
           ...(rejected(part)
             ? {
                 execution: "not-run",
+                ...(invalidDirectory ? { notRunReason: "invalid-workdir" } : {}),
                 ...(cwd ? { cwd } : {}),
                 ...(Array.isArray(part.state.input.verification_targets)
                   ? {
@@ -632,6 +645,28 @@ export function derive(
           : undefined
         if (identity && seenExecutions.has(identity)) continue
         if (identity) seenExecutions.add(identity)
+        // A preflight rejection without bound targets has no assertion or
+        // execution to replace. Retire it only after the same check actually
+        // runs at the project root. Keep real failures and other scopes.
+        if (
+          !check.execution &&
+          part.name === "bash" &&
+          part.state.input.command === check.command &&
+          (part.state.input.workdir === undefined || part.state.input.workdir === ".") &&
+          (!directory || !check.cwd || path.resolve(check.cwd) === path.resolve(directory))
+        ) {
+          for (const [key, prior] of checks)
+            if (
+              prior.execution === "not-run" &&
+              prior.notRunReason === "invalid-workdir" &&
+              !prior.targets?.length &&
+              !prior.sample &&
+              !check.sample &&
+              prior.kind === check.kind &&
+              prior.command === check.command
+            )
+              checks.delete(key)
+        }
         if (check.exit !== 0 && !check.execution)
           for (const assertion of check.assertions ??
             check.targets?.filter((target) => assertionPath(target.path)) ??
@@ -1226,7 +1261,7 @@ export function toolChecks(tool: SessionMessage.AssistantTool): SessionOutcome.C
       check.value.execution ??
       (empty ? "invalid-report" : check.value.exit !== 0 ? executionIssue(check.value.command, output) : undefined)
     // supersededBy is derived by the host, never accepted from a tool report.
-    return [{ ...check.value, execution, supersededBy: undefined }]
+    return [{ ...check.value, execution, supersededBy: undefined, notRunReason: undefined }]
   })
 }
 

@@ -36,6 +36,8 @@ export function safetyFailure(error: unknown) {
 
 export function safetyMetadata(metadata: Readonly<Record<string, unknown>> | undefined) {
   if (!metadata) return undefined
+  if (metadata.phase === "input" && metadata.reason === "invalid-workdir")
+    return { phase: "input", reason: "invalid-workdir" }
   if (
     metadata.phase === "execution" &&
     [
