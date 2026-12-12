@@ -219,7 +219,7 @@ function openPin(canonical: string, stable = false) {
       if (
         message === "Read pin refuses reparse points" ||
         message === "Stable read pin requires a file" ||
-        /^Read pin relative open: NTSTATUS (c0000034|c000003a|c0000043|c0000022|c0000056|c00000ba|c0000103)$/.test(
+        /^Read pin relative open: NTSTATUS (c0000034|c000003a|c0000043|c0000022|c0000056|c00000ba|c0000103): Win32 \d+$/.test(
           message,
         ) ||
         /^Read pin root: Win32 (2|3|5|32)$/.test(message)
