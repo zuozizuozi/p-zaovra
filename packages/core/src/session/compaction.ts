@@ -461,6 +461,8 @@ export const make = <E = never>(dependencies: Dependencies<E>) => {
           ),
           {
             purpose: "summary",
+            reserve: () => attemptID,
+            catalogModel: input.model.catalogModel,
             durableMessages: 0,
             request,
             epoch: -sourceSequence - 1,

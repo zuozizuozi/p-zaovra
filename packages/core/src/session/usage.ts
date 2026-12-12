@@ -279,7 +279,9 @@ export function summarize(
   rows: ReadonlyArray<{ aggregate_id: string; seq: number; type: string; data: Record<string, unknown> }>,
   catalogs: ReadonlyMap<string, readonly Model.Info[]> = new Map(),
 ): SessionUsage.Summary {
-  const starts = new Map<string, typeof SessionEvent.Step.Started.data.Type>()
+  type Start = Pick<typeof SessionEvent.Step.Started.data.Type, "model" | "catalogModel" | "inputSequence">
+  const starts = new Map<string, Start>()
+  const attempts = new Set<string>()
   const prompts = new Map<string, number>()
   const callRounds = new Map<string, string>()
   const settlements = new Map<string, { session: string; seq: number; tokens: SessionUsage.Totals }>()
@@ -291,6 +293,16 @@ export function summarize(
       return
     }
     if (row.type === types[6]) {
+      const provisional = SessionAttempt.provisional(row, attempts)
+      if (provisional) {
+        const key =
+          row.aggregate_id + (provisional.purpose === "summary" ? ":compaction:" : ":") + provisional.messageID
+        if (starts.has(key) || settlements.has(key)) return
+        starts.set(key, provisional)
+        pending.set(key, { session: row.aggregate_id, seq: row.seq, tokens: settledUsage(provisional) })
+        if (prompts.has(row.aggregate_id)) callRounds.set(key, row.aggregate_id + ":" + prompts.get(row.aggregate_id))
+        return
+      }
       const receipt = SessionAttempt.receipt(row)
       if (!receipt) return
       const id = row.aggregate_id + ":" + receipt.assistantMessageID
@@ -328,8 +340,6 @@ export function summarize(
     if (data.requestPerformed === false) return
     settlements.set(key, { session: row.aggregate_id, seq: row.seq, tokens: settledUsage(data) })
   })
-  // An unfinished local tool must not hide the provider's completed usage.
-  for (const [key, receipt] of pending) settlements.set(key, receipt)
   // Summary calls have no assistant bubble. Only a durable, explicit
   // preflight rejection can exclude a failed summary from the ledger.
   rows
@@ -379,6 +389,9 @@ export function summarize(
           }),
         )
     })
+  // Step and summary terminals replace their own provisional usage, once.
+  // Unfinished tools and recovered overflows can have no other receipt.
+  for (const [key, receipt] of pending) if (!settlements.has(key)) settlements.set(key, receipt)
   for (const item of SessionAttempt.missing(ordered)) {
     const key = item.assistant ? item.session + ":" + item.assistant : item.session + ":attempt:" + item.requestID
     if (settlements.has(key)) continue

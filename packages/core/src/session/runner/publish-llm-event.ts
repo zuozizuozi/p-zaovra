@@ -66,6 +66,10 @@ export const createLLMEventPublisher = (events: EventV2.Interface, input: Input)
     }
   >()
   const timestamp = DateTime.now
+  // A provider can reject the request before there is anything to display.
+  // Reserve the same ID for the transport receipt and any later assistant turn.
+  let reserved: SessionMessage.ID | undefined
+  const reserve = () => (reserved ??= SessionMessage.ID.create())
   let assistantMessageID: SessionMessage.ID | undefined
   let assistantActive = false
   let assistantFailed = false
@@ -78,7 +82,7 @@ export const createLLMEventPublisher = (events: EventV2.Interface, input: Input)
 
   const startAssistant = Effect.fnUntraced(function* () {
     if (assistantMessageID !== undefined) return assistantMessageID
-    assistantMessageID = SessionMessage.ID.create()
+    assistantMessageID = reserve()
     assistantActive = true
     yield* events.publish(SessionEvent.Step.Started, {
       ...input,
@@ -513,6 +517,7 @@ export const createLLMEventPublisher = (events: EventV2.Interface, input: Input)
     failUnsettledTools,
     hasActiveAssistant: () => assistantActive,
     hasAssistantStarted: () => assistantMessageID !== undefined,
+    reserve,
     startedAssistantID: () => assistantMessageID,
     hasProviderError: () => providerFailed,
     failureMessage: () => failureMessage,

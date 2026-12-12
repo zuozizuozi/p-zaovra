@@ -130,6 +130,7 @@ let response: LLMEvent[] = []
 let responses: (LLMEvent[] | LLMError)[] | undefined
 let responseStream: Stream.Stream<LLMEvent, LLMError> | undefined
 let replayProvider = false
+let replayOverflow = false
 let replayFailures = 0
 let replaySummaryFailures: number | undefined
 let replaySummaryCalls = 0
@@ -174,6 +175,13 @@ const client = Layer.succeed(
           Stream.provide(
             dynamicResponse((input) => {
               replayBodies.push(input.text)
+              if (replayOverflow && replayBodies.length === 1)
+                return Effect.succeed(
+                  input.respond(
+                    '{"error":{"code":"context_length_exceeded","message":"This request exceeds the context window."}}',
+                    { status: 400 },
+                  ),
+                )
               if (replayFailures-- > 0)
                 return Effect.succeed(
                   input.respond('{"error":{"code":"server_error","message":"overloaded"}}', { status: 503 }),
@@ -616,6 +624,7 @@ const setup = Effect.gen(function* () {
   response = []
   requests.length = 0
   replayProvider = false
+  replayOverflow = false
   replayFailures = 0
   replaySummaryFailures = undefined
   replaySummaryCalls = 0
@@ -1883,6 +1892,7 @@ describe("S2 fixed recovery matrix", () => {
       const attempts = cache.points.flatMap((point) => point.attempts ?? [])
       expect(new Set(attempts.map((attempt) => attempt.id)).size).toBe(3)
       expect(cache.points.map((point) => point.attempts?.length)).toEqual([1, 1, 1])
+      expect((yield* SessionUsageQuery.readTotal(sessionID)).calls).toBe(3)
     }),
   )
   for (const failure of [
@@ -5457,6 +5467,34 @@ describe("SessionRunnerLLM", () => {
     }),
   )
 
+  for (const summary of ["accepted", "failed"] as const)
+    it.effect("an HTTP overflow has one receipt when recovery is " + summary, () =>
+      Effect.gen(function* () {
+        const session = yield* setupOverflowRecovery
+        const before = yield* SessionUsageQuery.readTotal(sessionID)
+        replayProvider = true
+        replayOverflow = true
+        replaySummaryFailures = summary === "accepted" ? 0 : 3
+        verificationEnabled = false
+        const run = yield* session.resume(sessionID).pipe(Effect.forkChild)
+        yield* adjust(16_000)
+        const exit = yield* Fiber.await(run)
+        expect(exit._tag).toBe(summary === "accepted" ? "Success" : "Failure")
+        expect(replayBodies).toHaveLength(summary === "accepted" ? 2 : 1)
+        expect(replaySummaryCalls).toBe(summary === "accepted" ? 1 : 3)
+        const physical = replayBodies.length + replaySummaryCalls
+        const usage = yield* SessionUsageQuery.read(sessionID)
+        const attempts = usage.cache!.points.flatMap((point) => point.attempts ?? [])
+        expect(new Set(attempts.map((attempt) => attempt.id)).size).toBe(physical)
+        expect(usage.total.calls).toBe(before.calls + physical)
+        expect(usage.total.unreported).toBe(before.unreported + physical)
+        expect(yield* SessionUsageQuery.readTotal(sessionID)).toEqual(usage.total)
+        expect((yield* session.context(sessionID)).filter((message) => message.type === "compaction")).toHaveLength(
+          summary === "accepted" ? 1 : 0,
+        )
+      }),
+    )
+
   it.effect("751 real HTTP summary retries do not stack a second transport allowance", () =>
     Effect.gen(function* () {
       const session = yield* setupOverflowRecovery
@@ -5773,6 +5811,58 @@ describe("SessionRunnerLLM", () => {
       expect((yield* session.outcome(sessionID)).termination).toMatchObject({ category: "interrupted", source: "user" })
       expect((yield* SessionUsageQuery.readTotal(sessionID)).calls).toBe(2)
     }),
+  )
+
+  it.effect(
+    "stopping an automatic summary after its usage retains the bill and never installs a partial checkpoint",
+    () =>
+      Effect.gen(function* () {
+        yield* setup
+        const session = yield* SessionV2.Service
+        response = fragmentFixture("text", "first", ["Earlier answer"]).completeEvents
+        yield* session.prompt({
+          sessionID,
+          prompt: Prompt.make({ text: "Earlier question ".repeat(180) }),
+          resume: false,
+        })
+        yield* session.resume(sessionID)
+        const before = yield* SessionUsageQuery.readTotal(sessionID)
+        currentModel = compactModel
+        requests.length = 0
+        const partial = yield* Deferred.make<void>()
+        responseStream = Stream.concat(
+          Stream.fromIterable([
+            LLMEvent.textStart({ id: "summary" }),
+            LLMEvent.textDelta({ id: "summary", text: "## Objective\n- Not complete" }),
+            LLMEvent.stepFinish({
+              index: 0,
+              reason: "stop",
+              usage: { inputTokens: 100, nonCachedInputTokens: 100, outputTokens: 20 },
+            }),
+          ]),
+          Stream.unwrap(Deferred.succeed(partial, undefined).pipe(Effect.as(Stream.never))),
+        )
+        yield* session.prompt({
+          sessionID,
+          prompt: Prompt.make({ text: "Recent exact request ".repeat(180) }),
+          resume: false,
+        })
+        const run = yield* session.resume(sessionID).pipe(Effect.forkChild)
+        yield* Deferred.await(partial)
+        yield* session.interrupt(sessionID)
+        yield* Fiber.await(run)
+        expect(requests).toHaveLength(1)
+        expect(JSON.stringify(requests[0].system)).toContain("conversation summarizer")
+        const expected = { calls: before.calls + 1, unreported: before.unreported, total: before.total + 120 }
+        expect(yield* SessionUsageQuery.readTotal(sessionID)).toMatchObject(expected)
+        yield* replaySessionProjection(sessionID)
+        expect((yield* SessionUsageQuery.read(sessionID)).total).toMatchObject(expected)
+        expect((yield* session.context(sessionID)).some((message) => message.type === "compaction")).toBe(false)
+        expect((yield* session.outcome(sessionID)).termination).toMatchObject({
+          category: "interrupted",
+          source: "user",
+        })
+      }),
   )
 
   it.effect("preserves effective System updates while compaction rebaseline is blocked", () =>

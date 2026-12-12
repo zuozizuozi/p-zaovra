@@ -46,6 +46,34 @@ const Receipt = Schema.Struct({
   usageReported: Schema.Boolean,
 })
 const decodeReceipt = Schema.decodeUnknownOption(Receipt)
+
+const decodeProvisional = Schema.decodeUnknownOption(
+  Schema.Struct({
+    purpose: Schema.Literals(["execution", "summary"]),
+    messageID: SessionEvent.Compaction.Ended.data.fields.messageID,
+    model: SessionEvent.Step.Started.data.fields.model,
+    catalogModel: SessionEvent.Step.Started.data.fields.catalogModel,
+    tokens: Receipt.fields.tokens,
+    usageReported: Receipt.fields.usageReported,
+  }),
+)
+
+// Match the finalizer to a real start in this session. A request snapshot
+// alone is not a provider attempt, and old finalizers may lack a receipt.
+export function provisional(row: Row, attempts: Set<string>) {
+  if (row.type !== progress || row.data.category !== "cache") return
+  const detail = row.data.details as
+    | { phase?: string; requestID?: string; attempt?: { phase?: string }; provisional?: unknown }
+    | undefined
+  if (typeof detail?.requestID !== "string" || !detail.requestID) return
+  const key = row.aggregate_id + ":" + detail.requestID
+  if (detail.phase === "attempt" && detail.attempt?.phase === "start") attempts.add(key)
+  if (detail.phase !== "usage" || !attempts.delete(key) || !detail.provisional) return
+  const value = Option.getOrUndefined(decodeProvisional(detail.provisional))
+  if (value?.catalogModel && value.catalogModel.providerID !== value.model.providerID) return
+  return value
+}
+
 export function receipt(row: Pick<Row, "type" | "data">) {
   if (row.type !== progress || row.data.category !== "cache") return
   const detail = row.data.details as { phase?: string; receipt?: unknown } | undefined

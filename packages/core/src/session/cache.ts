@@ -7,6 +7,7 @@ import type { LLMEvent, LLMRequest, Usage } from "@zaovra-ai/llm"
 import { ToolDefinition } from "@zaovra-ai/llm"
 import { RequestExecutor } from "@zaovra-ai/llm/route"
 import { SessionUsage } from "@zaovra-ai/schema/session-usage"
+import type { Model } from "@zaovra-ai/schema/model"
 import type { Database } from "../database/database"
 import type { EventV2 } from "../event"
 import { EventTable } from "../event/sql"
@@ -256,6 +257,8 @@ export function track<E, R>(
     events: EventV2.Interface
     onStart?: () => (usage: Usage | undefined) => void
     assistantID?: () => SessionMessage.ID | undefined
+    reserve: () => SessionMessage.ID
+    catalogModel?: Model.Ref
   },
 ) {
   return Stream.unwrap(
@@ -291,18 +294,20 @@ export function track<E, R>(
         ...compare(prior, current),
       })
       let reported: Usage | undefined
+      let attempted = false
       const finish = input.onStart?.()
       let responseModel: string | null = null
       let systemFingerprint: string | null = null
       return stream.pipe(
-        Stream.provideService(RequestExecutor.AttemptObserver, (attempt) =>
-          SessionProgress.record(input.events, input.sessionID, "cache", {
+        Stream.provideService(RequestExecutor.AttemptObserver, (attempt) => {
+          if (attempt.phase === "start") attempted = true
+          return SessionProgress.record(input.events, input.sessionID, "cache", {
             phase: "attempt",
             requestID,
             attempt,
             ...(attempt.phase === "start" ? { owner: SessionAttempt.owner } : {}),
-          }),
-        ),
+          })
+        }),
         Stream.tap((event) =>
           Effect.sync(() => {
             if ("usage" in event && event.usage) reported = event.usage
@@ -320,18 +325,26 @@ export function track<E, R>(
         Stream.ensuring(
           Effect.suspend(() => {
             const assistantMessageID = input.assistantID?.()
+            const settlement = { tokens: usageTokens(reported), usageReported: usageReported(reported) }
+            // A summary or early rejection can finish without a visible step.
+            // Persist its usage in the same record that closes the transport.
+            const provisional =
+              attempted && !assistantMessageID
+                ? {
+                    ...settlement,
+                    purpose: input.purpose ?? "execution",
+                    messageID: input.reserve(),
+                    model: { id: input.request.model.id, providerID: input.request.model.provider },
+                    ...(input.catalogModel
+                      ? { catalogModel: { id: input.catalogModel.id, providerID: input.catalogModel.providerID } }
+                      : {}),
+                  }
+                : undefined
             return SessionProgress.record(input.events, input.sessionID, "cache", {
               phase: "usage",
               requestID,
-              ...(assistantMessageID
-                ? {
-                    receipt: {
-                      assistantMessageID,
-                      tokens: usageTokens(reported),
-                      usageReported: usageReported(reported),
-                    },
-                  }
-                : {}),
+              ...(assistantMessageID ? { receipt: { assistantMessageID, ...settlement } } : {}),
+              ...(provisional ? { provisional } : {}),
               ...usage(reported),
               responseModel,
               systemFingerprint,

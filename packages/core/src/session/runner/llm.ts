@@ -1491,6 +1491,8 @@ const layer = Layer.effect(
               events,
               onStart: () => contextWindow.start(request, windowEpoch),
               assistantID: publisher.startedAssistantID,
+              reserve: publisher.reserve,
+              catalogModel: model.catalogModel,
             })
       ).pipe(
         (stream) => providerProgress(stream, 180_000, model.localFirstEventTimeoutMs),

@@ -170,6 +170,72 @@ test("lost provider attempts are unknown before the first assistant event and se
   ).toBe(2)
 })
 
+test("a completed transport without a bubble is replaced once by its own terminal event", () => {
+  const progress = (seq: number, details: Record<string, unknown>) =>
+    row("session.next.quality.progress.1", seq, { category: "cache", details })
+  const model = { id: "test", providerID: "openai" }
+  const turn = row("session.next.prompted.1", 1)
+  const rejected = [
+    progress(2, { phase: "attempt", requestID: "r1", attempt: { phase: "start" } }),
+    progress(3, {
+      phase: "usage",
+      requestID: "r1",
+      provisional: {
+        purpose: "execution",
+        messageID: "msg_overflow",
+        model,
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        usageReported: false,
+      },
+    }),
+  ]
+  const summary = [
+    progress(4, { phase: "attempt", requestID: "r2", attempt: { phase: "start" } }),
+    progress(5, {
+      phase: "usage",
+      requestID: "r2",
+      provisional: {
+        purpose: "summary",
+        messageID: "msg_summary",
+        model,
+        catalogModel: model,
+        tokens,
+        usageReported: true,
+      },
+    }),
+  ]
+  const closed = row("session.next.compaction.failed.1", 6, {
+    messageID: "msg_summary",
+    reason: "auto",
+    sourceSequence: 1,
+    error: { type: "unknown", message: "interrupted" },
+    usage: { providerID: model.providerID, catalogModel: model, tokens, reported: true },
+  })
+  const failed = row("session.next.step.failed.2", 8, { assistantMessageID: "msg_overflow" })
+  const expected = { calls: 2, unreported: 1, total: 165 }
+  for (const tail of [[], [closed], [closed, start(7, "msg_overflow"), failed]]) {
+    const rows = [turn, ...rejected, ...summary, ...tail]
+    const result = SessionUsageQuery.summarize(rows.toReversed())
+    expect(result.total).toMatchObject(expected)
+    expect(result.lastTurn).toMatchObject(expected)
+    expect(result.own).toMatchObject(expected)
+    expect(result.models).toHaveLength(1)
+    expect(SessionUsageQuery.requestUsage(rows, undefined)).toMatchObject({ amount: 0, calls: 2, unreported: 1 })
+  }
+  // Never accept a receipt from a different session or without a real attempt.
+  expect(SessionUsageQuery.summarize([turn, rejected[1], summary[1]]).total.calls).toBe(0)
+  expect(SessionUsageQuery.summarize([rejected[0], { ...rejected[1], aggregate_id: "ses_other" }]).total.calls).toBe(1)
+  const continued = SessionUsageQuery.summarize([
+    turn,
+    ...rejected,
+    ...summary,
+    closed,
+    start(7, "msg_final"),
+    end(8, "msg_final"),
+  ])
+  expect(continued.total).toMatchObject({ calls: 3, unreported: 1, total: 330 })
+})
+
 test("a provider receipt survives an unfinished tool and is replaced exactly once by settlement", () => {
   const model = {
     ...Model.Info.empty(Provider.ID.make("openai"), Model.ID.make("test")),
