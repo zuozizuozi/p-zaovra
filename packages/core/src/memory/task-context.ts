@@ -9,6 +9,7 @@ import { SystemContext } from "../system-context"
 import { MemoryStore } from "./store"
 import { MemoryPages } from "./pages"
 import { MemoryFileEvidence } from "./file-evidence"
+import { rankTask } from "./task-relevance"
 
 export const key = SystemContext.Key.make("memory/task-search")
 const Result = Schema.Struct({
@@ -34,7 +35,7 @@ function summary(text: string) {
     text
       .replace(/\s+/g, " ")
       .trim()
-      .split(/(?<=[。！？.!?])\s*/u)[0] ?? ""
+      .split(/(?<=[。！？])\s*|(?<=[.!?])\s+/u)[0] ?? ""
   const chars = Array.from(sentence)
   return chars.slice(0, 160).join("") + (chars.length > 160 ? "…" : "")
 }
@@ -68,6 +69,7 @@ const layer = Layer.effect(
             // The Session owns this persisted snapshot. Notes changing in another
             // Session must not silently change this task's admitted context.
             if (Option.isSome(cached) && cached.value.request === request.id) return cached.value
+            const rank = rankTask(request.text)
             const words = MemoryStore.terms(request.text)
             if (!words.length) return { request: request.id, results: [] }
             const projectReady = yield* store.canAutomate(scope)
@@ -77,16 +79,15 @@ const layer = Layer.effect(
               projectReady ? pages.list(scope) : Effect.succeed([]),
               pages.list(Memory.Scope.user),
             ])
-            const topics = [...userPages, ...projectPages].filter(
-              (page) =>
-                page.status === "current" &&
-                MemoryStore.relevance(page.title + " " + page.summary + " " + page.body, words) > 0,
-            )
-            const covered = new Set(topics.flatMap((page) => page.sources.map((source) => source.id)))
+            const topics = [...userPages, ...projectPages]
+              .filter((page) => page.status === "current")
+              .map((page) => ({ page, score: rank(page.title + "\n" + page.summary + "\n" + page.body) }))
+              .filter((item) => item.score > 0)
+            const covered = new Set(topics.flatMap(({ page }) => page.sources.map((source) => source.id)))
             const ranked = [
-              ...topics.map((page) => ({
+              ...topics.map(({ page, score }) => ({
                 priority: 0,
-                score: MemoryStore.relevance(page.title + " " + page.summary + " " + page.body, words),
+                score,
                 result: {
                   id: page.id,
                   title: summary(page.title),
@@ -97,9 +98,11 @@ const layer = Layer.effect(
               })),
               ...[...user, ...project]
                 .filter((note) => note.status !== "stale" && MemoryFileEvidence.usable(note) && !covered.has(note.id))
+                // Do not broaden recall for a note that has not been verified.
+                .filter((note) => note.status === "verified" || MemoryStore.relevance(note.text, words) > 0)
                 .map((note) => ({
                   priority: 1,
-                  score: MemoryStore.relevance(note.text, words),
+                  score: rank(note.text, note.status === "verified"),
                   result: {
                     id: note.id,
                     title: note.kind,

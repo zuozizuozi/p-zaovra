@@ -294,6 +294,46 @@ test("compacting the same task refreshes edited and removed search matches with 
     .finally(() => app.dispose())
 })
 
+test("natural task requests find named conventions without partial identifiers or stale and unverified expansion", async () => {
+  await using temp = await tmpdir()
+  const app = runtime(temp.path, { enabled: true, taskSearch: true })
+  await app
+    .runPromise(
+      Effect.gen(function* () {
+        const h = yield* setup
+        for (const text of [
+          "Datamart export schema is MART-42.",
+          "Datamart cleanup keeps seven snapshots.",
+          "库存结算的单价按分记录。",
+          "Run ledger.test.cjs with Node 24.13.1.",
+          "Ledger pagination uses the paid account.",
+        ])
+          yield* h.store.write({ scope: h.scope, kind: "convention", text, origin: "user", status: "verified" })
+        yield* h.store.write({
+          scope: h.scope,
+          kind: "convention",
+          text: "Datamart export guesses UNCHECKED",
+          origin: "model",
+          status: "unverified",
+        })
+        const search = Effect.fnUntraced(function* (text: string) {
+          return (yield* SystemContext.initialize(yield* h.memory.load({ id: text, text }, undefined))).baseline
+        })
+        const natural = yield* search("Please check the datamart export schema and retain the current task.")
+        expect(natural).toContain("MART-42")
+        expect(natural).not.toContain("seven snapshots")
+        expect(natural).not.toContain("UNCHECKED")
+        expect(yield* search("请先查看当前实现和现有的测试，然后修复库存结算的金额异常。")).toContain("单价按分")
+        expect(
+          yield* search("Read the existing code before starting. Investigate the failure from tests/ledger.test.cjs."),
+        ).toContain("ledger.test.cjs with Node 24.13.1")
+        for (const query of ["id", "ledger.test.cjs.bak", "How do I export a PDF?"])
+          expect(yield* search(query)).toContain("No relevant memory matches.")
+      }),
+    )
+    .finally(() => app.dispose())
+})
+
 test("task search ranks L1 and L2, labels unchecked notes, excludes other scopes and limits output", async () => {
   await using temp = await tmpdir()
   const app = runtime(temp.path, { enabled: true, taskSearch: true })
