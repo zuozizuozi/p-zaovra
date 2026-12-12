@@ -12,6 +12,7 @@ import type { EventV2 } from "../event"
 import { EventTable } from "../event/sql"
 import { SessionMessage } from "./message"
 import { SessionAttempt } from "./attempt"
+import { usageReported, usageTokens } from "./usage-tokens"
 import type { SessionSchema } from "./schema"
 import { SessionProgress } from "./progress"
 
@@ -254,6 +255,7 @@ export function track<E, R>(
     db: Database.Interface["db"]
     events: EventV2.Interface
     onStart?: () => (usage: Usage | undefined) => void
+    assistantID?: () => SessionMessage.ID | undefined
   },
 ) {
   return Stream.unwrap(
@@ -316,15 +318,25 @@ export function track<E, R>(
           }),
         ),
         Stream.ensuring(
-          Effect.suspend(() =>
-            SessionProgress.record(input.events, input.sessionID, "cache", {
+          Effect.suspend(() => {
+            const assistantMessageID = input.assistantID?.()
+            return SessionProgress.record(input.events, input.sessionID, "cache", {
               phase: "usage",
               requestID,
+              ...(assistantMessageID
+                ? {
+                    receipt: {
+                      assistantMessageID,
+                      tokens: usageTokens(reported),
+                      usageReported: usageReported(reported),
+                    },
+                  }
+                : {}),
               ...usage(reported),
               responseModel,
               systemFingerprint,
-            }).pipe(Effect.andThen(Effect.sync(() => finish?.(reported)))),
-          ),
+            }).pipe(Effect.andThen(Effect.sync(() => finish?.(reported))))
+          }),
         ),
       )
     }),

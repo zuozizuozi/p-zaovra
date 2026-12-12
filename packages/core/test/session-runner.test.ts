@@ -6846,11 +6846,26 @@ describe("SessionRunnerLLM", () => {
         input: { text: "stale" },
         provider: { executed: false },
       })
+      const tokens = { input: 70, output: 8, reasoning: 2, cache: { read: 19, write: 1 } }
+      yield* SessionProgress.record(events, sessionID, "cache", {
+        phase: "usage",
+        requestID: "closed-before-tool-returned",
+        receipt: { assistantMessageID, tokens, usageReported: true },
+      })
+      expect(yield* SessionUsageQuery.readTotal(sessionID)).toMatchObject({ total: 100, calls: 1, unreported: 0 })
       requests.length = 0
       response = []
       yield* session.resume(sessionID)
 
       expect(requests).toHaveLength(1)
+      expect((yield* SessionUsageQuery.read(sessionID)).total).toMatchObject({
+        total: 100,
+        cacheRead: 19,
+        cacheWrite: 1,
+        reasoning: 2,
+        calls: 1,
+        unreported: 0,
+      })
       expect(requests[0]?.messages.map((message) => message.role)).toEqual(["user", "assistant", "tool"])
       expect(yield* session.context(sessionID)).toMatchObject([
         { type: "user", text: "Recover interrupted tool" },

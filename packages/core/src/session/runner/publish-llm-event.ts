@@ -513,6 +513,7 @@ export const createLLMEventPublisher = (events: EventV2.Interface, input: Input)
     failUnsettledTools,
     hasActiveAssistant: () => assistantActive,
     hasAssistantStarted: () => assistantMessageID !== undefined,
+    startedAssistantID: () => assistantMessageID,
     hasProviderError: () => providerFailed,
     failureMessage: () => failureMessage,
     stepSettlement: () => stepSettlement && { ...stepSettlement, responseModel },

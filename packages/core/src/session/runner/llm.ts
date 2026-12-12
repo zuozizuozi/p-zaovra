@@ -558,7 +558,6 @@ const layer = Layer.effect(
           ? {
               ...settlement,
               assistantMessageID: yield* current.publisher.startAssistant(),
-              requestPerformed: current.requestPerformed,
             }
           : undefined
       for (const message of yield* getContext(sessionID)) {
@@ -579,6 +578,8 @@ const layer = Layer.effect(
           })
         }
         if (message.time.completed) continue
+        const receipt = current ? reported : yield* SessionAttempt.readReceipt(db, sessionID, message.id)
+        const usage = receipt?.assistantMessageID === message.id ? receipt : undefined
         yield* events.publish(SessionEvent.Step.Ended, {
           sessionID,
           timestamp: yield* DateTime.now,
@@ -590,13 +591,9 @@ const layer = Layer.effect(
           cost: 0,
           // The provider can finish before a long-running local tool. Preserve
           // its reported usage when cancellation interrupts tool settlement.
-          tokens:
-            reported && message.id === reported.assistantMessageID
-              ? reported.tokens
-              : { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-          ...(reported && message.id === reported.assistantMessageID
-            ? { usageReported: reported.usageReported, requestPerformed: reported.requestPerformed }
-            : { usageReported: false, ...(current ? { requestPerformed: current.requestPerformed } : {}) }),
+          tokens: usage?.tokens ?? { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+          usageReported: usage?.usageReported ?? false,
+          ...(current ? { requestPerformed: current.requestPerformed } : {}),
         })
       }
     })
@@ -1453,6 +1450,7 @@ const layer = Layer.effect(
               db,
               events,
               onStart: () => contextWindow.start(request, windowEpoch),
+              assistantID: publisher.startedAssistantID,
             })
       ).pipe(
         (stream) => providerProgress(stream, 180_000, model.localFirstEventTimeoutMs),

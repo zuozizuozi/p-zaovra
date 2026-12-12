@@ -90,13 +90,15 @@ export const readTotal = Effect.fn("SessionUsage.readTotal")(function* (sessionI
       aggregate_id: EventTable.aggregate_id,
       seq: EventTable.seq,
       type: EventTable.type,
-      data: sql`json_remove(${EventTable.data}, '$.text', '$.recent', '$.prompt', '$.files')`.mapWith(EventTable.data),
+      data: sql`json_remove(${EventTable.data}, '$.text', '$.recent', '$.prompt', '$.files', '$.snapshot')`.mapWith(
+        EventTable.data,
+      ),
     })
     .from(EventTable)
     .where(
       and(
         eq(EventTable.aggregate_id, sessionID),
-        or(inArray(EventTable.type, types.slice(1, 6)), SessionAttempt.trace),
+        or(inArray(EventTable.type, types.slice(0, 6)), SessionAttempt.trace),
       ),
     )
     .all()
@@ -209,11 +211,16 @@ export function requestUsage(rows: Parameters<typeof summarize>[0], model: Model
         .map((row) => [row.data.assistantMessageID, row]),
     ).values(),
   ]
+  const byAssistant = new Map<unknown, (typeof rows)[number][]>()
+  for (const row of rows) {
+    const id = SessionAttempt.receipt(row)?.assistantMessageID ?? row.data.assistantMessageID
+    if (!id) continue
+    const entries = byAssistant.get(id) ?? []
+    entries.push(row)
+    byAssistant.set(id, entries)
+  }
   const requests = starts.map((start) => {
-    const result = summarize(
-      rows.filter((row) => row.data.assistantMessageID === start.data.assistantMessageID),
-      catalogs,
-    )
+    const result = summarize(byAssistant.get(start.data.assistantMessageID) ?? [], catalogs)
     return {
       amount: result.models.reduce((sum, bucket) => sum + (bucket.estimate ?? 0), 0),
       known:
@@ -248,6 +255,24 @@ const empty = (): MutableTotals => ({
   unreported: 0,
 })
 
+function settledUsage(data: Pick<typeof SessionEvent.Step.Ended.data.Type, "tokens" | "usageReported">) {
+  const safe = (value: number) => Math.max(0, Number.isFinite(value) ? value : 0)
+  const values = {
+    input: safe(data.tokens.input),
+    output: safe(data.tokens.output),
+    reasoning: safe(data.tokens.reasoning),
+    cacheRead: safe(data.tokens.cache.read),
+    cacheWrite: safe(data.tokens.cache.write),
+  }
+  const total = Object.values(values).reduce((sum, value) => sum + value, 0)
+  return {
+    ...values,
+    total,
+    calls: 1,
+    unreported: data.usageReported === false || (data.usageReported === undefined && total === 0) ? 1 : 0,
+  }
+}
+
 export function summarize(
   rows: ReadonlyArray<{ aggregate_id: string; seq: number; type: string; data: Record<string, unknown> }>,
   catalogs: ReadonlyMap<string, readonly Model.Info[]> = new Map(),
@@ -256,10 +281,19 @@ export function summarize(
   const prompts = new Map<string, number>()
   const callRounds = new Map<string, string>()
   const settlements = new Map<string, { session: string; seq: number; tokens: SessionUsage.Totals }>()
+  const pending = new Map<string, { session: string; seq: number; tokens: SessionUsage.Totals }>()
   const ordered = rows.toSorted((a, b) => a.seq - b.seq)
   ordered.forEach((row) => {
     if (row.type === types[5]) {
       prompts.set(row.aggregate_id, row.seq)
+      return
+    }
+    if (row.type === types[6]) {
+      const receipt = SessionAttempt.receipt(row)
+      if (!receipt) return
+      const id = row.aggregate_id + ":" + receipt.assistantMessageID
+      if (starts.has(id) && !settlements.has(id))
+        pending.set(id, { session: row.aggregate_id, seq: row.seq, tokens: settledUsage(receipt) })
       return
     }
     const key = `${row.aggregate_id}:${row.data.assistantMessageID}`
@@ -278,6 +312,7 @@ export function summarize(
     }
     const previous = settlements.get(key)
     if (previous && previous.seq <= row.seq) return
+    pending.delete(key)
     if (row.type === types[2]) {
       settlements.set(key, {
         session: row.aggregate_id,
@@ -289,26 +324,10 @@ export function summarize(
     if (row.type !== types[1]) return
     const data = Schema.decodeUnknownSync(SessionEvent.Step.Ended.data)(row.data)
     if (data.requestPerformed === false) return
-    const safe = (value: number) => Math.max(0, Number.isFinite(value) ? value : 0)
-    const values = {
-      input: safe(data.tokens.input),
-      output: safe(data.tokens.output),
-      reasoning: safe(data.tokens.reasoning),
-      cacheRead: safe(data.tokens.cache.read),
-      cacheWrite: safe(data.tokens.cache.write),
-    }
-    const total = Object.values(values).reduce((sum, value) => sum + value, 0)
-    settlements.set(key, {
-      session: row.aggregate_id,
-      seq: row.seq,
-      tokens: {
-        ...values,
-        total,
-        calls: 1,
-        unreported: data.usageReported === false || (data.usageReported === undefined && total === 0) ? 1 : 0,
-      },
-    })
+    settlements.set(key, { session: row.aggregate_id, seq: row.seq, tokens: settledUsage(data) })
   })
+  // An unfinished local tool must not hide the provider's completed usage.
+  for (const [key, receipt] of pending) settlements.set(key, receipt)
   // Compaction is a real provider request too, even though it has no assistant bubble.
   rows
     .filter((row) => row.type === types[3] || row.type === types[4])

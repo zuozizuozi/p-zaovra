@@ -170,6 +170,69 @@ test("lost provider attempts are unknown before the first assistant event and se
   ).toBe(2)
 })
 
+test("a provider receipt survives an unfinished tool and is replaced exactly once by settlement", () => {
+  const model = {
+    ...Model.Info.empty(Provider.ID.make("openai"), Model.ID.make("test")),
+    cost: [{ input: 2, output: 4, cache: { read: 1, write: 3 } }],
+  }
+  const request = (owner?: string) =>
+    row("session.next.quality.progress.1", 2, {
+      category: "cache",
+      details: { phase: "attempt", requestID: "req1", owner, attempt: { phase: "start" } },
+    })
+  const receipt = (assistantMessageID: string, usageReported = true) =>
+    row("session.next.quality.progress.1", 4, {
+      category: "cache",
+      details: { phase: "usage", requestID: "req1", receipt: { assistantMessageID, usageReported, tokens } },
+    })
+  const prompt = row("session.next.prompted.1", 1)
+  const response = start(3, "msg_billed")
+  const received = receipt("msg_billed")
+  const pending = [prompt, request("old"), response, received]
+  const done = end(5, "msg_billed", { finish: "interrupted" })
+  for (const rows of [
+    [prompt, request(SessionAttempt.owner), response, received],
+    pending,
+    [...pending, received],
+    [...pending, done, done],
+  ]) {
+    const result = SessionUsageQuery.summarize(rows.toReversed())
+    expect(result.total).toMatchObject({
+      calls: 1,
+      unreported: 0,
+      total: 165,
+      cacheRead: 30,
+      cacheWrite: 10,
+      reasoning: 5,
+    })
+    expect(result.own.total).toBe(165)
+    expect(result.lastTurn?.total).toBe(165)
+    const allowance = SessionUsageQuery.requestUsage(rows, model)
+    expect(allowance.amount).toBeCloseTo(0.00036, 8)
+    expect(allowance.cacheRead).toBe(30)
+  }
+  const revised = end(6, "msg_billed", { tokens: { ...tokens, input: 105 } })
+  expect(SessionUsageQuery.summarize([...pending, revised]).total).toMatchObject({ total: 170, calls: 1 })
+  expect(SessionUsageQuery.summarize([received]).total.calls).toBe(0)
+  expect(SessionUsageQuery.summarize([response, receipt("msg_elsewhere")]).total.calls).toBe(0)
+  expect(SessionUsageQuery.summarize([response, { ...received, aggregate_id: "ses_other" }]).total.calls).toBe(0)
+  expect(
+    SessionUsageQuery.summarize([response, received, end(5, "msg_billed", { requestPerformed: false })]).total.calls,
+  ).toBe(0)
+  const incomplete = [prompt, request("old"), response, receipt("msg_billed", false)]
+  expect(SessionUsageQuery.summarize(incomplete).total).toMatchObject({ total: 165, calls: 1, unreported: 1 })
+  expect(SessionUsageQuery.requestUsage(incomplete, model)).toMatchObject({ amount: 0, cacheRead: 0, unreported: 1 })
+  const legacy = row("session.next.quality.progress.1", 4, {
+    category: "cache",
+    details: { phase: "usage", requestID: "req1" },
+  })
+  expect(SessionUsageQuery.summarize([prompt, request("old"), response, legacy]).total).toMatchObject({
+    calls: 1,
+    unreported: 1,
+    total: 0,
+  })
+})
+
 test("advancing context inputSequence during tool execution does not split a user turn", () => {
   const result = SessionUsageQuery.summarize([
     row("session.next.prompted.1", 1),
