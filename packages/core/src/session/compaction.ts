@@ -2,12 +2,13 @@ import { SessionOwnership } from "./ownership"
 export * as SessionCompaction from "./compaction"
 import { SessionCache } from "./cache"
 import { SessionContextWindow } from "./context-window"
+import { SessionRetry } from "./retry"
 
 import {
   AnthropicThinking,
   mergeProviderOptions,
   LLM,
-  LLMError,
+  type LLMError,
   LLMEvent,
   Message,
   SystemPart,
@@ -399,6 +400,7 @@ export const make = <E = never>(dependencies: Dependencies<E>) => {
       let failure: string | undefined
       let finished = false
       let toolCall = false
+      let responseStarted = false
       let retryAfter: number | undefined
       yield* SessionOwnership.check
       const summarized = yield* Effect.gen(function* () {
@@ -423,11 +425,17 @@ export const make = <E = never>(dependencies: Dependencies<E>) => {
           Stream.runForEach((event) => {
             if (LLMEvent.is.providerError(event)) {
               failure = event.message
-              retryAfter = transientSummaryFailure(event.reason, event.status, event.retryable)
-                ? ((event.reason && "retryAfterMs" in event.reason ? event.reason.retryAfterMs : undefined) ?? 0)
-                : undefined
+              retryAfter =
+                event.retryable !== false && SessionRetry.rejected(event.reason, event.status)
+                  ? ((event.reason && "retryAfterMs" in event.reason ? event.reason.retryAfterMs : undefined) ?? 0)
+                  : undefined
             }
             if (LLMEvent.is.toolCall(event) || LLMEvent.is.toolInputStart(event)) toolCall = true
+            if (
+              ((event.type === "text-delta" || event.type === "reasoning-delta") && event.text.length > 0) ||
+              ((LLMEvent.is.stepFinish(event) || LLMEvent.is.finish(event)) && event.usage)
+            )
+              responseStarted = true
             if (LLMEvent.is.textDelta(event)) chunks.push(event.text)
             if (LLMEvent.is.stepFinish(event)) {
               usage = event.usage
@@ -449,7 +457,7 @@ export const make = <E = never>(dependencies: Dependencies<E>) => {
         }),
         Effect.catchTag("LLM.Error", (error) => {
           failure = error.reason.message
-          retryAfter = transientSummaryFailure(error.reason) ? (error.retryAfterMs ?? 0) : undefined
+          retryAfter = SessionRetry.rejected(error.reason) ? (error.retryAfterMs ?? 0) : undefined
           return Effect.succeed(false)
         }),
       )
@@ -471,7 +479,8 @@ export const make = <E = never>(dependencies: Dependencies<E>) => {
           },
           usage: { providerID: input.model.provider, tokens: usageTokens(usage), reported: usageReported(usage) },
         })
-        if (toolCall || retryAfter === undefined || attempt === 2 || !dependencies.canRetry) return false
+        if (toolCall || responseStarted || retryAfter === undefined || attempt === 2 || !dependencies.canRetry)
+          return false
         if (!(yield* dependencies.canRetry(input))) return false
         const delay = Math.max(5_000 * (attempt + 1), retryAfter)
         if (!Number.isFinite(delay) || delay >= deadline - (yield* Clock.currentTimeMillis)) return false
@@ -510,14 +519,4 @@ export const make = <E = never>(dependencies: Dependencies<E>) => {
     compactIfNeeded,
     compactAfterOverflow,
   }
-}
-
-function transientSummaryFailure(reason: LLMError["reason"] | undefined, status?: number, retryable?: boolean) {
-  if (retryable === false) return false
-  if (reason)
-    return (
-      reason._tag === "RateLimit" ||
-      (reason._tag === "ProviderInternal" && [500, 502, 503, 504, 529].includes(reason.status))
-    )
-  return status === 429 || status === 503 || status === 529
 }

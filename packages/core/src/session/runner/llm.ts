@@ -679,6 +679,9 @@ const layer = Layer.effect(
         attempt: number
         started?: number
         eligible?: boolean
+        newToolResult?: boolean
+        responseStarted?: boolean
+        retryForbidden?: boolean
         step?: number
         operations: Map<
           string,
@@ -991,7 +994,8 @@ const layer = Layer.effect(
           ? undefined
           : yield* tools.materialize(agent.info?.permissions, excludedMemory, !tidyAllowed)
       const memoryNoteAllowed = yield* memoryWriting.allowed(session.id)
-      const explicitTools = !!agent.info && ("tools" in agent.info.request.body || "tool_choice" in agent.info.request.body)
+      const explicitTools =
+        !!agent.info && ("tools" in agent.info.request.body || "tool_choice" in agent.info.request.body)
       const candidates = ToolProfile.select(
         (toolMaterialization?.definitions ?? []).filter(
           (tool) =>
@@ -1434,6 +1438,7 @@ const layer = Layer.effect(
                 overflowFailure = event
                 return
               }
+              if (networkRecovery && event.retryable === false) networkRecovery.retryForbidden = true
               return yield* providerEventError(event)
             }
             yield* publish(event)
@@ -1451,7 +1456,10 @@ const layer = Layer.effect(
               const operation = hostedOperations.get(event.id)!
               const uncertain = event.type === "tool-error" || event.result.type === "error"
               yield* recordOperation(operation.id, operation.fingerprint, uncertain ? "unknown" : "settled", event.id)
-              if (!uncertain) hostedOperations.delete(event.id)
+              if (!uncertain) {
+                hostedOperations.delete(event.id)
+                if (networkRecovery) networkRecovery.newToolResult = true
+              }
             }
             if (event.type !== "tool-call" || event.providerExecuted) return
             // Streaming and approval waits may outlive the admission check for
@@ -1647,6 +1655,9 @@ const layer = Layer.effect(
                               settlement.errorMetadata,
                             )
                             const active = activeOperations.get(event.id)
+                            // A cached settlement reused during recovery is not fresh progress.
+                            if (networkRecovery && !active?.operation.settlement && !settlement.inputRejected)
+                              networkRecovery.newToolResult = true
                             if (active) {
                               // Local responses may be inspected without replay. A returned remote
                               // response does not reconcile an action whose external effects are unknown.
@@ -1785,7 +1796,12 @@ const layer = Layer.effect(
               }),
             )
           const llmFailure = failure instanceof LLMError ? failure : undefined
-          if (networkRecovery) networkRecovery.eligible = !deliveryReview && !!llmFailure
+          const responseStarted =
+            receivedText || receivedReasoning || receivedTool || !!publisher.stepSettlement()?.usageReported
+          if (networkRecovery) {
+            networkRecovery.eligible = !deliveryReview && !!llmFailure
+            networkRecovery.responseStarted = responseStarted
+          }
           if (llmFailure && !publisher.hasProviderError()) {
             const decision = SessionRetry.decide({
               error: llmFailure,
@@ -1793,6 +1809,9 @@ const layer = Layer.effect(
               cancelled: false,
               committed: publisher.hasAssistantStarted(),
               operations: "settled",
+              responseStarted,
+              retryForbidden: networkRecovery?.retryForbidden,
+              newToolResult: networkRecovery?.newToolResult || needsContinuation,
             })
             yield* withPublication(publisher.failUnsettledTools("Provider did not return a tool result", true))
             yield* withPublication(
@@ -1806,6 +1825,9 @@ const layer = Layer.effect(
                       : llmFailure.reason.message,
                 {
                   category: llmFailure.reason._tag,
+                  ...(decision.category === "request-unknown" || decision.category === "timeout"
+                    ? { requestOutcome: "unknown" }
+                    : {}),
                   ...ProviderDiagnostics.metadata(llmFailure),
                   ...("http" in llmFailure.reason && llmFailure.reason.http?.response
                     ? { statusCode: String(llmFailure.reason.http.response.status) }
@@ -1835,6 +1857,7 @@ const layer = Layer.effect(
             yield* withPublication(
               publisher.failAssistant("Provider stream failed unexpectedly before completion", {
                 category: "Internal",
+                requestOutcome: "unknown",
               }),
             )
           }
@@ -2094,9 +2117,14 @@ const layer = Layer.effect(
             if (networkRecovery) networkRecovery.eligible = !deliveryReview
             yield* withPublication(publisher.failUnsettledTools(incomplete))
             yield* withPublication(
-              publisher.failAssistant(incomplete, {
-                category: stepSettlement?.finish === "content-filter" ? "ContentPolicy" : "InvalidProviderOutput",
-              }),
+              publisher.failAssistant(
+                stepSettlement?.finish === "content-filter"
+                  ? incomplete
+                  : SessionRetry.uncertainMessage + "\n" + incomplete,
+                stepSettlement?.finish === "content-filter"
+                  ? { category: "ContentPolicy" }
+                  : { category: "InvalidProviderOutput", requestOutcome: "unknown" },
+              ),
             )
           }
           if (rollback) {
@@ -2588,6 +2616,9 @@ const layer = Layer.effect(
           attempt: 0,
           started: undefined as number | undefined,
           eligible: false,
+          newToolResult: false,
+          responseStarted: false,
+          retryForbidden: false,
           waiting: false,
           step,
           failureKey: "",
@@ -2635,6 +2666,9 @@ const layer = Layer.effect(
         const turn = Effect.gen(function* () {
           while (true) {
             recovery.eligible = false
+            recovery.newToolResult = false
+            recovery.responseStarted = false
+            recovery.retryForbidden = false
             const result = yield* runTurnAttempt(
               sessionID,
               recovery.attempt ? "steer" : promotion,
@@ -2696,6 +2730,9 @@ const layer = Layer.effect(
               cancelled: false,
               committed: !!last?.content.length,
               operations: unknown ? "unknown" : "settled",
+              newToolResult: recovery.newToolResult,
+              responseStarted: recovery.responseStarted,
+              retryForbidden: recovery.retryForbidden,
               remainingMs: bound === undefined ? undefined : bound - now,
             })
             if (decision.action === "stop") {

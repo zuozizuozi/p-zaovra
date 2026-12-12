@@ -1888,11 +1888,11 @@ describe("S2 fixed recovery matrix", () => {
     new LLMError({
       module: "fixed",
       method: "http",
-      reason: new ProviderInternalReason({ message: "stable internal failure", status: 500 }),
+      reason: new ProviderInternalReason({ message: "stable internal failure", status: 503 }),
     }),
     undefined,
   ])
-    it.effect(`S2 bounds repeated ${failure ? "5xx" : "finish=error"} failures`, () =>
+    it.effect(`S2 ${failure ? "bounds repeated server rejections" : "never replays a metered error finish"}`, () =>
       Effect.gen(function* () {
         yield* setup
         const session = yield* SessionV2.Service
@@ -1907,15 +1907,53 @@ describe("S2 fixed recovery matrix", () => {
           }),
         ]
         const fiber = yield* session.resume(sessionID).pipe(Effect.exit, Effect.forkChild)
-        for (let attempt = 1; attempt <= 3; attempt++) {
+        for (let attempt = 1; failure && attempt <= 3; attempt++) {
           yield* awaitRetry(attempt)
           yield* adjust([5000, 10000, 20000][attempt - 1])
         }
         expect((yield* Fiber.join(fiber))._tag).toBe("Failure")
-        expect(requests).toHaveLength(4)
+        expect(requests).toHaveLength(failure ? 4 : 1)
         yield* adjust("30 minutes")
-        expect(requests).toHaveLength(4)
-        if (!failure) expect((yield* SessionUsageQuery.read(sessionID)).total.total).toBe(16)
+        expect(requests).toHaveLength(failure ? 4 : 1)
+        if (!failure) expect((yield* SessionUsageQuery.read(sessionID)).total.total).toBe(4)
+      }),
+    )
+
+  for (const scenario of ["partial", "refused", "metered"] as const)
+    it.effect("S2 does not replay an overloaded stream after " + scenario, () =>
+      Effect.gen(function* () {
+        yield* setup
+        const session = yield* SessionV2.Service
+        yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "One delivery" }), resume: false })
+        response = [
+          LLMEvent.stepStart({ index: 0 }),
+          ...(scenario === "partial"
+            ? [LLMEvent.textStart({ id: "partial" }), LLMEvent.textDelta({ id: "partial", text: "Already billed" })]
+            : []),
+          ...(scenario === "metered"
+            ? [
+                LLMEvent.stepFinish({
+                  index: 0,
+                  reason: "error",
+                  usage: { inputTokens: 3, outputTokens: 1, nonCachedInputTokens: 3 },
+                }),
+              ]
+            : []),
+          LLMEvent.providerError({
+            message: "Unavailable",
+            status: 503,
+            retryable: scenario !== "refused",
+            reason: new ProviderInternalReason({ status: 503, message: "Unavailable" }),
+          }),
+        ]
+        const run = yield* session.resume(sessionID).pipe(Effect.exit, Effect.forkChild)
+        yield* adjust("30 minutes")
+        expect((yield* Fiber.join(run))._tag).toBe("Failure")
+        expect(requests).toHaveLength(1)
+        const last = (yield* session.context(sessionID)).at(-1)
+        if (last?.type !== "assistant") throw new Error("missing assistant")
+        if (scenario === "refused") expect(last.error?.message).toContain("不要重试")
+        else expect(last.error?.metadata?.requestOutcome).toBe("unknown")
       }),
     )
 
@@ -1953,7 +1991,10 @@ describe("S2 fixed recovery matrix", () => {
         new LLMError({
           module: "fixed",
           method: "connect",
-          reason: new TransportReason({ message: "reset", diagnostics: { phase: "request", causeCode: "ECONNRESET" } }),
+          reason: new TransportReason({
+            message: "refused",
+            diagnostics: { phase: "request", causeCode: "ECONNREFUSED" },
+          }),
         }),
         fragmentFixture("text", "s2-steered", ["Done."]).completeEvents,
         fragmentFixture("text", "s2-queued", ["Queued done."]).completeEvents,
@@ -2371,22 +2412,21 @@ describe("S2 fixed recovery matrix", () => {
     30000,
   )
 
-  it.effect("S2 stops identical unknown errors after three probes", () =>
+  it.effect("S2 keeps a request with unknown delivery pending explicit user intent", () =>
     Effect.gen(function* () {
       yield* setup
       const session = yield* SessionV2.Service
       yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Unknown provider" }), resume: false })
       streamFailure = providerUnavailable()
-      const fiber = yield* session.resume(sessionID).pipe(Effect.exit, Effect.forkChild)
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        yield* awaitRetry(attempt)
-        yield* adjust([5000, 10000, 20000][attempt - 1])
-      }
-      expect((yield* Fiber.join(fiber))._tag).toBe("Failure")
-      expect(requests).toHaveLength(4)
+      expect((yield* session.resume(sessionID).pipe(Effect.exit))._tag).toBe("Failure")
       yield* adjust("30 minutes")
-      expect(requests).toHaveLength(4)
-      expect(JSON.stringify(yield* session.context(sessionID))).toContain("等待环境或请求修正")
+      expect(requests).toHaveLength(1)
+      expect(JSON.stringify(yield* session.context(sessionID))).toContain("可能已计费")
+      expect((yield* SessionUsageQuery.read(sessionID)).total.unreported).toBe(1)
+      streamFailure = undefined
+      response = fragmentFixture("text", "manual-resume", ["Done."]).completeEvents
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(2)
     }),
   )
 
@@ -3042,13 +3082,9 @@ const verifyEphemeralDeltas = (kind: FragmentKind) =>
     response = fixture.completeEvents
 
     const run = yield* session.resume(sessionID).pipe(Effect.exit, Effect.forkChild)
-    if (kind === "tool input")
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        yield* awaitRetry(attempt)
-        yield* adjust([5000, 10000, 20000][attempt - 1])
-      }
     const exit = yield* Fiber.join(run)
     expect(Exit.isFailure(exit)).toBe(kind === "tool input")
+    expect(requests).toHaveLength(1)
 
     const { db } = yield* Database.Service
     const deltas = yield* db
@@ -3739,10 +3775,11 @@ describe("SessionRunnerLLM", () => {
           input: Schema.Struct({}),
           inputJsonSchema: { type: "object", anyOf: [{ $ref: "#/$defs/Missing" }] },
           output: Schema.Struct({}),
-          execute: () => Effect.sync(() => {
-            calls.push("incompatible")
-            return {}
-          }),
+          execute: () =>
+            Effect.sync(() => {
+              calls.push("incompatible")
+              return {}
+            }),
         }),
       })
       yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Echo a short message" }), resume: false })
@@ -5085,6 +5122,13 @@ describe("SessionRunnerLLM", () => {
 
   for (const failure of [
     LLMEvent.providerError({ message: "explicit no retry", status: 503, retryable: false }),
+    ...[500, 502, 504].map((status) =>
+      LLMEvent.providerError({
+        message: "uncertain delivery " + status,
+        status,
+        reason: new ProviderInternalReason({ status, message: "upstream status unknown" }),
+      }),
+    ),
     LLMEvent.providerError({ message: "authentication", status: 401, retryable: true }),
     LLMEvent.providerError({ message: "quota", status: 429, reason: new QuotaExceededReason({ message: "quota" }) }),
     LLMEvent.providerError({
@@ -5104,6 +5148,25 @@ describe("SessionRunnerLLM", () => {
         expect(requests).toHaveLength(2)
       }),
     )
+
+  it.effect("751 a partial summary cannot be replayed by a later overload event", () =>
+    Effect.gen(function* () {
+      const session = yield* setupOverflowRecovery
+      responses = [
+        [LLMEvent.providerError({ message: "prompt too long", classification: "context-overflow" })],
+        [
+          LLMEvent.textStart({ id: "summary" }),
+          LLMEvent.textDelta({ id: "summary", text: "partial summary" }),
+          LLMEvent.providerError({ message: "temporary", status: 503 }),
+        ],
+      ]
+      const run = yield* session.resume(sessionID).pipe(Effect.exit, Effect.forkChild)
+      yield* adjust("30 minutes")
+      expect((yield* Fiber.join(run))._tag).toBe("Failure")
+      expect(requests).toHaveLength(2)
+      expect((yield* session.context(sessionID)).some((message) => message.type === "compaction")).toBe(false)
+    }),
+  )
 
   it.effect("751 summary cancellation during backoff dispatches no retry", () =>
     Effect.gen(function* () {
@@ -8697,7 +8760,6 @@ describe("SessionRunnerLLM", () => {
             const session = yield* SessionV2.Service
             const events = yield* EventV2.Service
             const started = yield* Deferred.make<void>()
-            const recovering = yield* Deferred.make<void>()
             const released: number[] = []
             let retries = 0
             yield* session.prompt({
@@ -8756,20 +8818,9 @@ describe("SessionRunnerLLM", () => {
                   })
                 : Effect.void,
             )
-            yield* events.listen((event) =>
-              event.type === SessionEvent.Retried.type &&
-              (event.data as { error?: { metadata?: Record<string, string> } }).error?.metadata?.phase === "recovery"
-                ? Deferred.succeed(recovering, undefined)
-                : Effect.void,
-            )
             const run = yield* session.resume(sessionID).pipe(Effect.exit, Effect.forkChild)
             yield* Deferred.await(started)
             if (mode === "silent") yield* adjust("180 seconds")
-            if (mode === "disconnect") {
-              response = fragmentFixture("text", "707-network-recovered", ["Recovered."]).completeEvents
-              yield* Deferred.await(recovering)
-              yield* adjust("5 seconds")
-            }
             if (mode === "stop") yield* session.interrupt(sessionID)
             if (mode === "tool-stop") {
               yield* Deferred.await(toolExecutionsStarted)
@@ -8778,21 +8829,27 @@ describe("SessionRunnerLLM", () => {
               yield* session.interrupt(sessionID)
             }
             const result = yield* Fiber.join(run)
-            expect(requests).toHaveLength(mode === "disconnect" ? turn + 1 : turn)
+            expect(requests).toHaveLength(turn)
             expect(released).toEqual([turn])
             expect(executions).toEqual(mode === "tool-stop" ? ["once"] : [])
             expect(activeToolExecutions).toBe(0)
-            expect(Exit.isSuccess(result)).toBe(mode === "complete" || mode === "disconnect")
+            expect(Exit.isSuccess(result)).toBe(mode === "complete")
             expect((yield* session.outcome(sessionID)).state).not.toBe("running")
             const execution = yield* SessionExecution.Service
             expect((yield* execution.active).has(sessionID)).toBe(false)
-            if (mode === "disconnect")
+            if (mode === "disconnect") {
               expect(
                 (yield* session.context(sessionID)).some(
                   (message) =>
                     message.type === "assistant" && message.error?.message.includes("707 disconnected after output"),
                 ),
               ).toBe(true)
+              yield* adjust("30 minutes")
+              expect(requests).toHaveLength(turn)
+              response = fragmentFixture("text", "707-network-recovered", ["Recovered."]).completeEvents
+              yield* session.resume(sessionID)
+              expect(requests).toHaveLength(turn + 1)
+            }
           }),
       )
     }
@@ -9332,13 +9389,8 @@ describe("SessionRunnerLLM", () => {
           LLMEvent.finish({ reason }),
         ]
         const run = yield* session.resume(sessionID).pipe(Effect.exit, Effect.forkChild)
-        if (reason === "error" || reason === "unknown")
-          for (let attempt = 1; attempt <= 3; attempt++) {
-            yield* awaitRetry(attempt)
-            yield* adjust([5000, 10000, 20000][attempt - 1])
-          }
         expect(Exit.isFailure(yield* Fiber.join(run))).toBe(true)
-        expect(requests).toHaveLength(reason === "content-filter" ? 1 : 4)
+        expect(requests).toHaveLength(1)
       }),
     )
   }
@@ -9359,14 +9411,9 @@ describe("SessionRunnerLLM", () => {
           LLMEvent.finish({ reason }),
         ]
         const run = yield* session.resume(sessionID).pipe(Effect.exit, Effect.forkChild)
-        if (reason === "error" || reason === "unknown")
-          for (let attempt = 1; attempt <= 3; attempt++) {
-            yield* awaitRetry(attempt)
-            yield* adjust([5000, 10000, 20000][attempt - 1])
-          }
         const exit = yield* Fiber.join(run)
         expect(Exit.isFailure(exit)).toBe(reason !== "length")
-        expect(requests).toHaveLength(reason === "length" ? 2 : reason === "content-filter" ? 1 : 4)
+        expect(requests).toHaveLength(reason === "length" ? 2 : 1)
         expect((yield* session.context(sessionID)).findLast((message) => message.type === "assistant")).toMatchObject({
           type: "assistant",
           finish: reason === "length" ? "stopped" : "error",
@@ -9390,15 +9437,11 @@ describe("SessionRunnerLLM", () => {
         LLMEvent.textDelta({ id: "partial", text: "Partial result" }),
       ]
       const run = yield* session.resume(sessionID).pipe(Effect.exit, Effect.forkChild)
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        yield* awaitRetry(attempt)
-        yield* adjust([5000, 10000, 20000][attempt - 1])
-      }
       expect((yield* Fiber.join(run))._tag).toBe("Failure")
-      expect(requests).toHaveLength(4)
+      expect(requests).toHaveLength(1)
       expect((yield* session.context(sessionID)).findLast((message) => message.type === "assistant")).toMatchObject({
         finish: "error",
-        error: { message: "Provider stream ended without completing the turn" },
+        error: { message: expect.stringContaining("Provider stream ended without completing the turn") },
         content: [{ type: "text", text: "Partial result" }],
       })
     }),

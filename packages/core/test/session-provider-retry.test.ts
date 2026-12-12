@@ -1,10 +1,50 @@
 import { expect } from "bun:test"
+import { LLMError, TransportReason } from "@zaovra-ai/llm"
 import { RequestExecutor } from "@zaovra-ai/llm/route"
 import { SessionRetry } from "@zaovra-ai/core/session/retry"
 import { Effect, Layer } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/unstable/http"
 import throttle from "../../llm/test/fixture/cerebras-throttle.json"
 import { it } from "./lib/effect"
+
+for (const [kind, phase, causeCode, safe] of [
+  ["TransportError", "request", "ECONNREFUSED", true],
+  ["TransportError", "request", "ENOTFOUND", true],
+  ["TransportError", "request", "UND_ERR_CONNECT_TIMEOUT", true],
+  ["TransportError", "request", "UND_ERR_SOCKET", false],
+  ["TransportError", "request", "ECONNRESET", false],
+  ["TransportError", "request", "EPIPE", false],
+  ["TransportError", "request", undefined, false],
+  ["Timeout", "request", undefined, false],
+  ["StreamReadError", "stream", "ECONNRESET", false],
+  ["StreamReadError", "stream", "ECONNREFUSED", false],
+  ["StreamIdle", "stream", undefined, false],
+  ["FirstEventTimeout", "stream", undefined, false],
+] as const)
+  it.effect("physical request replay policy " + kind + "/" + (causeCode ?? "unknown"), () =>
+    Effect.sync(() => {
+      const error = new LLMError({
+        module: "transport",
+        method: "request",
+        reason: new TransportReason({ message: "offline", kind, diagnostics: { phase, causeCode } }),
+      })
+      const input = { error, attempt: 0, cancelled: false, committed: false, operations: "settled" as const }
+      expect(SessionRetry.decide(input)).toMatchObject(
+        safe ? { action: "retry", delayMs: 5000 } : { action: "stop", category: "request-unknown" },
+      )
+      expect(SessionRetry.decide({ ...input, newToolResult: true, operations: "unknown" }).action).toBe("stop")
+    }),
+  )
+
+for (const status of [500, 502, 504])
+  it.effect("a gateway error cannot confirm upstream delivery " + status, () =>
+    Effect.gen(function* () {
+      const error = yield* providerError({ error: { message: "gateway timeout" } }, status)
+      expect(
+        SessionRetry.decide({ error, attempt: 0, committed: false, operations: "settled", cancelled: false }),
+      ).toMatchObject({ action: "stop", category: "request-unknown" })
+    }),
+  )
 
 // Official captured response: anomalyco/opencode@618b89066773e707601577230ba7211605c8b569.
 it.effect("84-R1 keeps captured Cerebras throughput throttles retryable through the real executor", () =>
@@ -27,6 +67,14 @@ it.effect("84-R1 keeps captured Cerebras throughput throttles retryable through 
       committed: true,
     })
     expect(SessionRetry.decide({ ...input, cancelled: true })).toMatchObject({ action: "stop", category: "cancelled" })
+    expect(SessionRetry.decide({ ...input, retryForbidden: true })).toMatchObject({
+      action: "stop",
+      category: "no-retry",
+    })
+    expect(SessionRetry.decide({ ...input, responseStarted: true })).toMatchObject({
+      action: "stop",
+      category: "request-unknown",
+    })
     expect(SessionRetry.decide({ ...input, operations: "unknown" })).toMatchObject({
       action: "stop",
       category: "operation",

@@ -5,18 +5,30 @@ import { LLMError } from "@zaovra-ai/llm"
 export const invalidRequestMessage =
   "服务无法处理这次请求。可新建对话或切换模型后继续；若仍失败，请通过“反馈这个问题”提交错误信息。"
 
+export const uncertainMessage = "无法确认模型请求是否完成，可能已计费。已停止自动重发，请核对结果后再决定是否继续。"
+
 export type Input = {
   error: LLMError
   attempt: number
   repeated?: number
   committed: boolean
   operations: "settled" | "unknown"
+  responseStarted?: boolean
+  retryForbidden?: boolean
+  /** This attempt durably added a tool result, so the next turn can consume it instead of replaying the prompt. */
+  newToolResult?: boolean
   remainingMs?: number
   cancelled: boolean
 }
 
 /** Automatic retries of a transient failure in a session with no wall-clock budget: about five minutes. */
 export const interactiveAttempts = 8
+
+/** A gateway timeout or generic server error does not establish whether upstream work ran. */
+export function rejected(reason: LLMError["reason"] | undefined, status?: number) {
+  if (!reason) return status === 429 || status === 503 || status === 529
+  return reason._tag === "RateLimit" || (reason._tag === "ProviderInternal" && [503, 529].includes(reason.status))
+}
 
 /** Recovery is session-owned; a timeout alone is not evidence of a transient connection failure. */
 export function decide(input: Input) {
@@ -34,7 +46,7 @@ export function decide(input: Input) {
     return {
       action: "stop" as const,
       category: "timeout",
-      message: "模型长时间没有返回数据，已停止请求。请检查服务状态后重新发送。",
+      message: "模型长时间没有返回数据。" + uncertainMessage,
     }
   const permanent: Record<string, string> = {
     QuotaExceeded: "额度或余额不足，请检查套餐或切换提供商后继续。",
@@ -44,14 +56,22 @@ export function decide(input: Input) {
     ContentPolicy: "内容被提供商过滤，请调整请求后继续。",
   }
   if (permanent[reason._tag]) return { action: "stop" as const, category: reason._tag, message: permanent[reason._tag] }
-  const network =
+  // A reset before response headers can still mean the entire POST reached the
+  // provider. Only failures known to precede delivery are safe to replay.
+  const notConnected =
     reason._tag === "Transport" &&
-    (reason.kind === "StreamReadError" ||
-      ["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ECONNRESET", "EPIPE", "ENETUNREACH", "EHOSTUNREACH"].includes(
-        reason.diagnostics?.causeCode ?? "",
-      ))
-  const transient = network || reason._tag === "RateLimit" || reason._tag === "ProviderInternal"
-  if ((!transient && input.attempt >= 3) || (reason._tag === "ProviderInternal" && (input.repeated ?? 0) >= 3))
+    reason.diagnostics?.phase === "request" &&
+    (reason.kind === "TransportError" || reason.kind === undefined) &&
+    ["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT"].includes(
+      reason.diagnostics.causeCode ?? "",
+    )
+  const continuation =
+    input.newToolResult && (notConnected || (reason._tag === "Transport" && reason.kind === "StreamReadError"))
+  if (!continuation && (input.responseStarted || (!notConnected && !rejected(reason))))
+    return { action: "stop" as const, category: "request-unknown", message: uncertainMessage }
+  if (input.retryForbidden)
+    return { action: "stop" as const, category: "no-retry", message: "模型服务已明确要求不要重试，本次执行已停止。" }
+  if (reason._tag === "ProviderInternal" && (input.repeated ?? 0) >= 3)
     return {
       action: "stop" as const,
       category: "environment",
