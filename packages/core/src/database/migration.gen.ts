@@ -72,5 +72,6 @@ export const migrations = (
     import("./migration/20261119152350_memory-tidy-resume"),
     import("./migration/20261119153927_memory-extracted-digest"),
     import("./migration/20261119162225_memory-tidy-count"),
+    import("./migration/20261212194000_memory-deleted-extractions"),
   ])
 ).map((module) => module.default) satisfies DatabaseMigration.Migration[]

@@ -7,6 +7,7 @@ import { Memory } from "@zaovra-ai/schema/memory"
 import { Config } from "../src/config"
 import { BackgroundJob } from "../src/background-job"
 import { Database } from "../src/database/database"
+import deletedExtractions from "../src/database/migration/20261212194000_memory-deleted-extractions"
 import { AppNodeBuilder } from "../src/effect/app-node-builder"
 import { LayerNode } from "../src/effect/layer-node"
 import { EventV2 } from "../src/event"
@@ -178,7 +179,7 @@ test("confirmed tidy extracts a source-bound unchecked note; retries, user edits
     }),
   ))
 
-for (const legacy of [false, true])
+for (const legacy of [false, "deleted after upgrade", "deleted before upgrade"] as const)
   test(`deleting an extracted note blocks a rewritten note from a copied historical passage (legacy: ${legacy})`, () =>
     withExtraction((h) =>
       Effect.gen(function* () {
@@ -204,7 +205,7 @@ for (const legacy of [false, true])
             })).output!.structured as Output
           })
         const first = yield* save(0, "Run tests locally.")
-        if (legacy)
+        if (legacy === "deleted after upgrade")
           yield* h.database.db
             .update(MemoryNoteTable)
             .set({ extracted_digest: null })
@@ -212,6 +213,15 @@ for (const legacy of [false, true])
             .run()
         yield* h.store.edit(first.note!.id, { text: "Keep the fixture local." })
         yield* h.store.remove(first.note!.id)
+        if (legacy === "deleted before upgrade") {
+          yield* h.database.db
+            .update(MemoryNoteTable)
+            .set({ extracted_digest: null })
+            .where(eq(MemoryNoteTable.id, first.note!.id))
+            .run()
+          yield* h.database.db.transaction((tx) => deletedExtractions.up(tx))
+          expect((yield* save(0, "Rewriting an erased exact source.")).kept).toBe(false)
+        }
         expect((yield* save(1, "The test suite uses an isolated local setup.")).kept).toBe(false)
         expect((yield* save(2, "Billing uses a dedicated account.")).kept).toBe(true)
         expect(yield* h.store.list(h.project)).toHaveLength(1)

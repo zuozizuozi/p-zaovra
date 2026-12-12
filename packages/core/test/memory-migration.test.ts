@@ -5,6 +5,8 @@ import { DatabaseMigration } from "@zaovra-ai/core/database/migration"
 import memoryMigration from "@zaovra-ai/core/database/migration/20261113202309_agent-memory"
 import fileMigration from "@zaovra-ai/core/database/migration/20261115184829_memory-file-links"
 import digestMigration from "@zaovra-ai/core/database/migration/20261119153927_memory-extracted-digest"
+import deletedExtractions from "@zaovra-ai/core/database/migration/20261212194000_memory-deleted-extractions"
+import { Hash } from "../src/util/hash"
 import { Effect } from "effect"
 import { sql } from "drizzle-orm"
 
@@ -56,6 +58,76 @@ describe("agent memory migration", () => {
         yield* db.run(sql`DROP INDEX memory_note_scope_key_idx`)
         yield* DatabaseMigration.applyOnly(db, [memoryMigration])
         expect(yield* db.get(sql`SELECT count(*) AS count FROM memory_note`)).toEqual({ count: 0 })
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:", disableWAL: true })), Effect.scoped),
+    )
+  })
+
+  test("upgrades old erasures once without restoring text, old provenance, or guesses about missing sources", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const db = yield* EffectDrizzleSqlite.makeWithDefaults()
+        yield* DatabaseMigration.applyOnly(db, [memoryMigration, fileMigration])
+        yield* db.run(sql`CREATE TABLE session_message (
+          id TEXT PRIMARY KEY, session_id TEXT NOT NULL, seq INTEGER NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL
+        )`)
+        // Force the second page of metadata. Only the exact source can supply a digest.
+        yield* db.run(sql`WITH RECURSIVE numbers(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM numbers WHERE i<515)
+          INSERT INTO session_message SELECT 'a'||i, 'session', i, 'user', '{}' FROM numbers`)
+        const assistant = JSON.stringify({
+          content: [
+            { type: "text", text: "保留规则" },
+            { type: "tool", text: "never hash me" },
+            { type: "text", text: "A" },
+          ],
+        })
+        yield* db.run(sql`INSERT INTO session_message VALUES
+          ('m1','session',600,'assistant',${assistant}),
+          ('m2','session',601,'user','{"text":"Original user statement"}'),
+          ('m3','session',602,'user','invalid JSON'),
+          ('m4','session',603,'system','{"text":"Host context"}'),
+          ('m5','session',604,'assistant','{"content":[{"type":"text","text":{"toString":null}}]}')`)
+        for (const [name, scope, session, message, seq, deleted] of [
+          ["assistant", "project", "session", "m1", 600, 1],
+          ["user", "user", "session", "m2", 601, 1],
+          ["shared", "project", "session", "m2", 601, 1],
+          ["gone", "project", "session", "missing", 600, 1],
+          ["other-session", "project", "different", "m2", 601, 1],
+          ["wrong-seq", "project", "session", "m1", 601, 1],
+          ["invalid", "project", "session", "m3", 602, 1],
+          ["hidden", "project", "session", "m4", 603, 1],
+          ["invalid-text", "user", "session", "m5", 604, 1],
+          ["live", "another", "session", "m1", 600, null],
+        ] as const) {
+          const key = "extracted:" + Hash.sha256(JSON.stringify([session, message, seq]))
+          yield* db.run(sql`INSERT INTO memory_note
+            (id, scope, key, kind, text, origin, status, time_observed, time_created, time_updated, time_deleted)
+            VALUES (${name}, ${scope}, ${key}, 'decision', ${deleted ? "" : "Keep this note"}, 'consolidation', 'unverified', 1, 1, 1, ${deleted})`)
+        }
+        yield* DatabaseMigration.applyOnly(db, [digestMigration, deletedExtractions])
+        const inspect = () =>
+          db.all<{ id: string; extracted_digest: string | null }>(sql`
+          SELECT id, extracted_digest FROM memory_note ORDER BY id`)
+        const first = yield* inspect()
+        expect(Object.fromEntries(first.map((row) => [row.id, row.extracted_digest]))).toEqual({
+          assistant: Hash.sha256("保留规则\nA"),
+          user: Hash.sha256("Original user statement"),
+          shared: Hash.sha256("Original user statement"),
+          gone: null,
+          "other-session": null,
+          "wrong-seq": null,
+          invalid: null,
+          hidden: null,
+          "invalid-text": null,
+          live: null,
+        })
+        expect(
+          yield* db.get(sql`SELECT count(*) AS n FROM memory_note
+          WHERE time_deleted = 1 AND text = '' AND verification IS NULL AND session_id IS NULL AND seq IS NULL`),
+        ).toEqual({ n: 9 })
+        expect(yield* db.get(sql`SELECT text FROM memory_note WHERE id='live'`)).toEqual({ text: "Keep this note" })
+        yield* db.run(sql`DELETE FROM session_message`)
+        yield* DatabaseMigration.applyOnly(db, [digestMigration, deletedExtractions])
+        expect(yield* inspect()).toEqual(first)
       }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:", disableWAL: true })), Effect.scoped),
     )
   })

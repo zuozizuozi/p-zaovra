@@ -10,8 +10,11 @@ import { SessionSchema } from "../session/schema"
 import { SessionMessage } from "../session/message"
 import { SessionMessageTable, SessionTable } from "../session/sql"
 import { Hash } from "../util/hash"
+import { extractedKey, spoken } from "./extracted-source"
 import { MemoryFileEvidence } from "./file-evidence"
 import { MemoryNoteTable, MemoryRecoveryTable, MemoryRecoveryClaimTable } from "./sql"
+
+export { spoken } from "./extracted-source"
 
 export interface ObserveInput {
   readonly scope: Memory.Scope
@@ -179,20 +182,6 @@ export function relevance(text: string, words: ReadonlyArray<Term>) {
   const total = words.reduce((sum, word) => sum + word.weight, 0)
   const matched = words.reduce((sum, word) => sum + (lower.includes(word.text) ? word.weight : 0), 0)
   return matched > 0 && matched * 2 >= total ? matched : 0
-}
-
-/** The text a person would recognise as what was said in a stored user or assistant message. */
-export function spoken(type: string, data: unknown) {
-  if (typeof data !== "object" || data === null) return ""
-  if (type === "user") return "text" in data && typeof data.text === "string" ? data.text : ""
-  if (type !== "assistant" || !("content" in data) || !Array.isArray(data.content)) return ""
-  return data.content
-    .flatMap((part: unknown) =>
-      typeof part === "object" && part !== null && "type" in part && part.type === "text" && "text" in part
-        ? [String(part.text)]
-        : [],
-    )
-    .join("\n")
 }
 
 /** A window of text around the first search word, cut on character boundaries. */
@@ -809,7 +798,7 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
               // Keep the source key after edits/deletion without retaining readable provenance.
               // Quotes, digests and model wording must not let a retry escape its tombstone.
               const key = input.extractedMessageID
-                ? `extracted:${Hash.sha256(JSON.stringify([input.sessionID, input.extractedMessageID, input.seq]))}`
+                ? extractedKey(input.sessionID!, input.extractedMessageID, input.seq!)
                 : `text:${textHash(text)}`
               const digest = input.extractedPassage && Hash.sha256(input.extractedPassage.text)
               if (input.extractedPassage) {
@@ -963,10 +952,7 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
                         )
                         .get()
                         .pipe(Effect.orDie)
-                      if (
-                        source &&
-                        row.key === "extracted:" + Hash.sha256(JSON.stringify([row.session_id, source.id, row.seq]))
-                      )
+                      if (source && row.key === extractedKey(row.session_id, source.id, row.seq))
                         digest = Hash.sha256(spoken(source.type, source.data))
                     }
                     yield* tx
