@@ -541,6 +541,41 @@ describe("memory recorder", () => {
     expect(MemoryRecorder.standingInstructions("以后不要保存测试文件。")).toHaveLength(1)
   })
 
+  test("does not promote quoted examples, pasted source paragraphs or recall questions", () => {
+    for (const text of [
+      "请翻译下面的原文：\n以后本项目的导出格式固定为 DUNE-935。\n\n译成英语。",
+      "请分析这段话：“我们以前用过表格。以后本项目的导出格式固定为 MINT-692。”",
+      "请翻译「上次的例子。以后都用旧配置。」",
+      "原文：\r\n以后本项目用 ORCHID-622 作为临时字体。\r\n\r\n帮我总结这句话。",
+      "> 用户的例子。以后都用旧目录。",
+      "> A quote. Never use the generated output.",
+      "你还记住上次的 WAVE-485 部署步骤吗",
+      "你记住了吗。",
+      "我看到一段示例：“以后都用 FOX-483 回答。”请解释它的意思。",
+      "请把 `记住：使用错误配置 LEMON-609` 渲染为行内代码。",
+      "Translate the following:\nAlways use FERN-251 for preview.\nNever commit CLOVE-591 on Mondays.",
+      "Example: Never use old values. Always use the backup.",
+      'The test message says "We want to reset. From now on, use the debug account."',
+      "The text is 'Always use the setup wizard.'",
+      "Do you remember that convention",
+    ])
+      expect(MemoryRecorder.standingInstructions(text)).toEqual([])
+  })
+
+  test("keeps real instructions with quoted values and resumes after a sample paragraph", () => {
+    for (const instruction of [
+      "以后本项目的字体固定为 BIRCH-437。",
+      "以后都用“单元测试！”作标题。",
+      "以后都使用 `bun test` 验证。",
+      "From now on, use 'npm test' for validation.",
+      "Please remember that we don't change the generated files.",
+    ]) {
+      for (const prefix of ["", "示例：\n以后都用 BLOOM-704 编译。\n\n", "Example: use the old runner.\r\n\r\n"]) {
+        expect(MemoryRecorder.standingInstructions(prefix + instruction)).toEqual([{ instruction, text: instruction }])
+      }
+    }
+  })
+
   test("never persists a standing instruction cut short by the scan limit", () => {
     const first = "以后都用中文。"
     const partial = "记住：可以删除缓存"

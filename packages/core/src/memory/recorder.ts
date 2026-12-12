@@ -78,12 +78,28 @@ const reference =
 const example =
   /^(?:>|[“「『"']|(?:请)?(?:翻译|转述|分析|解释|引用)|(?:示例|例子|原文|举例|example|quote)\s*[:：]|translate\b)/i
 
+// A quoted "from now on" is not a user preference. Keep the original offsets
+// and line breaks so an actual instruction can still include a quoted value.
+const quotation =
+  /“[^”]*”|「[^」]*」|『[^』]*』|‘[^’]*’|"(?:\\.|[^"\\\n])*"|(?<![\p{L}\p{N}])'[^'\n]+'(?![\p{L}\p{N}])|(\x60+)[^\x60\n]+\1/gu
+const sourceParagraph =
+  /^[ \t]*(?:(?:请)?(?:翻译|转述|分析|解释|引用)[^。！？!?\r\n:：]{0,40}|原文|举例|示例|例子|example|quote|(?:please )?translate\b[^.\r\n:]{0,48})[ \t]*[:：][^\r\n]*(?:\r?\n(?![ \t]*\r?\n)[^\r\n]*)*/gim
+const recall = /^(?:(?:请问[，, ]*)?你.*记住.*(?:吗|么|没有|了没)[。！!…]?|(?:do|did|can) you (?:still )?remember\b)/i
+
+function mask(value: string) {
+  return value.replace(/[^\r\n]/g, "\uFFFC")
+}
+
 /** Keep the instruction's identity when retaining its adjacent, explicit reason. */
 export function standingInstructions(text: string) {
   if (MemoryRetention.excludesPrompt(text)) return []
   const input = text.slice(0, 4000)
   const fences = SessionRequest.fencedRanges(input)
-  const sentences = Array.from(input.matchAll(/[\s\S]+?(?:[。！？!?\n]|(?<=\.)\s+|$)/g))
+  const cues = input
+    .replace(sourceParagraph, mask)
+    .replace(/^[ \t]*>[^\r\n]*/gm, mask)
+    .replace(quotation, mask)
+  const sentences = Array.from(cues.matchAll(/[\s\S]+?(?:[。！？!?\n]|(?<=\.)\s+|$)/g))
   return sentences
     .flatMap((sentence, index) => {
       // A clipped qualifier can reverse the meaning of a durable instruction.
@@ -94,11 +110,12 @@ export function standingInstructions(text: string) {
         !(input.endsWith(".") && /\s/.test(text[input.length]))
       )
         return []
-      const instruction = sentence[0].trim()
+      const instruction = input.slice(sentence.index, sentence.index + sentence[0].length).trim()
       if (
         instruction.length < 4 ||
         instruction.length > 200 ||
-        (!standing.test(instruction) && !projectRule.test(instruction)) ||
+        (!standing.test(sentence[0]) && !projectRule.test(sentence[0])) ||
+        recall.test(instruction) ||
         optOut.test(instruction) ||
         reference.test(instruction) ||
         /[?？]$/.test(instruction) ||
