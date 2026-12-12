@@ -487,6 +487,7 @@ export type Retried = typeof Retried.Type
 export namespace Compaction {
   const Usage = Schema.Struct({
     providerID: Schema.String,
+    catalogModel: Model.Ref.pipe(optional),
     tokens: Step.Ended.data.fields.tokens,
     reported: Schema.Boolean,
   })
@@ -536,6 +537,7 @@ export namespace Compaction {
       reason: Started.data.fields.reason,
       sourceSequence: NonNegativeInt,
       error: UnknownError,
+      requestPerformed: Schema.Boolean.pipe(optional),
       usage: Usage.pipe(optional),
     },
   })

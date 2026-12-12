@@ -32,6 +32,7 @@ import { SessionExecution } from "../src/session/execution"
 import { SessionExecutionStatus } from "../src/session/execution-status"
 import { SessionEvent } from "../src/session/event"
 import { SessionMessage } from "../src/session/message"
+import { SessionUsageQuery } from "../src/session/usage"
 import { SessionRunner } from "../src/session/runner/index"
 import { node } from "../src/session/runner/llm"
 import { SessionRunnerModel } from "../src/session/runner/model"
@@ -404,6 +405,7 @@ for (const scenario of [
               expect(compacted).toBe(scenario === "summary")
               if (scenario === "summary-revoked") {
                 const stored = yield* database.db.select().from(EventTable).all().pipe(Effect.orDie)
+                expect(yield* SessionUsageQuery.readTotal(sessionID)).toMatchObject({ calls: 0, unreported: 0 })
                 expect(
                   stored.filter((event) => event.type === EventV2.versionedType("session.next.compaction.started", 1)),
                 ).toHaveLength(1)
@@ -464,7 +466,9 @@ for (const scenario of [
           if (["automatic-count-lost", "automatic-count-local", "automatic-count-transient"].includes(scenario)) {
             const { db } = yield* Database.Service
             const binding = (yield* MemoryTidyCount.binding(selected, current.model))!
-            expect(yield* MemoryTidyCount.verified(db, run!.directory, binding)).toBe(scenario !== "automatic-count-lost")
+            expect(yield* MemoryTidyCount.verified(db, run!.directory, binding)).toBe(
+              scenario !== "automatic-count-lost",
+            )
           }
           if (Exit.isFailure(outcome) && scenario === "count-invalid")
             expect(Cause.pretty(outcome.cause)).toContain("输入计数无效")

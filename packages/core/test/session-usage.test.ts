@@ -262,6 +262,73 @@ test("compaction usage belongs to its conversation and preceding user turn", () 
   expect(result.own.calls).toBe(2)
 })
 
+test("a summary refused locally is not a generation, while legacy and provider failures stay unknown", () => {
+  const refused = row("session.next.compaction.failed.1", 2, {
+    messageID: "msg_refused",
+    reason: "manual",
+    sourceSequence: 1,
+    error: { type: "unknown", message: "permission revoked" },
+    requestPerformed: false,
+  })
+  const failure = (seq: number) =>
+    row("session.next.compaction.failed.1", seq, {
+      messageID: "msg_failed_" + seq,
+      reason: "auto",
+      sourceSequence: 1,
+      error: { type: "unknown", message: "transport" },
+    })
+  const absent = SessionUsageQuery.summarize([refused])
+  expect(absent.total).toMatchObject({ calls: 0, unreported: 0, total: 0 })
+  expect(absent.lastTurn).toBeNull()
+  expect(absent.models).toEqual([])
+  const sent = failure(4)
+  const mixed = [refused, failure(3), { ...sent, data: { ...sent.data, requestPerformed: true } }]
+  expect(SessionUsageQuery.summarize(mixed).total).toMatchObject({ calls: 2, unreported: 2, total: 0 })
+  expect(SessionUsageQuery.requestUsage(mixed, undefined)).toMatchObject({ calls: 2, unreported: 2, amount: 0 })
+})
+
+test("summary estimates use their own exact model even on retries and never guess from a nearby step", () => {
+  const model = {
+    ...Model.Info.empty(Provider.ID.make("openai"), Model.ID.make("summary-catalog")),
+    cost: [{ input: 2, output: 4, cache: { read: 1, write: 3 } }],
+  }
+  const catalogModel = { id: model.id, providerID: model.providerID }
+  const catalogs = new Map([["ses_usage", [model]]])
+  const usage = { providerID: model.providerID, tokens, reported: true }
+  const summary = (seq: number, ref?: typeof catalogModel) =>
+    row("session.next.compaction.ended.1", seq, {
+      messageID: "msg_summary_" + seq,
+      reason: "auto",
+      text: "summary",
+      recent: "",
+      usage: { ...usage, ...(ref ? { catalogModel: ref } : {}) },
+    })
+  const failed = row("session.next.compaction.failed.1", 3, {
+    messageID: "msg_first",
+    reason: "auto",
+    sourceSequence: 1,
+    error: { type: "unknown", message: "malformed output" },
+    usage: { ...usage, catalogModel },
+  })
+  const done = summary(4, catalogModel)
+  const result = SessionUsageQuery.summarize([failed, done, done], catalogs)
+  expect(result.total).toMatchObject({ calls: 2, total: 330, unreported: 0 })
+  expect(result.models).toHaveLength(1)
+  expect(result.models[0]).toMatchObject({ providerID: "openai", modelID: "summary-catalog" })
+  expect(result.models[0].estimate).toBeCloseTo(0.00072, 8)
+  expect(SessionUsageQuery.requestUsage([failed, done], model)).toMatchObject({ amount: 0, calls: 2, cacheRead: 0 })
+  for (const legacy of [summary(5), summary(6, { ...catalogModel, providerID: Provider.ID.make("other") })]) {
+    const prior = start(1, "msg_prior")
+    const historical = SessionUsageQuery.summarize(
+      [{ ...prior, data: { ...prior.data, catalogModel } }, end(2, "msg_prior"), legacy],
+      catalogs,
+    )
+    expect(historical.models).toHaveLength(2)
+    expect(historical.models[1]).toMatchObject({ modelID: null, estimate: null })
+  }
+  expect(SessionUsageQuery.summarize([done]).models[0]).toMatchObject({ modelID: "summary-catalog", estimate: null })
+})
+
 test("normalized inclusive usage counts cache and reasoning only once", () => {
   const usage = Usage.from({
     inputTokens: 140,

@@ -219,6 +219,8 @@ export function requestUsage(rows: Parameters<typeof summarize>[0], model: Model
     entries.push(row)
     byAssistant.set(id, entries)
   }
+  // Only assistant work earns automatic repair allowance. Summary costs
+  // belong in the session estimate, never in the allowance for more calls.
   const requests = starts.map((start) => {
     const result = summarize(byAssistant.get(start.data.assistantMessageID) ?? [], catalogs)
     return {
@@ -328,7 +330,8 @@ export function summarize(
   })
   // An unfinished local tool must not hide the provider's completed usage.
   for (const [key, receipt] of pending) settlements.set(key, receipt)
-  // Compaction is a real provider request too, even though it has no assistant bubble.
+  // Summary calls have no assistant bubble. Only a durable, explicit
+  // preflight rejection can exclude a failed summary from the ledger.
   rows
     .filter((row) => row.type === types[3] || row.type === types[4])
     .forEach((row) => {
@@ -338,6 +341,7 @@ export function summarize(
         row.type === types[3]
           ? Schema.decodeUnknownSync(SessionEvent.Compaction.Ended.data)({ ...row.data, text: "", recent: "" })
           : Schema.decodeUnknownSync(SessionEvent.Compaction.Failed.data)(row.data)
+      if ("requestPerformed" in data && data.requestPerformed === false) return
       const tokens = data.usage?.tokens
       const values = {
         input: Math.max(0, tokens?.input ?? 0),
@@ -368,6 +372,9 @@ export function summarize(
             timestamp: row.data.timestamp,
             agent: "compaction",
             model: { id: "compaction", providerID: data.usage.providerID },
+            ...(data.usage.catalogModel?.providerID === data.usage.providerID
+              ? { catalogModel: data.usage.catalogModel }
+              : {}),
             ...(preceding?.data.inputSequence === undefined ? {} : { inputSequence: preceding.data.inputSequence }),
           }),
         )
@@ -411,8 +418,10 @@ export function summarize(
     const source = !provider ? "unknown" : provider === "zaovra" || provider.startsWith("zaovra-") ? "official" : "own"
     add(result.total, settlement.tokens)
     add(result[source], settlement.tokens)
-    // Compaction events do not record the model ID; never price a guessed model.
-    const candidates = key.includes(":compaction:")
+    // Older summaries only recorded the provider. The previous turn may
+    // use a different model, and "compaction" is not a wire model ID.
+    const unknownSummary = key.includes(":compaction:") && !start?.catalogModel
+    const candidates = unknownSummary
       ? []
       : (catalogs.get(settlement.session) ?? []).filter((model) =>
           start?.catalogModel
@@ -421,9 +430,7 @@ export function summarize(
         )
     // Legacy events used the wire ID. Aliases or collisions must remain unpriced.
     const model = candidates.length === 1 ? candidates[0] : undefined
-    const modelID = key.includes(":compaction:")
-      ? null
-      : (start?.catalogModel?.id ?? model?.id ?? start?.model.id ?? null)
+    const modelID = unknownSummary ? null : (start?.catalogModel?.id ?? model?.id ?? start?.model.id ?? null)
     const bucketKey = JSON.stringify([provider ?? null, modelID])
     const bucket = buckets.get(bucketKey) ?? {
       providerID: provider ?? null,

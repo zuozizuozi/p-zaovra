@@ -1276,6 +1276,7 @@ export type GlobalEvent = {
           recent: string
           usage?: {
             providerID: string
+            catalogModel?: ModelRef
             tokens: {
               input: number
               output: number
@@ -1299,8 +1300,10 @@ export type GlobalEvent = {
           reason: "auto" | "manual"
           sourceSequence: number
           error: SessionErrorUnknown
+          requestPerformed?: boolean
           usage?: {
             providerID: string
+            catalogModel?: ModelRef
             tokens: {
               input: number
               output: number
@@ -5010,6 +5013,7 @@ export type SyncEventSessionNextCompactionEnded = {
       recent: string
       usage?: {
         providerID: string
+        catalogModel?: ModelRef
         tokens: {
           input: number
           output: number
@@ -5040,8 +5044,10 @@ export type SyncEventSessionNextCompactionFailed = {
       reason: "auto" | "manual"
       sourceSequence: number
       error: SessionErrorUnknown
+      requestPerformed?: boolean
       usage?: {
         providerID: string
+        catalogModel?: ModelRef
         tokens: {
           input: number
           output: number
@@ -6905,6 +6911,7 @@ export type SessionNextCompactionEnded = {
     recent: string
     usage?: {
       providerID: string
+      catalogModel?: ModelRef
       tokens: {
         input: number
         output: number
@@ -6938,8 +6945,10 @@ export type SessionNextCompactionFailed = {
     reason: "auto" | "manual"
     sourceSequence: number
     error: SessionErrorUnknown
+    requestPerformed?: boolean
     usage?: {
       providerID: string
+      catalogModel?: ModelRef
       tokens: {
         input: number
         output: number
@@ -10519,6 +10528,7 @@ export type EventSessionNextCompactionEnded = {
     recent: string
     usage?: {
       providerID: string
+      catalogModel?: ModelRef
       tokens: {
         input: number
         output: number
@@ -10543,8 +10553,10 @@ export type EventSessionNextCompactionFailed = {
     reason: "auto" | "manual"
     sourceSequence: number
     error: SessionErrorUnknown
+    requestPerformed?: boolean
     usage?: {
       providerID: string
+      catalogModel?: ModelRef
       tokens: {
         input: number
         output: number

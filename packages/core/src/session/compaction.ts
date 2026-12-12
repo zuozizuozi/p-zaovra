@@ -373,6 +373,10 @@ export const make = <E = never>(dependencies: Dependencies<E>) => {
       !knownContext,
     )
     const messageID = SessionMessage.ID.create()
+    const identity = {
+      providerID: input.model.provider,
+      ...(input.model.catalogModel ? { catalogModel: input.model.catalogModel } : {}),
+    }
     yield* dependencies.events.publish(SessionEvent.Compaction.Started, {
       sessionID: input.sessionID,
       messageID,
@@ -393,7 +397,8 @@ export const make = <E = never>(dependencies: Dependencies<E>) => {
           message:
             "Safe compaction input cannot fit the summary request budget. Original requests and history were retained; configure the model context limit or explicitly narrow the task.",
         },
-        usage: { providerID: input.model.provider, tokens: usageTokens(undefined), reported: false },
+        requestPerformed: false,
+        usage: { ...identity, tokens: usageTokens(undefined), reported: false },
       })
       return false
     }
@@ -426,12 +431,14 @@ export const make = <E = never>(dependencies: Dependencies<E>) => {
       let finished = false
       let toolCall = false
       let responseStarted = false
+      let preparedRequest = false
       let retryAfter: number | undefined
       yield* SessionOwnership.check
       const summarized = yield* Effect.gen(function* () {
         // Preparation can reject a revoked or exhausted tidy grant. Keep that
         // failure inside this attempt so Started always gets a Failed receipt.
         const request = dependencies.prepare ? yield* dependencies.prepare(input.sessionID, baseRequest) : baseRequest
+        preparedRequest = true
         const stream = dependencies.llm.stream(request)
         return yield* SessionCache.track(
           (dependencies.wrap ? dependencies.wrap(input.sessionID, request, stream) : stream).pipe(
@@ -505,7 +512,10 @@ export const make = <E = never>(dependencies: Dependencies<E>) => {
             message:
               failure ?? (finished ? "Compaction returned an empty summary" : "Compaction did not finish normally"),
           },
-          usage: { providerID: input.model.provider, tokens: usageTokens(usage), reported: usageReported(usage) },
+          // A local preflight rejection never reached the model. Once the
+          // stream is admitted, retain unknown usage unless it was reported.
+          ...(!preparedRequest ? { requestPerformed: false } : {}),
+          usage: { ...identity, tokens: usageTokens(usage), reported: usageReported(usage) },
         })
         if (toolCall || responseStarted || retryAfter === undefined || attempt === 2 || !dependencies.canRetry)
           return false
@@ -524,7 +534,7 @@ export const make = <E = never>(dependencies: Dependencies<E>) => {
         sourceSequence,
         text: summary,
         recent: prepared.recent,
-        usage: { providerID: input.model.provider, tokens: usageTokens(usage), reported: usageReported(usage) },
+        usage: { ...identity, tokens: usageTokens(usage), reported: usageReported(usage) },
       })
       failedSources.delete(input.sessionID)
       return true

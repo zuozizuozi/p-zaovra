@@ -5414,6 +5414,10 @@ describe("SessionRunnerLLM", () => {
   it.effect("751 retries a transient summary with separate settlements and installs only the final handoff", () =>
     Effect.gen(function* () {
       const session = yield* setupOverflowRecovery
+      const catalogModel = { id: ModelV2.ID.make("configured-summary"), providerID: ProviderV2.ID.make("fake") }
+      currentModel = Object.assign(Model.make({ id: "wire", provider: "fake", route: recoveryModel.route }), {
+        catalogModel,
+      })
       responses = [
         [LLMEvent.providerError({ message: "prompt too long", classification: "context-overflow" })],
         new LLMError({
@@ -5443,6 +5447,10 @@ describe("SessionRunnerLLM", () => {
         .pipe(Effect.orDie)
       expect(settlements).toHaveLength(2)
       expect(new Set(settlements.map((row) => row.data.messageID)).size).toBe(2)
+      for (const row of settlements) {
+        expect(row.data).toMatchObject({ usage: { catalogModel } })
+        expect(row.data.requestPerformed).not.toBe(false)
+      }
       const usage = yield* SessionUsageQuery.readTotal(sessionID)
       expect(usage.calls).toBeGreaterThanOrEqual(4)
       expect(usage.unreported).toBeGreaterThan(0)
@@ -5698,7 +5706,9 @@ describe("SessionRunnerLLM", () => {
       expect(failed[0]?.data).toMatchObject({
         error: { message: expect.stringContaining("cannot fit") },
         usage: { reported: false },
+        requestPerformed: false,
       })
+      expect(yield* SessionUsageQuery.readTotal(sessionID)).toMatchObject({ calls: 1, unreported: 1 })
       expect((yield* session.context(sessionID)).some((message) => message.type === "compaction")).toBe(false)
     }),
   )

@@ -2926,6 +2926,7 @@ export type SessionsHistoryOutput = {
           readonly recent: string
           readonly usage?: {
             readonly providerID: string
+            readonly catalogModel?: { readonly id: string; readonly providerID: string; readonly variant?: string }
             readonly tokens: {
               readonly input: number
               readonly output: number
@@ -2953,8 +2954,10 @@ export type SessionsHistoryOutput = {
             readonly message: string
             readonly metadata?: { readonly [x: string]: string }
           }
+          readonly requestPerformed?: boolean
           readonly usage?: {
             readonly providerID: string
+            readonly catalogModel?: { readonly id: string; readonly providerID: string; readonly variant?: string }
             readonly tokens: {
               readonly input: number
               readonly output: number
@@ -4189,6 +4192,7 @@ export type SessionsEventsOutput =
         readonly recent: string
         readonly usage?: {
           readonly providerID: string
+          readonly catalogModel?: { readonly id: string; readonly providerID: string; readonly variant?: string }
           readonly tokens: {
             readonly input: number
             readonly output: number
@@ -4216,8 +4220,10 @@ export type SessionsEventsOutput =
           readonly message: string
           readonly metadata?: { readonly [x: string]: string }
         }
+        readonly requestPerformed?: boolean
         readonly usage?: {
           readonly providerID: string
+          readonly catalogModel?: { readonly id: string; readonly providerID: string; readonly variant?: string }
           readonly tokens: {
             readonly input: number
             readonly output: number
