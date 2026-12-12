@@ -2175,6 +2175,64 @@ describe("S2 fixed recovery matrix", () => {
     }),
   )
 
+  for (const delivery of ["steer", "queue"] as const) {
+    it.effect(`a pending ${delivery} cannot wake the provider after an unknown request outcome`, () =>
+      Effect.gen(function* () {
+        yield* setup
+        verificationEnabled = false
+        deliveryEnabled = false
+        const session = yield* SessionV2.Service
+        const started = yield* Deferred.make<void>()
+        const disconnect = yield* Deferred.make<void>()
+        responseStream = Stream.fromIterable(fragmentFixture("text", "streaming", ["Incomplete"]).partialEvents).pipe(
+          Stream.concat(Stream.fromEffect(Deferred.succeed(started, undefined)).pipe(Stream.drain)),
+          Stream.concat(Stream.fromEffect(Deferred.await(disconnect)).pipe(Stream.drain)),
+          Stream.concat(
+            Stream.fail(
+              new LLMError({
+                module: "fixed",
+                method: "read",
+                reason: new TransportReason({ message: "dropped", kind: "StreamReadError" }),
+              }),
+            ),
+          ),
+        )
+        responses = [
+          fragmentFixture("text", "review", ["Inspected."]).completeEvents,
+          fragmentFixture("text", "queue", ["Checked."]).completeEvents,
+        ]
+        yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Original goal" }), resume: false })
+        const run = yield* session.resume(sessionID).pipe(Effect.exit, Effect.forkChild)
+        yield* Deferred.await(started)
+        const input = {
+          sessionID,
+          id: SessionMessage.ID.create(),
+          delivery,
+          prompt: Prompt.make({ text: "Examine the output" }),
+        }
+        yield* session.prompt(input)
+        yield* Deferred.succeed(disconnect, undefined)
+        expect((yield* Fiber.join(run))._tag).toBe("Failure")
+        yield* session.wait(sessionID)
+        expect(requests).toHaveLength(1)
+        expect((yield* session.pendingInputs(sessionID)).map((item) => item.id)).toEqual([input.id])
+        // Redelivery of the original admission does not represent fresh consent.
+        yield* session.prompt(input)
+        yield* session.wait(sessionID)
+        expect(requests).toHaveLength(1)
+        const failure = yield* session.outcome(sessionID)
+        expect(failure.state).toBe("failed")
+        yield* session.recover({ sessionID, messageID: failure.messageID!, action: "continue" })
+        yield* session.wait(sessionID)
+        expect(requests).toHaveLength(delivery === "queue" ? 3 : 2)
+        expect(userTexts(requests[1]!)).toContain(SessionOutcome.RECOVERY_PROMPT)
+        if (delivery === "queue") expect(userTexts(requests[1]!)).not.toContain("Examine the output")
+        expect(userTexts(requests.at(-1)!)).toContain("Examine the output")
+        expect(yield* session.pendingInputs(sessionID)).toHaveLength(0)
+      }),
+    )
+  }
+
   it.effect("an already admitted steer cannot authorize another request after an unknown hosted action", () =>
     Effect.gen(function* () {
       yield* setup

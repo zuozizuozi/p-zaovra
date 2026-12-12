@@ -20,7 +20,7 @@ const types = [
   SessionEvent.Compaction.Ended,
   SessionEvent.Compaction.Failed,
 ].map((item) => Event.versionedType(item.type, item.durable?.version ?? 1))
-const [progress, started, prompted] = types
+const [progress, started, prompted, ended, failed] = types
 const terminals = types.slice(3)
 
 export const trace = and(
@@ -109,4 +109,26 @@ export const interrupted = Effect.fn("SessionAttempt.interrupted")(function* (
     .get()
     .pipe(Effect.orDie)
   return !!last && missing([last]).length > 0
+})
+
+// A wake can outlive the drain that received it. Only a user input admitted
+// after a lost response can authorize another request. A queued job completion
+// or a second delivery of a previous input is not new consent.
+export const unknownResponse = Effect.fn("SessionAttempt.unknownResponse")(function* (
+  db: Database.Interface["db"],
+  session: string,
+) {
+  const last = yield* db
+    .select({
+      seq: EventTable.seq,
+      type: EventTable.type,
+      outcome: sql<string | null>`json_extract(${EventTable.data}, '$.error.metadata.requestOutcome')`,
+    })
+    .from(EventTable)
+    .where(and(eq(EventTable.aggregate_id, session), inArray(EventTable.type, [prompted, ended, failed])))
+    .orderBy(desc(EventTable.seq))
+    .limit(1)
+    .get()
+    .pipe(Effect.orDie)
+  return last?.type === failed && last.outcome === "unknown" ? last.seq : undefined
 })

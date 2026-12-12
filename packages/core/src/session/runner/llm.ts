@@ -8,6 +8,7 @@ import { SessionBudget } from "../budget"
 import { SessionHost } from "../host-state"
 import { ClosingReview } from "../closing-review"
 import { SessionRetry } from "../retry"
+import { SessionAttempt } from "../attempt"
 import { ProviderDiagnostics } from "../provider-diagnostics"
 import { SessionOwnership } from "../ownership"
 import {
@@ -2938,7 +2939,14 @@ const layer = Layer.effect(
       yield* Effect.addFinalizer(() => lsp.release?.(input.sessionID) ?? Effect.void)
       const hasSteer = yield* SessionInput.hasPending(db, input.sessionID, "steer")
       const hasQueue = hasSteer ? false : yield* SessionInput.hasPending(db, input.sessionID, "queue")
-      if (!input.force && !hasSteer && !hasQueue) return
+      if (!input.force) {
+        if (!hasSteer && !hasQueue) return
+        const lost = yield* SessionAttempt.unknownResponse(db, input.sessionID)
+        if (lost !== undefined) {
+          const pending = yield* SessionInput.pending(db, input.sessionID)
+          if (!pending.some((item) => !item.completion && item.admittedSeq > lost)) return
+        }
+      }
       if (
         !hasSteer &&
         !hasQueue &&
