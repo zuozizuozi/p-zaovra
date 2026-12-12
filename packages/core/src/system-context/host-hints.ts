@@ -55,6 +55,18 @@ export function unchangedEdit() {
   )
 }
 
+export function repairDiagnosis() {
+  return (
+    "Repair diagnosis: " +
+    select(
+      "The same test command failed again after an edit. Compare the latest failing assertion with the previous one. Trace the actual input and expected result before changing another value. If the user referred to a prior agreement, look up its exact value in the current verified context. Do not guess a value that fits the test. Preserve the original assertions. If evidence is missing, use the user's fallback or report the unresolved requirement.",
+      "Test failed again after editing. Compare failing assertions and actual inputs. Check prior agreements against current evidence. Preserve the tests. Do not guess missing values.",
+      "修改后同一测试命令再次失败。比较两次失败的断言，从实际输入推导预期结果。如果用户提到了之前的约定，先从当前已核实的上下文查找准确的值。保留原始断言，禁止猜测一个能过测试的值。证据不足时按用户的后备要求处理，或说明尚未解决的需求。",
+      "修改后测试再次失败。比较两次失败的断言和原始输入，核对之前的约定。保留测试，不要猜测缺失的值。",
+    )
+  )
+}
+
 export function repeatedResult(attempts: number) {
   return select(
     `Repeated result (${attempts}): inputs, output and observed workspace/process state match. ${attempts >= 10 ? "Strong reminder: inspect the error and environment, state a new hypothesis and change approach." : "Inspect the retained result and choose a concrete change before retrying."} Tools remain available.`,

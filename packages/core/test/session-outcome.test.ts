@@ -99,7 +99,7 @@ test("recovery only rechecks an observed failed project test after a local repai
       },
     ],
   })
-  const check = (cmd: string, exit = 1, extra: Record<string, unknown> = {}) =>
+  const check = (cmd: string, exit = 1, extra: Record<string, unknown> = {}, executionID = "test-run") =>
     call(
       "bash",
       { command: cmd },
@@ -113,7 +113,7 @@ test("recovery only rechecks an observed failed project test after a local repai
           exit,
           assertions: [{ path: path.resolve(directory, "suite.test.cjs"), digest: "prior" }],
           executionRecord: {
-            id: "test-run",
+            id: executionID,
             originCallID: "operation",
             sequence: 1,
             started: 31,
@@ -128,6 +128,29 @@ test("recovery only rechecks an observed failed project test after a local repai
   const change = (file: string) => call("edit", { path: file }, { files: [{ file, status: "modified" }] })
   const edit = change("source.cjs")
   const failed = check(command)
+  const again = check(command, 1, {}, "rerun")
+  const diagnosis: SessionMessage.Synthetic = {
+    type: "synthetic",
+    id: SessionMessage.ID.create(),
+    sessionID: SessionSchema.ID.make("ses_diagnosis"),
+    text: "Repair diagnosis: retain evidence.",
+    time: assistant.time,
+  }
+  expect(SessionOperation.repeatedFailure([prompt, failed, edit, again])).toBe(true)
+  expect(SessionOperation.repeatedFailure([prompt, failed, call("read", {}, {}), edit, again])).toBe(true)
+  for (const sequence of [
+    [failed, again],
+    [failed, edit, failed],
+    [failed, edit, check(command, 0, {}, "pass")],
+    [failed, edit, check(command, 1, { timeout: true }, "late")],
+    [failed, edit, check("node --test different.cjs", 1, {}, "different")],
+    [failed, edit, prompt, again],
+    [failed, edit, again, edit],
+    [failed, edit, again, diagnosis],
+    [diagnosis, failed, edit, again],
+    [failed, edit, check(command, 0), edit, again],
+  ])
+    expect(SessionOperation.repeatedFailure([prompt, ...sequence])).toBe(false)
   const allow = (messages: SessionMessage.Message[], extra: Record<string, unknown> = {}) =>
     SessionOperation.failedTest([prompt, ...messages], { command, ...extra }, directory)?.changed === true
   expect(SessionOperation.failedTest([prompt, failed], { command }, directory)).toEqual({ changed: false, exit: 1 })

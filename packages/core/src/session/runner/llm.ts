@@ -831,19 +831,24 @@ const layer = Layer.effect(
       const initialEntries = yield* SessionHistory.entriesForRunner(db, session.id, system.baselineSeq)
       const initialMessages = initialEntries.map((entry) => entry.message)
       const unchanged = SessionEfficiency.repeatedUnchangedEdit(initialMessages)
-      const repeated = unchanged ? [] : SessionEfficiency.repeatedInspection(initialMessages)
-      if (unchanged || repeated.length) {
+      const repair = !unchanged && SessionOperation.repeatedFailure(initialMessages)
+      const repeated = unchanged || repair ? [] : SessionEfficiency.repeatedInspection(initialMessages)
+      const review = unchanged || repair || repeated.length > 0
+      if (review) {
         yield* events.publish(SessionEvent.Synthetic, {
           sessionID: session.id,
           timestamp: yield* DateTime.now,
           messageID: SessionMessage.ID.create(),
-          text: unchanged ? HostHints.unchangedEdit() : HostHints.repeatedInspection(JSON.stringify(repeated)),
+          text: unchanged
+            ? HostHints.unchangedEdit()
+            : repair
+              ? HostHints.repairDiagnosis()
+              : HostHints.repeatedInspection(JSON.stringify(repeated)),
         })
       }
-      const entries =
-        unchanged || repeated.length
-          ? yield* SessionHistory.entriesForRunner(db, session.id, system.baselineSeq)
-          : initialEntries
+      const entries = review
+        ? yield* SessionHistory.entriesForRunner(db, session.id, system.baselineSeq)
+        : initialEntries
       const checkpoint = entries.findLast((entry) => entry.message.type === "compaction")
       const originalRequests = checkpoint
         ? yield* SessionHistory.originalRequests(db, session.id, checkpoint.seq)

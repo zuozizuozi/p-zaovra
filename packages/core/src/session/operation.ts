@@ -73,6 +73,68 @@ export function identity(
   return { localKey, aliases }
 }
 
+function failedCheck(part: SessionMessage.AssistantTool) {
+  const state = part.state
+  if (
+    part.name !== "bash" ||
+    part.provider?.executed ||
+    state.status !== "completed" ||
+    typeof state.input.command !== "string" ||
+    state.structured.reason !== "non-zero-exit" ||
+    state.structured.timeout
+  )
+    return
+  const checks = SessionOutcome.toolChecks(part)
+  const check = checks[0]
+  const record = check?.executionRecord
+  if (
+    checks.length !== 1 ||
+    !record ||
+    check.kind !== "test" ||
+    check.execution ||
+    check.exit <= 0 ||
+    record.originCallID !== part.id ||
+    record.completed === undefined ||
+    record.exit !== check.exit ||
+    state.structured.exit !== check.exit ||
+    record.scope.kind !== "test" ||
+    record.scope.command.trim() !== state.input.command.trim()
+  )
+    return
+  return { check, record }
+}
+
+// A changed implementation can cycle through guesses without repeating a
+// tool fingerprint. Advise once per turn, without authorizing another run.
+export function repeatedFailure(history: readonly SessionMessage.Message[]) {
+  const last = history.findLastIndex((m) => m.type === "user" || m.type === "compaction")
+  if (history.slice(last + 1).some((m) => m.type === "synthetic" && m.text.startsWith("Repair diagnosis:")))
+    return false
+  let latest: { index: number; id: string; scope: string } | undefined
+  for (let i = history.length - 1; i > last; i--) {
+    const message = history[i]!
+    if (message.type !== "assistant") continue
+    for (let j = message.content.length - 1; j >= 0; j--) {
+      const part = message.content[j]!
+      if (part.type !== "tool") continue
+      if (latest && ["read", "glob", "grep", "edit", "write", "apply_patch"].includes(part.name)) continue
+      const failed = failedCheck(part)
+      if (!failed) return false
+      const { record } = failed
+      const scope = JSON.stringify(record.scope)
+      if (!latest) {
+        latest = { index: i, id: record.id, scope }
+        continue
+      }
+      if (record.id === latest.id || latest.scope !== scope) return false
+      return SessionOutcome.deliveryFacts(history.slice(i + 1, latest.index)).changes.some(
+        (change) => change.source === "tool" && (change.status === "added" || change.status === "modified"),
+      )
+    }
+  }
+  return false
+}
+
 // A failed foreground test followed by a repair is stale evidence, even if
 // the provider connection was lost. Never let model-declared verification
 // alone exempt a command from the replay guard.
@@ -108,33 +170,11 @@ export function failedTest(history: readonly SessionMessage.Message[], input: un
       )
         continue
       if (state.status === "error" && state.error.metadata?.reason === "reported-operation") continue
-      if (
-        state.status !== "completed" ||
-        !plain(state.input) ||
-        state.structured.reason !== "non-zero-exit" ||
-        state.structured.timeout
-      )
-        return
-      const checks = SessionOutcome.toolChecks(part)
-      const check = checks[0]
-      const record = check?.executionRecord
-      if (
-        checks.length !== 1 ||
-        !record ||
-        check.kind !== "test" ||
-        check.execution ||
-        check.exit <= 0 ||
-        record.originCallID !== part.id ||
-        record.completed === undefined ||
-        record.exit !== check.exit ||
-        state.structured.exit !== check.exit ||
-        record.scope.kind !== "test" ||
-        record.scope.command.trim() !== state.input.command.trim() ||
-        record.scope.cwd !== directory
-      )
-        return
-      for (const file of check.assertions ?? []) assertions.add(path.resolve(directory, file.path))
-      last = { index, exit: check.exit }
+      if (!plain(state.input)) return
+      const result = failedCheck(part)
+      if (!result || result.record.scope.cwd !== directory) return
+      for (const file of result.check.assertions ?? []) assertions.add(path.resolve(directory, file.path))
+      last = { index, exit: result.check.exit }
     }
   }
   if (!last) return
