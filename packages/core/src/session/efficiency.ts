@@ -21,6 +21,39 @@ export function fingerprint(tool: string, input: unknown) {
   )}`
 }
 
+function unchanged(part: SessionMessage.AssistantTool) {
+  return (
+    part.name === "edit" &&
+    !part.provider?.executed &&
+    part.state.status === "error" &&
+    part.state.input.oldString === part.state.input.newString &&
+    typeof part.state.input.oldString === "string" &&
+    !part.state.error.metadata &&
+    !Object.keys(part.state.structured).length &&
+    part.state.error.message.startsWith("No changes to apply: oldString and newString are identical.")
+  )
+}
+
+// The tool rejects identical text before resolving or touching the file. Give
+// one focused reminder after two consecutive rejections in the same turn.
+// Never quote arbitrary tool input as host guidance.
+export function repeatedUnchangedEdit(messages: readonly SessionMessage.Message[]) {
+  let rejected = 0
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]!
+    if (message.type === "user" || message.type === "compaction") break
+    if (message.type === "synthetic" && message.text.startsWith("Unchanged edit review:")) return false
+    if (message.type !== "assistant") continue
+    for (let j = message.content.length - 1; j >= 0; j--) {
+      const part = message.content[j]!
+      if (part.type !== "tool") continue
+      if (!unchanged(part)) return rejected === 2
+      if (++rejected > 2) return false
+    }
+  }
+  return rejected === 2
+}
+
 /** Advisory only: equal commands do not prove equal filesystem/process state. */
 export function repeatedInspection(messages: readonly SessionMessage.Message[]) {
   const turn = messages.slice(
@@ -38,18 +71,7 @@ export function repeatedInspection(messages: readonly SessionMessage.Message[]) 
     for (const part of message.content) {
       if (part.type !== "tool" || part.provider?.executed) continue
       if (["write", "edit", "apply_patch"].includes(part.name)) {
-        // The edit tool rejects identical text before resolving or touching the file.
-        // Keep the read history only for this known preflight failure.
-        if (
-          part.name === "edit" &&
-          part.state.status === "error" &&
-          part.state.input.oldString === part.state.input.newString &&
-          typeof part.state.input.oldString === "string" &&
-          !part.state.error.metadata &&
-          !Object.keys(part.state.structured).length &&
-          part.state.error.message.startsWith("No changes to apply: oldString and newString are identical.")
-        )
-          continue
+        if (unchanged(part)) continue
         seen.clear()
         repeated.clear()
         continue

@@ -829,18 +829,21 @@ const layer = Layer.effect(
       // Inspection consumes completed tools, never live text. Reuse this
       // step's snapshot unless the inspection appends a new observation.
       const initialEntries = yield* SessionHistory.entriesForRunner(db, session.id, system.baselineSeq)
-      const repeated = SessionEfficiency.repeatedInspection(initialEntries.map((entry) => entry.message))
-      if (repeated.length) {
+      const initialMessages = initialEntries.map((entry) => entry.message)
+      const unchanged = SessionEfficiency.repeatedUnchangedEdit(initialMessages)
+      const repeated = unchanged ? [] : SessionEfficiency.repeatedInspection(initialMessages)
+      if (unchanged || repeated.length) {
         yield* events.publish(SessionEvent.Synthetic, {
           sessionID: session.id,
           timestamp: yield* DateTime.now,
           messageID: SessionMessage.ID.create(),
-          text: HostHints.repeatedInspection(JSON.stringify(repeated)),
+          text: unchanged ? HostHints.unchangedEdit() : HostHints.repeatedInspection(JSON.stringify(repeated)),
         })
       }
-      const entries = repeated.length
-        ? yield* SessionHistory.entriesForRunner(db, session.id, system.baselineSeq)
-        : initialEntries
+      const entries =
+        unchanged || repeated.length
+          ? yield* SessionHistory.entriesForRunner(db, session.id, system.baselineSeq)
+          : initialEntries
       const checkpoint = entries.findLast((entry) => entry.message.type === "compaction")
       const originalRequests = checkpoint
         ? yield* SessionHistory.originalRequests(db, session.id, checkpoint.seq)

@@ -5,6 +5,7 @@ import { ProviderV2 } from "@zaovra-ai/core/provider"
 import { SessionMessage } from "@zaovra-ai/core/session/message"
 import { SessionEfficiency } from "@zaovra-ai/core/session/efficiency"
 import { SessionSchema } from "@zaovra-ai/core/session/schema"
+import { HostHints } from "@zaovra-ai/core/system-context/host-hints"
 
 const time = { created: DateTime.makeUnsafe(1), completed: DateTime.makeUnsafe(2) }
 function calls(names: string[]): SessionMessage.Assistant {
@@ -78,6 +79,57 @@ test("O6 identity retains nested fields and unknown tool semantics", () => {
   expect(SessionEfficiency.fingerprint("bash", { environment: { description: "a" } })).not.toBe(
     SessionEfficiency.fingerprint("bash", { environment: { description: "b" } }),
   )
+})
+
+test("two consecutive host-confirmed empty edits get a single review without sharing their input", () => {
+  const failed = (
+    id: string,
+    options: { provider?: boolean; changed?: boolean; message?: string; structured?: boolean } = {},
+  ): SessionMessage.Assistant => ({
+    ...calls([]),
+    content: [
+      {
+        type: "tool",
+        id,
+        time,
+        name: "edit",
+        provider: { executed: options.provider ?? false },
+        state: {
+          status: "error",
+          input: {
+            path: "untrusted.cjs",
+            oldString: "private snippet",
+            newString: options.changed ? "new" : "private snippet",
+          },
+          content: [],
+          structured: options.structured ? { files: [] } : {},
+          error: {
+            type: "unknown",
+            message: options.message ?? "No changes to apply: oldString and newString are identical.",
+          },
+        },
+      },
+    ],
+  })
+  const one = failed("one")
+  const two = failed("two")
+  const review: SessionMessage.Message = {
+    type: "synthetic",
+    id: SessionMessage.ID.create(),
+    sessionID: SessionSchema.ID.make("ses_review"),
+    time,
+    text: HostHints.unchangedEdit(),
+  }
+  expect(review.text).toStartWith("Unchanged edit review:")
+  expect(review.text).not.toContain("private snippet")
+  expect(SessionEfficiency.repeatedUnchangedEdit([one])).toBe(false)
+  expect(SessionEfficiency.repeatedUnchangedEdit([calls(["bash"]), one, two])).toBe(true)
+  expect(SessionEfficiency.repeatedUnchangedEdit([one, two, review])).toBe(false)
+  expect(SessionEfficiency.repeatedUnchangedEdit([one, calls(["read"]), two])).toBe(false)
+  expect(SessionEfficiency.repeatedUnchangedEdit([one, two, calls(["edit"])])).toBe(false)
+  expect(SessionEfficiency.repeatedUnchangedEdit([one, two, failed("third")])).toBe(false)
+  for (const options of [{ provider: true }, { changed: true }, { message: "Unknown effect" }, { structured: true }])
+    expect(SessionEfficiency.repeatedUnchangedEdit([one, failed("exception", options)])).toBe(false)
 })
 
 test("an edit rejected as unchanged does not mask a read loop", () => {

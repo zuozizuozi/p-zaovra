@@ -43,6 +43,18 @@ export function shellFailure(failures: number) {
   )
 }
 
+export function unchangedEdit() {
+  return (
+    "Unchanged edit review: " +
+    select(
+      "Both recent edit calls supplied identical oldString and newString. Nothing changed. Stop resending the file. Before editing again, inspect the exact source and failing assertion. Recover the original test inputs from the test itself. The actual output can already be transformed. Trace one case to the first wrong expression. Replace only its shortest unique fragment with different text, preserve the assertions and verify the result. If you cannot identify a change, explain what remains unresolved.",
+      "Two identical-text edits changed nothing. Inspect the failing test's original input and source. Trace the first wrong expression, replace just that fragment with different text and verify. Preserve assertions.",
+      "连续两次编辑的原文和替换内容都相同，文件没有变化。停止重复发送整个文件。先看源码和失败断言，从测试中找出原始输入。实际输出可能已经经过转换。用一个失败用例找出第一个错误的表达式，只替换能唯一定位它的最短片段，保留原断言并验证。如果找不到可改之处，请说明还没解决的问题。",
+      "连续两次编辑没有改变文件。核对测试中的原始输入和源码，定位第一个错误表达式，只替换这个片段并验证。保留原断言。",
+    )
+  )
+}
+
 export function repeatedResult(attempts: number) {
   return select(
     `Repeated result (${attempts}): inputs, output and observed workspace/process state match. ${attempts >= 10 ? "Strong reminder: inspect the error and environment, state a new hypothesis and change approach." : "Inspect the retained result and choose a concrete change before retrying."} Tools remain available.`,
