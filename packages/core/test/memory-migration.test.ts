@@ -7,6 +7,7 @@ import fileMigration from "@zaovra-ai/core/database/migration/20261115184829_mem
 import digestMigration from "@zaovra-ai/core/database/migration/20261119153927_memory-extracted-digest"
 import deletedExtractions from "@zaovra-ai/core/database/migration/20261212194000_memory-deleted-extractions"
 import tidyHistory from "@zaovra-ai/core/database/migration/20261212205300_memory-tidy-history"
+import automaticRecords from "@zaovra-ai/core/database/migration/20261212223800_memory-automatic-records"
 import { Hash } from "../src/util/hash"
 import { Effect } from "effect"
 import { sql } from "drizzle-orm"
@@ -185,6 +186,60 @@ describe("agent memory migration", () => {
         yield* db.run(sql`INSERT INTO memory_tidy_attempt VALUES ('checkpoint', 100, 50)`)
         yield* DatabaseMigration.applyOnly(db, [tidyHistory])
         expect(yield* tasks()).toEqual(first)
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:", disableWAL: true })), Effect.scoped),
+    )
+  })
+
+  test("retires only provably obsolete automatic records across pages and leaves the evidence intact", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const db = yield* EffectDrizzleSqlite.makeWithDefaults()
+        yield* DatabaseMigration.applyOnly(db, [memoryMigration, fileMigration])
+        const rule = (value: string) => "以后本项目的导出格式固定为 " + value + "。"
+        const shown = "test: \x60Write-Output 'npm test'\x60"
+        for (const [id, scope, text, time, origin, kind, deleted] of [
+          ["a-old", "p1", rule("OLD"), 10, "program", "preference", null],
+          ["a-tie", "p1", rule("TIE"), 10, "program", "preference", null],
+          ["b-other", "p2", rule("OTHER"), 15, "program", "preference", null],
+          ["c-other-field", "p1", "以后本项目的导入格式固定为 CSV。", 5, "program", "preference", null],
+          ["d-complex", "p1", "以后本项目的导出格式固定为 CSV，保留 BOM。", 5, "program", "preference", null],
+          ["e-shown", "p1", shown, 5, "program", "practice", null],
+          ["f-real", "p1", "test: \x60npm test\x60", 5, "program", "practice", null],
+          ["g-manual", "p1", shown, 5, "user", "practice", null],
+          ["h-confirmed", "p1", rule("HUMAN"), 100, "user", "preference", null],
+          ["i-retracted", "p1", "", 100, "program", "preference", 102],
+          ["j-user-layer", "user", rule("GLOBAL"), 4, "program", "preference", null],
+          ["k-user-layer", "user", rule("NEW"), 60, "program", "preference", null],
+          ["l-same-time", "p3", rule("X"), 40, "program", "preference", null],
+          ["m-same-time", "p3", rule("Y"), 40, "program", "preference", null],
+          ["z-latest", "p1", rule("CURRENT"), 30, "program", "preference", null],
+          ["z-prior", "p1", rule("BEFORE"), 12, "program", "preference", null],
+        ] as const) {
+          const key = (kind === "practice" ? "check:" : "said:") + id
+          const verification = deleted ? null : kind === "practice" ? "exit 0" : "the user's own words"
+          yield* db.run(sql`INSERT INTO memory_note
+            (id,scope,key,kind,text,origin,status,verification,time_observed,time_created,time_updated,time_deleted,hits)
+            VALUES (${id},${scope},${key},${kind},${text},${origin},'verified',${verification},${time},1,2,${deleted},3)`)
+        }
+        yield* db.run(sql`WITH RECURSIVE numbers(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM numbers WHERE i<516)
+          INSERT INTO memory_note (id,scope,key,kind,text,origin,status,verification,time_observed,time_created,time_updated)
+          SELECT 'n'||i,'p1','check:padding'||i,'practice','test: keep','program','verified','exit 0',1,1,1 FROM numbers`)
+        const retained = () =>
+          db.all(
+            sql`SELECT id, key, text, hits, origin, scope, time_deleted, time_observed FROM memory_note ORDER BY id`,
+          )
+        const before = yield* retained()
+        const changed = () =>
+          db.all(sql`SELECT id, status, file_revision AS rev FROM memory_note WHERE status <> 'verified' ORDER BY id`)
+        yield* DatabaseMigration.applyOnly(db, [automaticRecords])
+        expect(yield* retained()).toEqual(before)
+        const expected = ["a-old", "a-tie", "e-shown", "z-prior"].map((id) => ({ id, status: "stale", rev: 1 }))
+        expect(yield* changed()).toEqual(expected)
+        yield* DatabaseMigration.applyOnly(db, [automaticRecords])
+        expect(yield* changed()).toEqual(expected)
+        expect(yield* db.get(sql`SELECT count(*) AS n FROM migration WHERE id=${automaticRecords.id}`)).toEqual({
+          n: 1,
+        })
       }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:", disableWAL: true })), Effect.scoped),
     )
   })
