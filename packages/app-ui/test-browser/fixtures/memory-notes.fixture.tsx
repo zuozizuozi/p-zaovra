@@ -24,9 +24,11 @@ let dispose: (() => void) | undefined
 let move: (value: { server?: string; directory?: string }) => void
 let failedRead: "project" | "user" | undefined
 const renderErrors: unknown[] = []
-let response: "ok" | "null" | "failure" = "ok"
+let response: "ok" | "null" | "failure" | "conflict" = "ok"
+let revision: number | "deleted" = 0
 let held: ReturnType<typeof Promise.withResolvers<void>> | undefined
 const calls: {
+  expected: string | null
   server: string
   directory: string | null
   layer: string | null
@@ -101,12 +103,14 @@ async function mount() {
             if (url.pathname === "/api/memory") {
               if (url.searchParams.get("layer") === failedRead)
                 return Response.json({ message: "Read unavailable" }, { status: 503 })
-              return Response.json({ data: [note] })
+              const current = { ...note, text: revision ? "Newer content" : note.text, fileRevision: revision }
+              return Response.json({ data: revision === "deleted" ? [] : [current], version: "list-" + revision })
             }
             throw new Error("Unexpected read: " + url.pathname)
           }
           const body = request.method === "DELETE" ? {} : await request.json()
           calls.push({
+            expected: url.searchParams.get("expected"),
             server,
             directory: url.searchParams.get("location[directory]"),
             layer: url.searchParams.get("layer"),
@@ -116,6 +120,8 @@ async function mount() {
           })
           const result = response
           if (held) await held.promise
+          if (result === "conflict")
+            return Response.json({ _tag: "MemoryNoteConflict", message: "Changed" }, { status: 409 })
           if (result === "failure") return Response.json({ message: "Rejected" }, { status: 503 })
           if (request.method === "DELETE") return new Response(null, { status: 204 })
           return Response.json({ data: result === "null" ? null : { ...note, ...body } })
@@ -157,9 +163,72 @@ afterEach(() => {
   calls.length = 0
   reads.length = 0
   response = "ok"
+  revision = 0
   failedRead = undefined
   renderErrors.length = 0
 })
+
+test("a rejected save keeps the draft next to the new revision until the user reviews it", async () => {
+  await mount()
+  button("common.edit").click()
+  fill("My unsaved draft", true)
+  revision = 1
+  response = "conflict"
+  button("common.save").click()
+  await until(() => calls.length === 1 && !busy())
+  expect(calls[0]?.expected).toBe("0")
+  expect(input(true).value).toBe("My unsaved draft")
+  expect(section().textContent).toContain("Newer content")
+  expect(section().querySelector('[role="alert"]')).not.toBeNull()
+  expect(button("common.save").disabled).toBe(true)
+  input(true).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+  await Bun.sleep(20)
+  expect(calls).toHaveLength(1)
+  response = "ok"
+  section().querySelector<HTMLButtonElement>('[data-action="review-memory-note"]')!.click()
+  expect(calls).toHaveLength(1)
+  button("common.save").click()
+  await until(() => calls.length === 2 && !busy())
+  expect(calls[1]).toMatchObject({ expected: "1", body: { text: "My unsaved draft" } })
+  expect(input(true)).toBeNull()
+})
+
+test("a removed note leaves a copyable draft and no save action", async () => {
+  await mount()
+  button("common.edit").click()
+  fill("Draft of removed note", true)
+  revision = "deleted"
+  response = "conflict"
+  button("common.save").click()
+  await until(() => calls.length === 1 && !busy())
+  expect(section().textContent).toContain("Draft of removed note")
+  expect(button("common.save")).toBeUndefined()
+  expect(calls).toHaveLength(1)
+})
+
+for (const action of ["settings.memory.clear", "common.delete", "settings.memory.use"] as const) {
+  test(action + " uses the displayed version, refreshes on conflict and never retries by itself", async () => {
+    await mount()
+    const clear = action === "settings.memory.clear"
+    if (clear) button(action, "user").click()
+    revision = 1
+    response = "conflict"
+    button(action, "user").click()
+    await until(() => calls.length === 1 && !busy())
+    expect(calls[0]).toMatchObject({ expected: clear ? "list-0" : "0", layer: "user" })
+    expect(section("user").textContent).toContain("Newer content")
+    expect(section("user").textContent).not.toContain(dict["settings.memory.clear.confirm"])
+    expect(section("user").querySelector('[role="alert"]')).not.toBeNull()
+    response = "ok"
+    button(action, "user").click()
+    if (clear) {
+      expect(calls).toHaveLength(1)
+      button(action, "user").click()
+    }
+    await until(() => calls.length === 2 && !busy())
+    expect(calls[1]?.expected).toBe(clear ? "list-1" : "1")
+  })
+}
 
 for (const change of ["directory", "server"] as const) {
   test(`clear confirmation is revoked on ${change} change in the same mounted note panel`, async () => {

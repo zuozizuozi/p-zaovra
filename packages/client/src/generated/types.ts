@@ -106,6 +106,10 @@ export type MemoryTidyError = {
 export const isMemoryTidyError = (value: unknown): value is MemoryTidyError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "MemoryTidyError"
 
+export type MemoryNoteConflict = { readonly _tag: "MemoryNoteConflict"; readonly message: string }
+export const isMemoryNoteConflict = (value: unknown): value is MemoryNoteConflict =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "MemoryNoteConflict"
+
 export type PtyNotFoundError = { readonly _tag: "PtyNotFoundError"; readonly ptyID: string; readonly message: string }
 export const isPtyNotFoundError = (value: unknown): value is PtyNotFoundError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "PtyNotFoundError"
@@ -10352,7 +10356,8 @@ export type MemoryListOutput = {
     readonly files?: JsonValue
     readonly time: { readonly created: number; readonly updated: number; readonly observed: number }
   }>
-}["data"]
+  readonly version?: string | null
+}
 
 export type MemoryCreateInput = {
   readonly location?: {
@@ -10398,11 +10403,18 @@ export type MemoryUpdateInput = {
   readonly location?: {
     readonly location?: { readonly directory?: string | undefined; readonly workspace?: string | undefined } | undefined
     readonly layer?: "project" | "user" | undefined
+    readonly expected?: string | undefined
   }["location"]
   readonly layer?: {
     readonly location?: { readonly directory?: string | undefined; readonly workspace?: string | undefined } | undefined
     readonly layer?: "project" | "user" | undefined
+    readonly expected?: string | undefined
   }["layer"]
+  readonly expected?: {
+    readonly location?: { readonly directory?: string | undefined; readonly workspace?: string | undefined } | undefined
+    readonly layer?: "project" | "user" | undefined
+    readonly expected?: string | undefined
+  }["expected"]
   readonly text?: {
     readonly text?: string | undefined
     readonly kind?: "practice" | "convention" | "pitfall" | "preference" | "decision" | undefined
@@ -10443,11 +10455,18 @@ export type MemoryRemoveInput = {
   readonly location?: {
     readonly location?: { readonly directory?: string | undefined; readonly workspace?: string | undefined } | undefined
     readonly layer?: "project" | "user" | undefined
+    readonly expected?: string | undefined
   }["location"]
   readonly layer?: {
     readonly location?: { readonly directory?: string | undefined; readonly workspace?: string | undefined } | undefined
     readonly layer?: "project" | "user" | undefined
+    readonly expected?: string | undefined
   }["layer"]
+  readonly expected?: {
+    readonly location?: { readonly directory?: string | undefined; readonly workspace?: string | undefined } | undefined
+    readonly layer?: "project" | "user" | undefined
+    readonly expected?: string | undefined
+  }["expected"]
 }
 
 export type MemoryRemoveOutput = void
@@ -10456,11 +10475,18 @@ export type MemoryClearInput = {
   readonly location?: {
     readonly location?: { readonly directory?: string | undefined; readonly workspace?: string | undefined } | undefined
     readonly layer?: "project" | "user" | undefined
+    readonly expected?: string | undefined
   }["location"]
   readonly layer?: {
     readonly location?: { readonly directory?: string | undefined; readonly workspace?: string | undefined } | undefined
     readonly layer?: "project" | "user" | undefined
+    readonly expected?: string | undefined
   }["layer"]
+  readonly expected?: {
+    readonly location?: { readonly directory?: string | undefined; readonly workspace?: string | undefined } | undefined
+    readonly layer?: "project" | "user" | undefined
+    readonly expected?: string | undefined
+  }["expected"]
 }
 
 export type MemoryClearOutput = void

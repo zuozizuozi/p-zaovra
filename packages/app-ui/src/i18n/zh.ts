@@ -1708,6 +1708,11 @@ export const dict = {
   "settings.memory.config.failed": "记忆设置保存失败，请重试这项修改。",
   "settings.memory.read.failed": "笔记读取失败，请重新加载。",
   "settings.memory.reload": "重新加载笔记",
+  "settings.memory.note.conflict": "笔记已在别处变更。请核对最新内容后再操作。",
+  "settings.memory.note.latest": "最新保存的内容",
+  "settings.memory.note.review": "保留草稿，继续编辑",
+  "settings.memory.note.removed": "这条笔记已被删除。你仍可复制下面的草稿。",
+  "settings.memory.note.discard": "丢弃草稿",
   "settings.memory.note.failed": "笔记修改未完成，已保留输入。请检查笔记后重试。",
   "settings.memory.enabled.description":
     "实验功能，默认关闭。关闭后不再记录新内容，新对话也不会带上笔记。已经留下的笔记仍保留在这里，直到你删除。",

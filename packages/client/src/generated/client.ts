@@ -1579,7 +1579,7 @@ export function make(options: ClientOptions) {
           requestOptions,
         ),
       list: (input?: MemoryListInput, requestOptions?: RequestOptions) =>
-        request<{ readonly data: MemoryListOutput }>(
+        request<MemoryListOutput>(
           {
             method: "GET",
             path: `/api/memory`,
@@ -1589,7 +1589,7 @@ export function make(options: ClientOptions) {
             empty: false,
           },
           requestOptions,
-        ).then((value) => value.data),
+        ),
       create: (input: MemoryCreateInput, requestOptions?: RequestOptions) =>
         request<{ readonly data: MemoryCreateOutput }>(
           {
@@ -1608,10 +1608,10 @@ export function make(options: ClientOptions) {
           {
             method: "PATCH",
             path: `/api/memory/${encodeURIComponent(input.id)}`,
-            query: { location: input["location"], layer: input["layer"] },
+            query: { location: input["location"], layer: input["layer"], expected: input["expected"] },
             body: { text: input["text"], kind: input["kind"], status: input["status"] },
             successStatus: 200,
-            declaredStatuses: [401, 400],
+            declaredStatuses: [409, 401, 400],
             empty: false,
           },
           requestOptions,
@@ -1621,9 +1621,9 @@ export function make(options: ClientOptions) {
           {
             method: "DELETE",
             path: `/api/memory/${encodeURIComponent(input.id)}`,
-            query: { location: input["location"], layer: input["layer"] },
+            query: { location: input["location"], layer: input["layer"], expected: input["expected"] },
             successStatus: 204,
-            declaredStatuses: [401, 400],
+            declaredStatuses: [409, 401, 400],
             empty: true,
           },
           requestOptions,
@@ -1633,9 +1633,9 @@ export function make(options: ClientOptions) {
           {
             method: "DELETE",
             path: `/api/memory`,
-            query: { location: input?.["location"], layer: input?.["layer"] },
+            query: { location: input?.["location"], layer: input?.["layer"], expected: input?.["expected"] },
             successStatus: 204,
-            declaredStatuses: [401, 400],
+            declaredStatuses: [409, 401, 400],
             empty: true,
           },
           requestOptions,

@@ -1,10 +1,12 @@
+import { createHash } from "node:crypto"
+import { Database } from "@zaovra-ai/core/database/database"
 import { waitForReadiness } from "../location"
 import { MemoryTidyExecution } from "@zaovra-ai/core/memory/tidy-execution"
 import { Location } from "@zaovra-ai/core/location"
 import { MemoryStore } from "@zaovra-ai/core/memory/store"
 import { MemoryPages } from "@zaovra-ai/core/memory/pages"
 import { MemoryTidy } from "@zaovra-ai/core/memory/tidy"
-import { MemoryPageError, MemoryTidyError } from "@zaovra-ai/protocol/groups/memory"
+import { MemoryNoteConflict, MemoryPageError, MemoryTidyError } from "@zaovra-ai/protocol/groups/memory"
 import { Memory } from "@zaovra-ai/schema/memory"
 import { Context, Effect, Layer } from "effect"
 import { MemoryTidyStore } from "@zaovra-ai/core/memory/tidy-store"
@@ -21,6 +23,46 @@ const scope = (layer: "project" | "user" | undefined) =>
           store.scope({ project: location.project.id, directory: location.directory }),
         ),
       )
+
+// Only IDs and monotonic revisions participate. Reordering a list or changing
+// the other layer cannot invalidate a confirmation, even within a single ms.
+function listVersion(layer: Memory.Scope, notes: readonly Memory.Note[]) {
+  const entries = notes
+    .map((note) => [note.id, note.fileRevision ?? 0] as const)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  return createHash("sha256")
+    .update(JSON.stringify([layer, entries]))
+    .digest("hex")
+}
+
+const changeNote = Effect.fn("Memory.changeNote")(function* <A>(
+  store: MemoryStore.Interface,
+  layer: Memory.Scope,
+  expected: string | undefined,
+  change: Effect.Effect<A>,
+  id?: Memory.ID,
+) {
+  // Legacy clients omit the precondition. With it, hold the same write
+  // transaction over the comparison and the store's mutation (a savepoint).
+  if (expected === undefined) return yield* change
+  const { db } = yield* Database.Service
+  const result = yield* db
+    .transaction(
+      () =>
+        Effect.gen(function* () {
+          if (id) {
+            const note = yield* store.get(id)
+            if (note?.scope !== layer || String(note.fileRevision ?? 0) !== expected) return
+          } else if (listVersion(layer, yield* store.list(layer)) !== expected) return
+          return { value: yield* change }
+        }),
+      { behavior: "immediate" },
+    )
+    .pipe(Effect.orDie)
+  if (!result)
+    return yield* new MemoryNoteConflict({ message: "Memory changed. Review the current notes and try again." })
+  return result.value
+})
 
 export const MemoryHandler = HttpApiBuilder.group(Api, "server.memory", (handlers) =>
   Effect.gen(function* () {
@@ -149,7 +191,9 @@ export const MemoryHandler = HttpApiBuilder.group(Api, "server.memory", (handler
         "memory.list",
         Effect.fn(function* (ctx) {
           const store = yield* MemoryStore.Service
-          return { data: yield* store.list(yield* scope(ctx.query.layer)) }
+          const layer = yield* scope(ctx.query.layer)
+          const data = yield* store.list(layer)
+          return { data, version: listVersion(layer, data) }
         }),
       )
       .handle(
@@ -171,14 +215,23 @@ export const MemoryHandler = HttpApiBuilder.group(Api, "server.memory", (handler
         "memory.update",
         Effect.fn(function* (ctx) {
           const store = yield* MemoryStore.Service
-          return { data: (yield* store.edit(ctx.params.id, ctx.payload, yield* scope(ctx.query.layer))) ?? null }
+          const layer = yield* scope(ctx.query.layer)
+          const note = yield* changeNote(
+            store,
+            layer,
+            ctx.query.expected,
+            store.edit(ctx.params.id, ctx.payload, layer),
+            ctx.params.id,
+          )
+          return { data: note ?? null }
         }),
       )
       .handle(
         "memory.remove",
         Effect.fn(function* (ctx) {
           const store = yield* MemoryStore.Service
-          yield* store.remove(ctx.params.id, yield* scope(ctx.query.layer))
+          const layer = yield* scope(ctx.query.layer)
+          yield* changeNote(store, layer, ctx.query.expected, store.remove(ctx.params.id, layer), ctx.params.id)
           return HttpApiSchema.NoContent.make()
         }),
       )
@@ -188,7 +241,8 @@ export const MemoryHandler = HttpApiBuilder.group(Api, "server.memory", (handler
           const store = yield* MemoryStore.Service
           // Clearing notes invalidates their sources. Pages, including user edits,
           // have their own explicit deletion action.
-          yield* store.clear(yield* scope(ctx.query.layer))
+          const layer = yield* scope(ctx.query.layer)
+          yield* changeNote(store, layer, ctx.query.expected, store.clear(layer))
           return HttpApiSchema.NoContent.make()
         }),
       )

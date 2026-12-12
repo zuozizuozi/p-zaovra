@@ -1897,6 +1897,11 @@ export const dict = {
   "settings.memory.config.failed": "Memory settings could not be saved. Try the change again.",
   "settings.memory.read.failed": "Notes could not be loaded. Reload to try again.",
   "settings.memory.reload": "Reload notes",
+  "settings.memory.note.conflict": "These notes changed elsewhere. Review the latest version before trying again.",
+  "settings.memory.note.latest": "Latest saved text",
+  "settings.memory.note.review": "Keep my draft and continue editing",
+  "settings.memory.note.removed": "This note was removed. You can still copy your draft below.",
+  "settings.memory.note.discard": "Discard draft",
   "settings.memory.note.failed": "The note change was not completed. Your input is kept; check the note and try again.",
   "settings.memory.enabled.description":
     "Experimental and off by default. When off, nothing new is recorded and new conversations do not receive notes. Notes already kept stay here until you delete them.",

@@ -3261,6 +3261,11 @@ export type MemoryTidyError = {
   message: string
 }
 
+export type MemoryNoteConflict = {
+  _tag: "MemoryNoteConflict"
+  message: string
+}
+
 export type OutputFormat1 =
   | {
       type: "text"
@@ -17781,6 +17786,7 @@ export type V2MemoryClearData = {
       workspace?: string
     }
     layer?: "project" | "user"
+    expected?: string
   }
   url: "/api/memory"
 }
@@ -17794,6 +17800,10 @@ export type V2MemoryClearErrors = {
    * UnauthorizedError
    */
   401: UnauthorizedError
+  /**
+   * MemoryNoteConflict
+   */
+  409: MemoryNoteConflict
 }
 
 export type V2MemoryClearError = V2MemoryClearErrors[keyof V2MemoryClearErrors]
@@ -17839,6 +17849,7 @@ export type V2MemoryListResponses = {
    */
   200: {
     data: Array<MemoryNote>
+    version?: string
   }
 }
 
@@ -17895,6 +17906,7 @@ export type V2MemoryRemoveData = {
       workspace?: string
     }
     layer?: "project" | "user"
+    expected?: string
   }
   url: "/api/memory/{id}"
 }
@@ -17908,6 +17920,10 @@ export type V2MemoryRemoveErrors = {
    * UnauthorizedError
    */
   401: UnauthorizedError
+  /**
+   * MemoryNoteConflict
+   */
+  409: MemoryNoteConflict
 }
 
 export type V2MemoryRemoveError = V2MemoryRemoveErrors[keyof V2MemoryRemoveErrors]
@@ -17936,6 +17952,7 @@ export type V2MemoryUpdateData = {
       workspace?: string
     }
     layer?: "project" | "user"
+    expected?: string
   }
   url: "/api/memory/{id}"
 }
@@ -17949,6 +17966,10 @@ export type V2MemoryUpdateErrors = {
    * UnauthorizedError
    */
   401: UnauthorizedError
+  /**
+   * MemoryNoteConflict
+   */
+  409: MemoryNoteConflict
 }
 
 export type V2MemoryUpdateError = V2MemoryUpdateErrors[keyof V2MemoryUpdateErrors]

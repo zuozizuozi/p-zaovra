@@ -6262,7 +6262,7 @@ export class Memory extends HeyApiClient {
   /**
    * Clear memory notes
    *
-   * Delete every note of a project, or every note that follows the user across projects.
+   * Delete all notes of the selected layer. Pass its list version as expected to reject a changed list with 409.
    */
   public clear<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -6271,6 +6271,7 @@ export class Memory extends HeyApiClient {
         workspace?: string
       }
       layer?: "project" | "user"
+      expected?: string
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -6281,6 +6282,7 @@ export class Memory extends HeyApiClient {
           args: [
             { in: "query", key: "location" },
             { in: "query", key: "layer" },
+            { in: "query", key: "expected" },
           ],
         },
       ],
@@ -6295,7 +6297,7 @@ export class Memory extends HeyApiClient {
   /**
    * List memory notes
    *
-   * Retrieve the notes kept for a project, or the notes that follow the user across projects.
+   * List the selected layer and its version. Use the version to guard a clear operation.
    */
   public list<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -6370,7 +6372,7 @@ export class Memory extends HeyApiClient {
   /**
    * Delete a memory note
    *
-   * Delete one note in the selected layer of this location. Defaults to project. Absent and out-of-scope IDs have no effect.
+   * Delete a note in the selected layer (default project). Pass its fileRevision as expected to reject a changed or missing note with 409.
    */
   public remove<ThrowOnError extends boolean = false>(
     parameters: {
@@ -6380,6 +6382,7 @@ export class Memory extends HeyApiClient {
         workspace?: string
       }
       layer?: "project" | "user"
+      expected?: string
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -6391,6 +6394,7 @@ export class Memory extends HeyApiClient {
             { in: "path", key: "id" },
             { in: "query", key: "location" },
             { in: "query", key: "layer" },
+            { in: "query", key: "expected" },
           ],
         },
       ],
@@ -6405,7 +6409,7 @@ export class Memory extends HeyApiClient {
   /**
    * Edit a memory note
    *
-   * Change a note in the selected layer of this location. Defaults to project. Returns null for absent, out-of-scope, read-only or protected notes.
+   * Change a note in the selected layer (default project). Pass its fileRevision as expected to reject stale writes with 409. Returns null for unavailable or protected notes.
    */
   public update<ThrowOnError extends boolean = false>(
     parameters: {
@@ -6415,6 +6419,7 @@ export class Memory extends HeyApiClient {
         workspace?: string
       }
       layer?: "project" | "user"
+      expected?: string
       text?: string
       kind?: "practice" | "convention" | "pitfall" | "preference" | "decision"
       status?: "verified" | "unverified" | "stale"
@@ -6429,6 +6434,7 @@ export class Memory extends HeyApiClient {
             { in: "path", key: "id" },
             { in: "query", key: "location" },
             { in: "query", key: "layer" },
+            { in: "query", key: "expected" },
             { in: "body", key: "text" },
             { in: "body", key: "kind" },
             { in: "body", key: "status" },

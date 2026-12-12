@@ -14,6 +14,12 @@ import { MemoryTidyPanel } from "./memory-tidy"
 import { MemoryPagesPanel, MemorySourceLink } from "./memory-pages"
 
 type Layer = "project" | "user"
+type NoteEdit = { id: string; layer: Layer; expected?: string }
+
+function noteConflict(error: unknown) {
+  const cause = error instanceof Error ? error.cause : undefined
+  return !!cause && typeof cause === "object" && "status" in cause && cause.status === 409
+}
 
 // Everything Zaovra keeps from earlier conversations is listed here and nothing else is used:
 // what the user cannot see, they cannot correct.
@@ -30,7 +36,7 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
   const read = (layer: Layer) =>
     memory()
       .list({ location: location(), layer }, { throwOnError: true })
-      .then((result) => result.data.data)
+      .then((result) => result.data)
   const [recovery, recoveryActions] = createResource(
     () => (directory() ? ([serverSdk().scope, directory()] as const) : undefined),
     async () => (await memory().recovery({ location: location() }, { throwOnError: true })).data.data,
@@ -59,12 +65,13 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
     () => read("user"),
   )
   const [state, setState] = createStore({
-    editing: undefined as string | undefined,
+    editing: undefined as NoteEdit | undefined,
     text: "",
     draft: { project: "", user: "" },
-    confirming: undefined as { server: string; directory?: string; layer: Layer } | undefined,
+    confirming: undefined as { server: string; directory?: string; layer: Layer; expected?: string } | undefined,
     noteBusy: false,
     noteError: undefined as Layer | undefined,
+    conflict: undefined as Layer | undefined,
     pagesRevision: 0,
     saving: false,
     configError: false,
@@ -83,6 +90,7 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
           confirming: undefined,
           noteBusy: false,
           noteError: undefined,
+          conflict: undefined,
         })
       },
     ),
@@ -125,8 +133,14 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
       (layer === "project" ? frozen() || project.loading || !!project.error : user.loading || !!user.error)
     )
       return
-    if (id && !(layer === "project" ? project() : user())?.some((note) => note.id === id)) return
-    if (action === "save" && state.editing !== id) return
+    const note = id ? (layer === "project" ? project() : user())?.data.find((note) => note.id === id) : undefined
+    if (id && !note) return
+    const expected = action === "clear" ? state.confirming?.expected : note?.fileRevision?.toString()
+    if (
+      action === "save" &&
+      (state.editing?.id !== id || state.editing?.layer !== layer || state.editing.expected !== expected)
+    )
+      return
     if (action === "clear" && !confirmed(layer)) return
     const text = (action === "add" ? state.draft[layer] : state.text).trim()
     if ((action === "add" || action === "save") && !text) return
@@ -136,7 +150,7 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
     const selection = { location: target ? { directory: target } : undefined, layer }
     const revision = ++pendingNotes.revision
     const current = () => pendingNotes.revision === revision && serverSdk().scope === server && directory() === target
-    setState({ noteBusy: true, noteError: undefined })
+    setState({ noteBusy: true, noteError: undefined, conflict: undefined })
     try {
       const accepted = await (action === "add"
         ? client
@@ -145,13 +159,18 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
         : action === "save" || action === "adopt"
           ? client
               .update(
-                { ...selection, id: id!, ...(action === "save" ? { text } : { status: "verified" as const }) },
+                {
+                  ...selection,
+                  expected,
+                  id: id!,
+                  ...(action === "save" ? { text } : { status: "verified" as const }),
+                },
                 { throwOnError: true },
               )
               .then((result) => result.data.data !== null)
           : action === "remove"
-            ? client.remove({ ...selection, id: id! }, { throwOnError: true }).then(() => true)
-            : client.clear(selection, { throwOnError: true }).then(() => true))
+            ? client.remove({ ...selection, expected, id: id! }, { throwOnError: true }).then(() => true)
+            : client.clear({ ...selection, expected }, { throwOnError: true }).then(() => true))
       if (!current()) return
       if (!accepted) {
         setState("noteError", layer)
@@ -164,8 +183,14 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
         setState("pagesRevision", (value) => value + 1)
       }
       await Promise.resolve(reload(layer)).catch(() => undefined)
-    } catch {
-      if (current()) setState("noteError", layer)
+    } catch (error) {
+      if (!current()) return
+      if (!noteConflict(error)) {
+        setState("noteError", layer)
+        return
+      }
+      setState({ confirming: undefined, conflict: layer })
+      await Promise.resolve(reload(layer)).catch(() => undefined)
     } finally {
       if (current()) setState("noteBusy", false)
     }
@@ -183,13 +208,20 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
             <h3 class="text-sm font-medium">{language.t(`settings.memory.${layer}.title`)}</h3>
             <p class="text-xs text-v2-text-text-muted">{language.t(`settings.memory.${layer}.description`)}</p>
           </div>
-          <Show when={!notes.error && (notes()?.length ?? 0) > 0}>
+          <Show when={!notes.error && (notes()?.data.length ?? 0) > 0}>
             <Show
               when={confirmed(layer)}
               fallback={
                 <ButtonV2
                   variant="neutral"
-                  onClick={() => setState("confirming", { server: serverSdk().scope, directory: directory(), layer })}
+                  onClick={() =>
+                    setState("confirming", {
+                      server: serverSdk().scope,
+                      directory: directory(),
+                      layer,
+                      expected: notes()?.version,
+                    })
+                  }
                 >
                   {language.t("settings.memory.clear")}
                 </ButtonV2>
@@ -209,83 +241,122 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
         </div>
         <SettingsListV2>
           <Show
-            when={!notes.error && (notes()?.length ?? 0) > 0}
+            when={!notes.error && (notes()?.data.length ?? 0) > 0}
             fallback={
               <Show when={!notes.error && !notes.loading}>
                 <p class="text-xs text-v2-text-text-muted">{language.t("settings.memory.empty")}</p>
               </Show>
             }
           >
-            <For each={notes.error ? [] : notes()}>
-              {(note) => (
-                <div data-slot="settings-memory-note" class="settings-v2-servers-row">
-                  <Show
-                    when={state.editing === note.id}
-                    fallback={
-                      <>
-                        <div class="flex min-w-0 flex-col gap-1">
-                          <span class="break-words text-sm">{note.text}</span>
-                          <span class="text-xs text-v2-text-text-muted">
-                            {language.t(`settings.memory.kind.${note.kind}`)}
-                            {" · "}
-                            {language.t(`settings.memory.origin.${note.origin}`)}
-                            {" · "}
-                            {language.t(`settings.memory.status.${note.status}`)}
-                            {" · "}
-                            {new Date(note.time.observed).toLocaleDateString()}
-                          </span>
-                          <Show when={fileState(note.files)} keyed>
-                            {(status) => (
-                              <span class="text-xs text-v2-text-text-muted">
-                                {language.t(`settings.memory.files.${status}`)}
-                              </span>
-                            )}
-                          </Show>
-                          <Show when={note.sessionID} keyed>
-                            {(sessionID) => <MemorySourceLink sessionID={sessionID} seq={note.seq} />}
-                          </Show>
-                        </div>
-                        <div class="settings-v2-servers-actions">
-                          <Show when={note.status !== "verified"}>
-                            <ButtonV2 variant="neutral" onClick={() => void changeNote(layer, "adopt", note.id)}>
-                              {language.t("settings.memory.use")}
+            <For each={notes.error ? [] : notes()?.data}>
+              {(note) => {
+                const edit = { id: note.id, layer, expected: note.fileRevision?.toString() }
+                const changed = () => state.editing?.expected !== edit.expected
+                return (
+                  <div data-slot="settings-memory-note" class="settings-v2-servers-row">
+                    <Show
+                      when={state.editing?.id === note.id && state.editing.layer === layer}
+                      fallback={
+                        <>
+                          <div class="flex min-w-0 flex-col gap-1">
+                            <span class="break-words text-sm">{note.text}</span>
+                            <span class="text-xs text-v2-text-text-muted">
+                              {language.t(`settings.memory.kind.${note.kind}`)}
+                              {" · "}
+                              {language.t(`settings.memory.origin.${note.origin}`)}
+                              {" · "}
+                              {language.t(`settings.memory.status.${note.status}`)}
+                              {" · "}
+                              {new Date(note.time.observed).toLocaleDateString()}
+                            </span>
+                            <Show when={fileState(note.files)} keyed>
+                              {(status) => (
+                                <span class="text-xs text-v2-text-text-muted">
+                                  {language.t(`settings.memory.files.${status}`)}
+                                </span>
+                              )}
+                            </Show>
+                            <Show when={note.sessionID} keyed>
+                              {(sessionID) => <MemorySourceLink sessionID={sessionID} seq={note.seq} />}
+                            </Show>
+                          </div>
+                          <div class="settings-v2-servers-actions">
+                            <Show when={note.status !== "verified"}>
+                              <ButtonV2 variant="neutral" onClick={() => void changeNote(layer, "adopt", note.id)}>
+                                {language.t("settings.memory.use")}
+                              </ButtonV2>
+                            </Show>
+                            <ButtonV2 variant="neutral" onClick={() => setState({ editing: edit, text: note.text })}>
+                              {language.t("common.edit")}
                             </ButtonV2>
-                          </Show>
-                          <ButtonV2 variant="neutral" onClick={() => setState({ editing: note.id, text: note.text })}>
-                            {language.t("common.edit")}
+                            <ButtonV2 variant="neutral" onClick={() => void changeNote(layer, "remove", note.id)}>
+                              {language.t("common.delete")}
+                            </ButtonV2>
+                          </div>
+                        </>
+                      }
+                    >
+                      <div class="flex min-w-0 flex-1 flex-col gap-2">
+                        <Show when={changed()}>
+                          <span class="break-words text-xs text-v2-text-text-muted">
+                            {language.t("settings.memory.note.latest")}
+                          </span>
+                          <span class="break-words text-sm">{note.text}</span>
+                          <ButtonV2
+                            data-action="review-memory-note"
+                            variant="neutral"
+                            onClick={() => setState({ editing: edit, conflict: undefined })}
+                          >
+                            {language.t("settings.memory.note.review")}
                           </ButtonV2>
-                          <ButtonV2 variant="neutral" onClick={() => void changeNote(layer, "remove", note.id)}>
-                            {language.t("common.delete")}
-                          </ButtonV2>
-                        </div>
-                      </>
-                    }
-                  >
-                    <TextInputV2
-                      appearance="base"
-                      class="min-w-0 flex-1"
-                      value={state.text}
-                      aria-label={language.t("common.edit")}
-                      onInput={(event) => setState("text", event.currentTarget.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") void changeNote(layer, "save", note.id)
-                        if (event.key === "Escape") setState("editing", undefined)
-                      }}
-                    />
-                    <div class="settings-v2-servers-actions">
-                      <ButtonV2 variant="neutral" onClick={() => void changeNote(layer, "save", note.id)}>
-                        {language.t("common.save")}
-                      </ButtonV2>
-                      <ButtonV2 variant="neutral" onClick={() => setState("editing", undefined)}>
-                        {language.t("common.cancel")}
-                      </ButtonV2>
-                    </div>
-                  </Show>
-                </div>
-              )}
+                        </Show>
+                        <TextInputV2
+                          appearance="base"
+                          class="min-w-0 flex-1"
+                          value={state.text}
+                          aria-label={language.t("common.edit")}
+                          onInput={(event) => setState("text", event.currentTarget.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") void changeNote(layer, "save", note.id)
+                            if (event.key === "Escape") setState("editing", undefined)
+                          }}
+                        />
+                      </div>
+                      <div class="settings-v2-servers-actions">
+                        <ButtonV2
+                          variant="neutral"
+                          disabled={changed()}
+                          onClick={() => void changeNote(layer, "save", note.id)}
+                        >
+                          {language.t("common.save")}
+                        </ButtonV2>
+                        <ButtonV2 variant="neutral" onClick={() => setState("editing", undefined)}>
+                          {language.t("common.cancel")}
+                        </ButtonV2>
+                      </div>
+                    </Show>
+                  </div>
+                )
+              }}
             </For>
           </Show>
         </SettingsListV2>
+        <Show
+          when={
+            !notes.error &&
+            !notes.loading &&
+            state.editing?.layer === layer &&
+            !notes()?.data.some((note) => note.id === state.editing?.id)
+          }
+        >
+          <div class="flex flex-col gap-2">
+            <span class="text-xs text-v2-text-text-muted">{language.t("settings.memory.note.removed")}</span>
+            <p class="select-text break-words whitespace-pre-wrap text-sm">{state.text}</p>
+            <ButtonV2 variant="neutral" onClick={() => setState({ editing: undefined, text: "", conflict: undefined })}>
+              {language.t("settings.memory.note.discard")}
+            </ButtonV2>
+          </div>
+        </Show>
         <div class="flex items-center gap-2">
           <TextInputV2
             appearance="base"
@@ -320,6 +391,9 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
       </Show>
       <Show when={state.noteError === layer}>
         <p role="alert">{language.t("settings.memory.note.failed")}</p>
+      </Show>
+      <Show when={state.conflict === layer && !notes.error}>
+        <p role="alert">{language.t("settings.memory.note.conflict")}</p>
       </Show>
     </section>
   )
