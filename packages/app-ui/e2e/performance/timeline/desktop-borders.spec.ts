@@ -12,7 +12,7 @@ for (const scheme of ["light", "dark"] as const) {
     await page.setViewportSize({ width: 1440, height: 960 })
     await mockStressTimeline(page)
     await installTimelineSettings(page)
-    await installStressSessionTabs(page)
+    await installStressSessionTabs(page, { desktop: true })
     await page.addInitScript((scheme) => {
       localStorage.setItem("zaovra-theme-id", "oc-2")
       localStorage.setItem("zaovra-color-scheme", scheme)

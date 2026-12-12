@@ -14,7 +14,7 @@ export default {
   reporter: [["html", { outputFolder: "../playwright-report/performance", open: "never" }], ["line"]],
   webServer: {
     ...config.webServer,
-    command: `bun run build && bun run serve -- --host 0.0.0.0 --port ${port} --strictPort`,
+    command: `bun run build --config e2e/frontend549.vite.config.ts && bun run serve -- --host 0.0.0.0 --port ${port} --strictPort`,
     reuseExistingServer: false,
   },
 }

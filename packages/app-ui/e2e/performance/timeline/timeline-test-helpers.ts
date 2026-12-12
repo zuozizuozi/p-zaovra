@@ -37,10 +37,26 @@ export function mockStressTimeline(
   })
 }
 
-export async function installStressSessionTabs(page: Page, input?: { draftID?: string; sessionIDs?: string[] }) {
+export async function installStressSessionTabs(
+  page: Page,
+  input?: { draftID?: string; sessionIDs?: string[]; desktop?: boolean },
+) {
   const server = stressServer()
+  if (input?.desktop) {
+    // The ordinary browser entry has no desktop rail or sidebar. Serve the
+    // production-built desktop fixture at the actual deep link, retaining the
+    // browser's history and the same server mocks as the web navigation tests.
+    await page.route("**/*", async (route) => {
+      const request = route.request()
+      if (!request.isNavigationRequest() || new URL(request.url()).origin !== server) return route.fallback()
+      const response = await route.fetch({ url: server + "/e2e/fixtures/desktop550.html" })
+      const html = await response.text()
+      if (!response.ok() || !html.includes("Zaovra 550")) throw new Error("Missing desktop performance fixture")
+      return route.fulfill({ response, body: html.replace('<html lang="zh">', '<html lang="en">') })
+    })
+  }
   await page.addInitScript(
-    ({ directory, sessionIDs, dirBase64, server, draftID }) => {
+    ({ directory, sessionIDs, dirBase64, server, draftID, windowID }) => {
       localStorage.setItem(
         "zaovra.global.dat:server",
         JSON.stringify({
@@ -49,7 +65,7 @@ export async function installStressSessionTabs(page: Page, input?: { draftID?: s
         }),
       )
       localStorage.setItem(
-        "zaovra.window.browser.dat:tabs",
+        `zaovra.window.${windowID}.dat:tabs`,
         JSON.stringify([
           ...sessionIDs.map((sessionId) => ({
             type: "session",
@@ -67,6 +83,7 @@ export async function installStressSessionTabs(page: Page, input?: { draftID?: s
       dirBase64: base64Encode(fixture.directory),
       server,
       draftID: input?.draftID,
+      windowID: input?.desktop ? "qa550" : "browser",
     },
   )
 }

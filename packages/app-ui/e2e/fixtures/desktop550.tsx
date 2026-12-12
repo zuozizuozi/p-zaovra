@@ -21,7 +21,7 @@ const platform: Platform = {
 render(
   () => (
     <PlatformProvider value={platform}>
-      <AppBaseProviders locale="zh">
+      <AppBaseProviders locale={document.documentElement.lang === "en" ? "en" : "zh"}>
         <AppInterface
           disableHealthCheck
           defaultServer={ServerConnection.Key.make(location.origin)}

@@ -13,7 +13,10 @@ for (const entry of ["home", "sidebar", "shortcut", "legacy", "reuse"] as const)
     test(`history back and forward after ${entry}, typed=${typed}`, async ({ page }, info) => {
       await mockStressTimeline(page)
       await installTimelineSettings(page)
-      await installStressSessionTabs(page, entry === "reuse" ? { draftID: "retained_empty" } : undefined)
+      await installStressSessionTabs(page, {
+        desktop: entry === "home" || entry === "sidebar" || entry === "reuse",
+        draftID: entry === "reuse" ? "retained_empty" : undefined,
+      })
       const source = stressSessionHref(fixture.sourceID)
       const started = Date.now()
       await page.goto(source)
@@ -23,7 +26,7 @@ for (const entry of ["home", "sidebar", "shortcut", "legacy", "reuse"] as const)
         contentType: "application/json",
       })
       if (entry === "home" || entry === "reuse")
-        await page.locator('[data-component="desktop-rail"]').getByRole("button").first().click()
+        await page.locator('[data-component="desktop-rail"]').getByRole("button", { name: "Home", exact: true }).click()
       if (entry === "sidebar" && !(await page.locator('[data-component="desktop-sidebar-v2"]').isVisible()))
         await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click()
       if (entry === "sidebar")

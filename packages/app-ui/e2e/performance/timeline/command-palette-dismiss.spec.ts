@@ -5,7 +5,7 @@ for (const action of ["backdrop", "close", "escape"] as const) {
   test(`command palette cancels with ${action} without changing the draft`, async ({ page }) => {
     await mockStressTimeline(page)
     await installTimelineSettings(page)
-    await installStressSessionTabs(page)
+    await installStressSessionTabs(page, { desktop: true })
     await page.goto("/")
     const input = page.locator('[data-component="prompt-input-v2"] [contenteditable="true"]').first()
     await expect(input).toBeVisible()
