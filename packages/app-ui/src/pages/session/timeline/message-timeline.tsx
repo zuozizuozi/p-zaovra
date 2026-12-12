@@ -1240,7 +1240,7 @@ export function MessageTimeline(props: {
   const answerMessages = projection.answerMessages
   const processParts = projection.processParts
   const snapshotWarning = createMemo(() => {
-    const messages = sessionMessages().toSorted((a, b) => a.time.created - b.time.created || a.id.localeCompare(b.id))
+    const messages = projection.chronologicalMessages()
     for (const message of messages) {
       if (message.role !== "assistant") continue
       if (
@@ -1612,7 +1612,7 @@ export function MessageTimeline(props: {
         const modelChanged = () => {
           const group = assistantPartRow().group
           const ref = group.type === "part" ? group.ref : group.refs[0]
-          const messages = sessionMessages()
+          const messages = projection.chronologicalMessages()
           const index = messages.findIndex((message) => message.id === ref?.messageID)
           const current = messages[index]
           const previous = messages.slice(0, index).findLast((message) => message.role === "assistant")

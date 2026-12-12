@@ -1,4 +1,5 @@
 import type { Message, Part } from "@zaovra-ai/sdk/v2"
+import { compareTranscript } from "@zaovra-ai/session-ui/turn-ownership"
 import { artifactPath } from "./artifact-path"
 
 export type TurnDeliverable = {
@@ -17,20 +18,28 @@ export function turnDeliverables(input: {
   messageID: string
   directory: string
 }) {
-  const start = input.messages.findIndex((message) => message.id === input.messageID)
+  const messages = input.messages.toSorted(compareTranscript)
+  const start = messages.findIndex((message) => message.id === input.messageID)
   if (start < 0) return []
   const outputs = new Map<string, TurnDeliverable>()
   const declared = new Set<string>()
   const produced = new Set<string>()
   const logs = new Set<string>()
   const normalize = (target: string) => artifactPath(target, input.directory, /^file:\/\//i.test(target))?.path
-  const following = input.messages.slice(start + 1)
+  const following = messages.slice(start + 1)
   const end = following.findIndex(
     (message) =>
       message.role === "user" &&
       !(input.parts[message.id] ?? []).some((part) => part.type === "text" && part.synthetic),
   )
-  const turn = end < 0 ? following : following.slice(0, end)
+  const turn = (end < 0 ? following : following.slice(0, end)).filter(
+    (message) => !message.turn || message.turn === input.messageID,
+  )
+  // Queue admission can precede writes by the previous task. Only use a
+  // reply-only file declaration within this turn's actual execution window.
+  const first = turn.find((message) => message.role === "assistant")
+  const after =
+    first?.seq !== undefined ? Math.max(messages[start].time.created, first.time.created) : messages[start].time.created
   const final = turn.findLast((message) => message.role === "assistant" && message.time.completed)?.id
   // A completed provider message is not the end while a later assistant is still streaming.
   const before = turn.findLast((message) => message.role === "assistant")?.time.completed
@@ -107,7 +116,6 @@ export function turnDeliverables(input: {
       continue
     }
     if (logs.has(target)) continue
-    const after = input.messages[start].time.created
     if (Number.isFinite(after) && after > 0)
       outputs.set(target, { target, kind: "file", source: "reply", after, ...(before ? { before } : {}) })
   }

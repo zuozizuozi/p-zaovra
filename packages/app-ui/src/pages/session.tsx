@@ -5,6 +5,8 @@ import { useDialog } from "@zaovra-ai/ui/context/dialog"
 import { FileLinkContext } from "@zaovra-ai/session-ui/context/file-link"
 import { artifactPath, artifactPreviewable } from "@/utils/artifact-path"
 import { turnDeliverables } from "@/utils/turn-deliverables"
+import { newestMessage } from "@/context/newest-message"
+import { isContinuation } from "@zaovra-ai/session-ui/turn-ownership"
 import { TurnDeliverables } from "@/components/turn-deliverables"
 import { SessionPanelControls } from "@/components/session/session-panel-controls"
 import { createQuery, skipToken, useMutation, useQueryClient } from "@tanstack/solid-query"
@@ -792,14 +794,14 @@ export default function Page() {
     }
   })
   const refreshVcs = debounce(() => void queryClient.invalidateQueries({ queryKey: vcsKey() }), 100)
-  const turnMessageID = createMemo(
-    () =>
-      messages().findLast(
-        (message) =>
-          message.role === "user" &&
-          !(sync().data.part[message.id] ?? []).some((part) => part.type === "text" && part.synthetic),
-      )?.id,
+  const prompts = createMemo(() =>
+    userMessages().filter(
+      (message) =>
+        !serverSync().session.pendingDelivery(message.sessionID, message.id) &&
+        !isContinuation(sync().data.part[message.id] ?? []),
+    ),
   )
+  const turnMessageID = createMemo(() => prompts().at(-1)?.id)
   const delivered = createMemo(() => {
     const messageID = turnMessageID()
     if (!params.id || !messageID || info()?.revert || sync().data.session_working(params.id)) return []
@@ -809,7 +811,7 @@ export default function Page() {
     const sessionID = params.id
     // Shell and synthetic history rows render as users, but do not own a turn diff.
     const messageID = turnMessageID()
-    const latest = messages().findLast((message) => message.role === "assistant")
+    const latest = newestMessage(messages().filter((message) => message.role === "assistant"))
     return {
       queryKey: ["session-turn-diff", serverSDK().scope, sessionID, messageID, latest?.id, latest?.time.completed],
       enabled:
@@ -2118,7 +2120,9 @@ export default function Page() {
 
       const client = sdk().client
       const target = sync()
-      const next = userMessages().find((item) => item.id > id)
+      const index = prompts().findIndex((item) => item.id === id)
+      if (index < 0) return
+      const next = prompts()[index + 1]
       const last = target.session.get(sessionID)?.revert
 
       await runPromptRollbackMutation({
@@ -2165,9 +2169,12 @@ export default function Page() {
   const rolled = createMemo(() => {
     const id = revertMessageID()
     if (!id) return []
-    return userMessages()
-      .filter((item) => item.id >= id)
-      .map((item) => ({ id: item.id, text: line(item.id) }))
+    const index = prompts().findIndex((item) => item.id === id)
+    return index < 0
+      ? []
+      : prompts()
+          .slice(index)
+          .map((item) => ({ id: item.id, text: line(item.id) }))
   })
 
   // attachment bytes are embedded as a data URL, so downloading always works;

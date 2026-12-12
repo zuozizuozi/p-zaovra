@@ -1,5 +1,16 @@
 import type { Message, Part, SessionStatus } from "@zaovra-ai/sdk/v2"
 
+// A queued prompt keeps its admission time when promoted, even after a
+// later steer. Imported rows can have negative sequences. Pending bubbles
+// follow the durable transcript and legacy sessions have no sequences.
+export function compareTranscript(a: Message, b: Message) {
+  return (
+    (a.seq ?? Number.MAX_SAFE_INTEGER) - (b.seq ?? Number.MAX_SAFE_INTEGER) ||
+    (a.time?.created ?? 0) - (b.time?.created ?? 0) ||
+    a.id.localeCompare(b.id)
+  )
+}
+
 /** Pending inputs have no provider turn yet. Older unfinished history cannot claim a newer promoted turn. */
 export function activeTurnMessage(
   messages: readonly Message[],
@@ -8,7 +19,7 @@ export function activeTurnMessage(
   pending?: (id: string) => boolean,
 ) {
   if (status.type === "idle") return
-  const chronological = messages.toSorted((a, b) => a.time.created - b.time.created || a.id.localeCompare(b.id))
+  const chronological = messages.toSorted(compareTranscript)
   const current = chronological.findLast(
     (message) =>
       message.role === "user" &&
@@ -47,14 +58,17 @@ export function isContinuation(parts: readonly Part[]) {
 /** Display ownership only. The store remains ID-sorted for binary lookup. */
 export function displayTurnOwners(messages: readonly Message[], parts: (id: string) => readonly Part[]) {
   const byID = new Map(messages.map((message) => [message.id, message]))
-  const users = messages
-    .filter((message) => message.role === "user")
-    .toSorted((a, b) => a.time.created - b.time.created || a.id.localeCompare(b.id))
+  const users = messages.filter((message) => message.role === "user").toSorted(compareTranscript)
   const fallback = new Map<string, string | undefined>()
   const previous = new Map<string, string | undefined>()
   for (let start = 0; start < users.length; ) {
     let end = start + 1
-    while (end < users.length && users[end].time.created === users[start].time.created) end++
+    while (
+      end < users.length &&
+      users[end].seq === users[start].seq &&
+      users[end].time.created === users[start].time.created
+    )
+      end++
     const group = users.slice(start, end)
     const sessions = new Map<string, typeof group>()
     group.forEach((message) => {

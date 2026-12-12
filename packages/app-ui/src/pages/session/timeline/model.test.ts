@@ -6,6 +6,20 @@ const user = (id: string) => ({ id, role: "user" }) as UserMessage
 const assistant = (id: string) => ({ id, role: "assistant" }) as AssistantMessage
 
 describe("timeline model", () => {
+  test("promoted user messages follow execution order, with local and unpromoted bubbles last", () => {
+    const items = [
+      { ...user("msg_1"), time: { created: 3 }, seq: -1 },
+      { ...user("msg_2"), time: { created: 4 }, seq: 180 },
+      { ...user("msg_3"), time: { created: 5 } },
+      { ...user("msg_4"), time: { created: 6 }, seq: 54 },
+      { ...user("msg_5"), time: { created: 7 }, seq: 179 },
+    ]
+    const users = selectUserMessages(items)
+    expect(users.map((item) => item.id)).toEqual(["msg_1", "msg_4", "msg_5", "msg_2", "msg_3"])
+    expect(selectVisibleUserMessages(users, "msg_2").map((item) => item.id)).toEqual(["msg_1", "msg_4", "msg_5"])
+    expect(items[1].id).toBe("msg_2")
+  })
+
   test("selects users and applies the revert boundary", () => {
     const messages: Message[] = [user("msg_1"), assistant("msg_2"), user("msg_3"), user("msg_5")]
     const users = selectUserMessages(messages)

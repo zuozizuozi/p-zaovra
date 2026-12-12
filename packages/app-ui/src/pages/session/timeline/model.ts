@@ -1,4 +1,5 @@
 import type { Message, UserMessage } from "@zaovra-ai/sdk/v2"
+import { compareTranscript } from "@zaovra-ai/session-ui/turn-ownership"
 import { createMemo, createResource, onCleanup, untrack, type Accessor } from "solid-js"
 import { useServerSync } from "@/context/server-sync"
 import { useSync } from "@/context/sync"
@@ -95,9 +96,7 @@ export function createTimelineModel(input: {
 }
 
 export function selectUserMessages(messages: Message[]) {
-  return messages
-    .filter((message): message is UserMessage => message.role === "user")
-    .toSorted((a, b) => (a.time?.created ?? 0) - (b.time?.created ?? 0) || a.id.localeCompare(b.id))
+  return messages.filter((message): message is UserMessage => message.role === "user").toSorted(compareTranscript)
 }
 
 export function isTimelineReady(messages: Message[] | undefined, loading: boolean) {

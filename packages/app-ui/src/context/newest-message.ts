@@ -1,17 +1,13 @@
 import type { Message, Part } from "@zaovra-ai/sdk/v2/client"
+import { compareTranscript } from "@zaovra-ai/session-ui/turn-ownership"
 
 /**
- * The message that was created last. The session store keeps messages sorted by ID for lookup, and
- * IDs are not chronological across kinds: a command record's ID sorts after every reply's.
+ * The transcript tail. The store stays sorted by ID for lookup, and
+ * neither command IDs nor the creation time of queued inputs define it.
  */
-export function newestMessage(messages: readonly Message[] | undefined) {
-  return messages?.reduce<Message | undefined>(
-    (newest, message) =>
-      !newest ||
-      message.time.created > newest.time.created ||
-      (message.time.created === newest.time.created && message.id > newest.id)
-        ? message
-        : newest,
+export function newestMessage<T extends Message>(messages: readonly T[] | undefined) {
+  return messages?.reduce<T | undefined>(
+    (newest, message) => (!newest || compareTranscript(newest, message) < 0 ? message : newest),
     undefined,
   )
 }

@@ -3,7 +3,12 @@ import { SessionRequest } from "@zaovra-ai/schema/session-request"
 import { createMemo, mapArray, type Accessor } from "solid-js"
 import { reuseTimelineRows } from "./row-reconciliation"
 import { Timeline, TimelineRow } from "./rows"
-import { activeTurnMessage, displayTurnOwners, isContinuation } from "@zaovra-ai/session-ui/turn-ownership"
+import {
+  activeTurnMessage,
+  compareTranscript,
+  displayTurnOwners,
+  isContinuation,
+} from "@zaovra-ai/session-ui/turn-ownership"
 import { processMessages } from "./process-messages"
 import { quietToolFailures } from "@zaovra-ai/session-ui/tool-recovery"
 import { processToolFailures } from "./tool-process"
@@ -52,9 +57,7 @@ export function createTimelineProjection(input: {
   recoveryID?: Accessor<string | undefined>
 }) {
   const messageByID = createMemo(() => new Map(input.messages().map((message) => [message.id, message] as const)))
-  const chronologicalMessages = createMemo(() =>
-    input.messages().toSorted((a, b) => a.time.created - b.time.created || a.id.localeCompare(b.id)),
-  )
+  const chronologicalMessages = createMemo(() => input.messages().toSorted(compareTranscript))
   const displayTurns = createMemo(() => displayTurnOwners(input.messages(), input.parts))
   const assistantMessagesByParent = createMemo(() => {
     const result = new Map<string, AssistantMessage[]>()
@@ -158,10 +161,11 @@ export function createTimelineProjection(input: {
     )
     const recoveryID = input.status().type === "idle" ? input.recoveryID?.() : undefined
     const projected = [...groups]
-      .sort(
-        ([a], [b]) =>
-          (messageByID().get(a)?.time.created ?? 0) - (messageByID().get(b)?.time.created ?? 0) || a.localeCompare(b),
-      )
+      .sort(([a], [b]) => {
+        const left = messageByID().get(a)
+        const right = messageByID().get(b)
+        return left && right ? compareTranscript(left, right) : a.localeCompare(b)
+      })
       .flatMap(([owner, rows]) => {
         const continuations = rows.flatMap((row) =>
           row._tag === "UserMessage" && isContinuation(input.parts(row.userMessageID)) ? [row.userMessageID] : [],
@@ -277,6 +281,7 @@ export function createTimelineProjection(input: {
 
   return {
     activeMessageID,
+    chronologicalMessages,
     answerMessages,
     processParts,
     quietParts,

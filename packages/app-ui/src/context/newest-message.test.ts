@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import type { Message } from "@zaovra-ai/sdk/v2/client"
-import { newestMessage } from "./newest-message"
+import { newestMessage, newestPrompt } from "./newest-message"
 
 const message = (id: string, role: "user" | "assistant", created: number) =>
   ({ id, role, sessionID: "ses", time: { created } }) as Message
@@ -20,4 +20,14 @@ test("the reply that ended a turn is newest even though a command record sorts a
 test("nothing is newest in an empty or unloaded session", () => {
   expect(newestMessage([])).toBeUndefined()
   expect(newestMessage(undefined)).toBeUndefined()
+})
+
+test("a promoted queue outranks a later timestamp and an earlier answer", () => {
+  const messages = [
+    { ...message("queued", "user", 2), seq: 17 },
+    { ...message("steered", "user", 3), seq: 8 },
+    { ...message("answer", "assistant", 4), seq: 12 },
+  ]
+  expect(newestMessage(messages)?.id).toBe("queued")
+  expect(newestPrompt(messages, () => [])?.id).toBe("queued")
 })

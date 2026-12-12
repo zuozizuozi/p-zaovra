@@ -88,6 +88,21 @@ test("unhydrated roots and cross-session sources never lend a newer owner", () =
   ).toBe("followup")
 })
 
+test("a queued input promoted after a later steer owns the next response", () => {
+  const messages = [
+    { ...user("old", 1), seq: -2 },
+    { ...user("queued", 2), seq: 180 },
+    { ...user("continue", 3), seq: 54 },
+    { ...answer("finished", "continue", 4), seq: 158, finish: "stop" },
+    { ...user("receipt", 5), seq: 179 },
+    user("pending", 6),
+  ]
+  const parts = (id: string) => (id === "receipt" ? [text(id)] : [human(id)])
+  expect(displayTurnOwners(messages, parts).get("receipt")).toBe("continue")
+  expect(activeTurnMessage(messages, parts, { type: "busy" }, (id) => id === "pending")).toBe("queued")
+  expect(messages.map((item) => item.id)).toEqual(["old", "queued", "continue", "finished", "receipt", "pending"])
+})
+
 test("a turn waiting for an automatic retry is still the active turn", () => {
   const failed = { ...answer("msg_2_failed", "msg_1_human", 2), finish: "error" } as AssistantMessage
   const messages: Message[] = [user("msg_1_human", 1), failed]

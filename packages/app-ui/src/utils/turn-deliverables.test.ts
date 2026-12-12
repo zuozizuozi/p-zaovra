@@ -87,6 +87,42 @@ test("publish and output attachments deduplicate; project escapes and credential
   ).toEqual([{ target: "report.pdf", kind: "file", source: "tool" }])
 })
 
+test("queued work never adopts files from a later steer that executed first", () => {
+  const rows = adaptSessionMessages(session, [
+    { id: "1-queue", type: "user", text: "second", time: { created: 1 }, seq: 31 },
+    { id: "2-steer", type: "user", text: "first", time: { created: 2 }, seq: 12 },
+    {
+      id: "3-first",
+      type: "assistant",
+      agent: "build",
+      model: session.model!,
+      time: { created: 3, completed: 13 },
+      turn: "2-steer",
+      seq: 19,
+      content: [tool("write", "first.pdf")],
+    },
+    {
+      id: "4-next",
+      type: "assistant",
+      agent: "build",
+      model: session.model!,
+      turn: "1-queue",
+      time: { created: 20, completed: 27 },
+      seq: 36,
+      content: [tool("write", "second.pdf"), { id: "final", type: "text", text: "[reference](first.pdf)" }],
+    },
+  ])
+  const messages = rows.map((item) => item.message).toSorted((a, b) => a.id.localeCompare(b.id))
+  const parts = Object.fromEntries(rows.map((item) => [item.message.id, item.parts]))
+  const collect = (messageID: string) => turnDeliverables({ messages, parts, messageID, directory: "/project" })
+  expect(collect("2-steer")).toEqual([{ target: "first.pdf", kind: "file", source: "tool" }])
+  expect(collect("1-queue")).toEqual([
+    { target: "second.pdf", kind: "file", source: "tool" },
+    { target: "first.pdf", kind: "file", source: "reply", after: 20, before: 27 },
+  ])
+  expect(messages[0].id).toBe("1-queue")
+})
+
 test("only the requested admitted turn is collected on reload or session change", () => {
   expect(turnDeliverables({ messages: [], parts: {}, messageID: "missing", directory: "/project" })).toEqual([])
   const rows = adaptSessionMessages(session, [
