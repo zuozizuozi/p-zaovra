@@ -189,11 +189,13 @@ if (process.platform === "win32")
     )
     expect(cmd.exitCode).toBe(0)
     expect(JSON.parse(cmd.stdout.toString()).type).toBe("cmd")
+    // Windows can repopulate ProgramFiles at process creation. Set the
+    // synthetic discovery root inside the child before resolving Git Bash.
     const bash = Bun.spawnSync(
       [
         process.execPath,
         "-e",
-        'import { ShellIdentity } from "./src/shell-identity"; try { ShellIdentity.resolve("bash"); process.exit(1) } catch { process.exit(0) }',
+        `process.env.ProgramFiles = ${JSON.stringify(dir.path)}; import { ShellIdentity } from "./src/shell-identity"; try { ShellIdentity.resolve("bash"); process.exit(1) } catch { process.exit(0) }`,
       ],
       { cwd: process.cwd(), env },
     )

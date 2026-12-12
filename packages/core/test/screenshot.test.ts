@@ -38,7 +38,15 @@ test("managed screenshot reads enforce session, storage, size, type and retentio
     await fs.rmdir(file)
     const target = path.join(directory, "outside.png")
     await fs.writeFile(target, png)
-    await fs.symlink(target, file, "file")
+    await fs.symlink(target, file, "file").catch(async (error: NodeJS.ErrnoException) => {
+      if (process.platform !== "win32" || error.code !== "EPERM") throw error
+      // Non-elevated Windows without Developer Mode can create a real
+      // directory reparse point, but cannot create a file symlink.
+      const folder = path.join(directory, "linked")
+      await fs.mkdir(folder)
+      await fs.symlink(folder, file, "junction")
+    })
+    expect((await fs.lstat(file)).isSymbolicLink()).toBe(true)
     await expect(Screenshot.read(directory, "ses_image", id)).rejects.toThrow("Invalid screenshot source")
   } finally {
     if (path.dirname(path.resolve(directory)) !== path.resolve(root)) throw new Error("Invalid cleanup directory")

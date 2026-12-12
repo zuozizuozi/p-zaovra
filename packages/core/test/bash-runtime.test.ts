@@ -140,7 +140,10 @@ for (const foreground of [false, true]) {
           yield* Effect.promise(() =>
             Bun.write(
               script,
-              `const s=Bun.serve({hostname:'127.0.0.1',port:0,fetch:()=>new Response('delivered')}); Bun.write(${JSON.stringify(ready)},JSON.stringify({pid:process.pid,port:s.port}));`,
+              `const fs=require('node:fs'), file=${JSON.stringify(ready)};
+               const s=Bun.serve({hostname:'127.0.0.1',port:0,fetch:()=>new Response('delivered')});
+               fs.writeFileSync(file+'.tmp',JSON.stringify({pid:process.pid,port:s.port}));
+               fs.renameSync(file+'.tmp',file);`,
             ),
           )
           const result = yield* settleToolApproved(registry, {
