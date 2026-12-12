@@ -7,6 +7,7 @@ import { Effect } from "effect"
 import type { Database } from "../database/database"
 import { EventV2 } from "../event"
 import { EventTable } from "../event/sql"
+import type { ShellIdentity } from "../shell-identity"
 import { SessionEvent } from "./event"
 import { SessionMessage } from "./message"
 import { SessionOutcome } from "./outcome"
@@ -21,9 +22,29 @@ const progress = EventV2.versionedType(
   SessionEvent.QualityProgress.durable?.version ?? 1,
 )
 
-// The model can change its description, timeout or background flags when it
-// repeats a shell command. Those differences do not acknowledge its effects.
-export function key(name: string, input: unknown, directory: string, fingerprint: string) {
+// Compare plain words and literal Node entry points. Do not rewrite the
+// executed command, script contents, or paths passed as data to the program.
+function commandIdentity(command: string, shell?: ShellIdentity.Identity["type"]) {
+  const value = command.trim()
+  const node =
+    /^(node(?:\.exe)?)[ \t]+("?)([\p{L}\p{N}_.\\/][\p{L}\p{N}_.\\/-]*)\2((?:[ \t]+[\p{L}\p{N}_./-]+)*)$/u.exec(value)
+  if (!node) return /^[\p{L}\p{N}_ ./\t-]+$/u.test(value) ? value.replace(/[ \t]+/g, " ") : value
+  // A backslash may escape the next character in a POSIX shell.
+  if (node[3].includes("\\") && !(process.platform === "win32" && (shell === "powershell" || shell === "cmd")))
+    return value
+  const file = node[3].replaceAll("\\", "/").replace(/^\.\/(?=[\p{L}\p{N}_])/u, "")
+  return node[1] + " " + file + node[4].replace(/[ \t]+/g, " ")
+}
+
+// Description, timeout and presentation differences do not acknowledge a
+// command's effects. Keep matching receipts created before normalization.
+export function identity(
+  name: string,
+  input: unknown,
+  directory: string,
+  fingerprint: string,
+  shell?: ShellIdentity.Identity["type"],
+) {
   if (
     name !== "bash" ||
     !input ||
@@ -31,11 +52,18 @@ export function key(name: string, input: unknown, directory: string, fingerprint
     !("command" in input) ||
     typeof input.command !== "string"
   )
-    return fingerprint
+    return { localKey: fingerprint, aliases: [fingerprint] }
   const cwd = path.resolve(directory, "workdir" in input && typeof input.workdir === "string" ? input.workdir : ".")
-  return createHash("sha256")
-    .update(JSON.stringify([name, process.platform === "win32" ? cwd.toLowerCase() : cwd, input.command.trim()]))
-    .digest("hex")
+  const hash = (command: string) =>
+    createHash("sha256")
+      .update(JSON.stringify([name, process.platform === "win32" ? cwd.toLowerCase() : cwd, command]))
+      .digest("hex")
+  const original = input.command.trim()
+  const normalized = commandIdentity(original, shell)
+  const localKey = hash(normalized)
+  const aliases = [localKey, fingerprint]
+  if (original !== normalized) aliases.push(hash(original))
+  return { localKey, aliases }
 }
 
 // A failed foreground test followed by a repair is stale evidence, even if
@@ -43,7 +71,7 @@ export function key(name: string, input: unknown, directory: string, fingerprint
 // alone exempt a command from the replay guard.
 export function failedTest(history: readonly SessionMessage.Message[], input: unknown, directory: string) {
   if (!input || typeof input !== "object" || !("command" in input) || typeof input.command !== "string") return
-  const command = input.command.trim()
+  const command = commandIdentity(input.command)
   const plain = (args: object) =>
     !("environment" in args) &&
     !("run_in_background" in args && args.run_in_background) &&
@@ -69,7 +97,7 @@ export function failedTest(history: readonly SessionMessage.Message[], input: un
       if (
         state.status === "pending" ||
         typeof state.input.command !== "string" ||
-        state.input.command.trim() !== command
+        commandIdentity(state.input.command) !== command
       )
         continue
       if (state.status === "error" && state.error.metadata?.reason === "reported-operation") continue
@@ -94,7 +122,7 @@ export function failedTest(history: readonly SessionMessage.Message[], input: un
         record.exit !== check.exit ||
         state.structured.exit !== check.exit ||
         record.scope.kind !== "test" ||
-        record.scope.command.trim() !== command ||
+        record.scope.command.trim() !== state.input.command.trim() ||
         record.scope.cwd !== directory
       )
         return

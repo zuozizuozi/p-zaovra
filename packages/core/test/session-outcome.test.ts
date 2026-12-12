@@ -2,6 +2,7 @@ import { evidenceScope } from "./fixture/evidence-scope"
 import { expect, test } from "bun:test"
 import { DateTime, Schema } from "effect"
 import { RelativePath } from "@zaovra-ai/schema/schema"
+import { createHash } from "node:crypto"
 import path from "node:path"
 import { ModelV2 } from "@zaovra-ai/core/model"
 import { ProviderV2 } from "@zaovra-ai/core/provider"
@@ -21,6 +22,45 @@ const assistant: SessionMessage.Assistant = {
   metadata: { verificationEnabled: true },
   time: { created: DateTime.makeUnsafe(1), completed: DateTime.makeUnsafe(2) },
 }
+
+test("recovery recognizes the same command without conflating quoted values, scripts or workspaces", () => {
+  const directory = path.resolve("orders")
+  const key = (command: string, cwd = directory) => SessionOperation.identity("bash", { command }, cwd, "wire").localKey
+  expect(key("node   post.cjs")).toBe(key("node post.cjs"))
+  expect(key("node\t./post.cjs")).toBe(key("node post.cjs"))
+  expect(key('node  "./post.cjs"')).toBe(key("node post.cjs"))
+  expect(key('node "post.cjs" --flag')).toBe(key("node post.cjs --flag"))
+  const native = (shell: "powershell" | "bash" | "cmd") =>
+    SessionOperation.identity("bash", { command: "node .\\post.cjs" }, directory, "wire", shell).localKey
+  expect(native("bash")).not.toBe(key("node post.cjs"))
+  if (process.platform === "win32") {
+    expect(native("powershell")).toBe(key("node post.cjs"))
+    expect(native("cmd")).toBe(key("node post.cjs"))
+  }
+  expect(key("node ./明细.cjs --once")).toBe(key("node 明细.cjs  --once"))
+  expect(key("npm   run release")).toBe(key("npm run release"))
+  expect(key("node post.cjs", directory + "/elsewhere")).not.toBe(key("node post.cjs"))
+  expect(key("node post.cjs --id 1")).not.toBe(key("node post.cjs --id 2"))
+  expect(key("node post.cjs ./file")).not.toBe(key("node post.cjs file"))
+  expect(key("node ./--version")).not.toBe(key("node --version"))
+  expect(key('node "a  b.cjs"')).not.toBe(key('node "a b.cjs"'))
+  expect(key('node "$name"')).not.toBe(key("node $name"))
+  expect(key('node -e "a  b"')).not.toBe(key('node -e "a b"'))
+  expect(key('node post.cjs "a  b"')).not.toBe(key('node post.cjs "a b"'))
+  expect(key("node a.cjs\nnode b.cjs")).not.toBe(key("node a.cjs node b.cjs"))
+  expect(key("node a.cjs && node  b.cjs")).not.toBe(key("node a.cjs && node b.cjs"))
+  expect(key("node a\\  b")).not.toBe(key("node a\\ b"))
+  expect(SessionOperation.identity("edit", { command: "node post.cjs" }, directory, "wire").localKey).toBe("wire")
+  const original = "node   ./post.cjs"
+  const old = createHash("sha256")
+    .update(JSON.stringify(["bash", process.platform === "win32" ? directory.toLowerCase() : directory, original]))
+    .digest("hex")
+  expect(SessionOperation.identity("bash", { command: original }, directory, "wire").aliases).toEqual([
+    key("node post.cjs"),
+    "wire",
+    old,
+  ])
+})
 
 test("recovery only rechecks an observed failed project test after a local repair", () => {
   const directory = path.resolve("example")
@@ -100,6 +140,10 @@ test("recovery only rechecks an observed failed project test after a local repai
   expect(allow([edit, failed])).toBe(false)
   expect(allow([failed, edit, failed])).toBe(false)
   expect(allow([failed, edit, failed, edit])).toBe(true)
+  expect(allow([failed, edit], { command: "node    --test suite.test.cjs" })).toBe(true)
+  expect(allow([check("node  --test suite.test.cjs"), edit])).toBe(true)
+  expect(allow([check("node  --test suite.test.cjs", 0), failed, edit])).toBe(false)
+  expect(allow([failed], { command: "node   --test suite.test.cjs" })).toBe(false)
   expect(allow([check(command, 0), edit])).toBe(false)
   expect(allow([check(command, 0), failed, edit])).toBe(false)
   expect(allow([check(command, 1, { timeout: true }), edit])).toBe(false)

@@ -2518,7 +2518,7 @@ describe("S2 fixed recovery matrix", () => {
       yield* SessionInput.promoteSteers(database.db, events, sessionID, Number.MAX_SAFE_INTEGER)
       const source = (yield* session.context(sessionID)).at(-1)!.id
       const command = "node post.cjs"
-      const localKey = SessionOperation.key(
+      const { localKey } = SessionOperation.identity(
         "bash",
         { command },
         (yield* session.get(sessionID)).location.directory,
@@ -2553,7 +2553,11 @@ describe("S2 fixed recovery matrix", () => {
       expect(requests).toHaveLength(0)
       responses = [
         [
-          LLMEvent.toolCall({ id: "again", name: "bash", input: { command, description: "another id" } }),
+          LLMEvent.toolCall({
+            id: "again",
+            name: "bash",
+            input: { command: "node   ./post.cjs", description: "another id" },
+          }),
           LLMEvent.stepFinish({ index: 0, reason: "tool-calls" }),
         ],
         fragmentFixture("text", "done", ["Inspected."]).completeEvents,

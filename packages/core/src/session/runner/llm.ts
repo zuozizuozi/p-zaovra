@@ -1595,10 +1595,15 @@ const layer = Layer.effect(
                         const fingerprint = createHash("sha256")
                           .update(SessionEfficiency.fingerprint(event.name, event.input))
                           .digest("hex")
-                        const localKey = SessionOperation.key(event.name, event.input, location.directory, fingerprint)
-                        const uncertain = overlap.keys.has(localKey) || overlap.keys.has(fingerprint)
-                        const reported =
-                          !uncertain && (overlap.reported.has(localKey) || overlap.reported.has(fingerprint))
+                        const { localKey, aliases } = SessionOperation.identity(
+                          event.name,
+                          event.input,
+                          location.directory,
+                          fingerprint,
+                          initialized.shell.identity?.type,
+                        )
+                        const uncertain = aliases.some((key) => overlap.keys.has(key))
+                        const reported = !uncertain && aliases.some((key) => overlap.reported.has(key))
                         const priorTest =
                           reported && event.name === "bash" && !rechecks.has(localKey)
                             ? SessionOperation.failedTest(durableHistory, event.input, location.directory)
