@@ -1,6 +1,6 @@
 export * as SessionContextEpoch from "./context-epoch"
 
-import { eq } from "drizzle-orm"
+import { and, eq, gt, notExists } from "drizzle-orm"
 import { DateTime, Effect, Option, Schema } from "effect"
 import type { Database } from "../database/database"
 import { EventV2 } from "../event"
@@ -11,7 +11,7 @@ import { SessionHistory } from "./history"
 import { SessionInput } from "./input"
 import { SessionMessage } from "./message"
 import { SessionSchema } from "./schema"
-import { SessionContextEpochTable } from "./sql"
+import { SessionContextEpochTable, SessionMessageTable } from "./sql"
 
 type DatabaseService = Database.Interface["db"]
 
@@ -150,13 +150,26 @@ export const reset = Effect.fn("SessionContextEpoch.reset")(function* (
     .pipe(Effect.orDie)
 })
 
-/** Read a source's admitted value; prepare still validates the whole epoch. */
+/** A new compaction replaces the entire generation, including cached task matches. */
 export const sourceValue = Effect.fn("SessionContextEpoch.sourceValue")(function* (
   db: DatabaseService,
   sessionID: SessionSchema.ID,
   key: SystemContext.Key,
 ) {
-  const stored = yield* find(db, sessionID)
+  const epoch = SessionContextEpochTable
+  const messages = SessionMessageTable
+  const newer = db
+    .select({ seq: messages.seq })
+    .from(messages)
+    .where(
+      and(eq(messages.session_id, sessionID), eq(messages.type, "compaction"), gt(messages.seq, epoch.baseline_seq)),
+    )
+  const stored = yield* db
+    .select({ snapshot: epoch.snapshot })
+    .from(epoch)
+    .where(and(eq(epoch.session_id, sessionID), notExists(newer)))
+    .get()
+    .pipe(Effect.orDie)
   const snapshot = Schema.decodeUnknownOption(SystemContext.Snapshot)(stored?.snapshot)
   return Option.isSome(snapshot) ? snapshot.value[key]?.value : undefined
 })

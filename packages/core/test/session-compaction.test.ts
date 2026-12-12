@@ -11,6 +11,22 @@ test("compaction preserves structured-only read results and does not duplicate r
   )
 })
 
+test("compaction omits replaceable task matches but preserves adjacent system updates", () => {
+  const matches = [
+    "<memory-task-search>",
+    "Local matches for this user task, replacing any earlier task matches.",
+    "- [verified; project; note] convention: MINT-031",
+    "</memory-task-search>",
+  ].join("\n")
+  expect(SessionCompaction.serializeSystemUpdate(matches)).toBe("")
+  const combined = ["Retain the project constraint.", matches, "The test failed."].join("\n\n")
+  expect(SessionCompaction.serializeSystemUpdate(combined)).toBe(
+    "[System update]: Retain the project constraint.\n\nThe test failed.",
+  )
+  const literal = "<memory-task-search>\nAn example in an instruction.\n</memory-task-search>"
+  expect(SessionCompaction.serializeSystemUpdate(literal)).toContain(literal)
+})
+
 test("compaction prompt preserves detailed work state and relevant files", () => {
   const prompt = SessionCompaction.buildPrompt({ context: ["conversation history"] })
 

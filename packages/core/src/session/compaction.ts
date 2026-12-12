@@ -191,6 +191,23 @@ export const serializeToolContent = (content: SessionMessage.ToolStateCompleted[
         )
         .join("\n")
 
+// These host-provided matches will be selected again for the new generation.
+// Retaining them in the summary or recent tail could resurrect deleted notes.
+// Apply only to system updates. User and tool text must remain intact.
+export function serializeSystemUpdate(text: string) {
+  const retained = text
+    .split("\n\n")
+    .filter(
+      (part) =>
+        !(
+          part.startsWith("<memory-task-search>\nLocal matches for this user task,") &&
+          part.endsWith("\n</memory-task-search>")
+        ),
+    )
+    .join("\n\n")
+  return retained ? `[System update]: ${retained}` : ""
+}
+
 const serialize = (message: SessionMessage.Message, reduced = false) => {
   if (SessionMessage.isToolOwnedShell(message)) return ""
   if (message.type === "user") {
@@ -217,7 +234,7 @@ const serialize = (message: SessionMessage.Message, reduced = false) => {
       })
       .join("\n")
   }
-  if (message.type === "system") return `[System update]: ${message.text}`
+  if (message.type === "system") return serializeSystemUpdate(message.text)
   if (message.type === "synthetic") return `[Synthetic context]: ${message.text}`
   if (message.type === "shell")
     return `[Shell]: ${message.command}\n${truncate(message.output, reduced ? 512 : TOOL_OUTPUT_MAX_CHARS)}`

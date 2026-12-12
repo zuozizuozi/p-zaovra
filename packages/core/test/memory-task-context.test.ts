@@ -247,6 +247,53 @@ test("task matches persist across turns and restart without refreshing the index
     .finally(() => second.dispose())
 })
 
+test("compacting the same task refreshes edited and removed search matches with the new index", async () => {
+  await using temp = await tmpdir()
+  const app = runtime(temp.path, { enabled: true, taskSearch: true })
+  await app
+    .runPromise(
+      Effect.gen(function* () {
+        const h = yield* setup
+        const note = yield* h.store.write({
+          scope: h.scope,
+          kind: "convention",
+          text: "datamart export schema MINT-031",
+          origin: "user",
+          status: "verified",
+        })
+        if (!note) throw new Error("missing export rule")
+        const { id } = yield* h.sessions.create({ location: { directory: h.here.directory } })
+        yield* h.prompt(id, "datamart export schema")
+        const compact = Effect.fnUntraced(function* () {
+          yield* h.events.publish(SessionEvent.Compaction.Ended, {
+            sessionID: id,
+            messageID: SessionMessage.ID.create(),
+            timestamp: yield* DateTime.now,
+            reason: "manual",
+            text: "Continue the task.",
+            recent: "",
+          })
+          return yield* h.prepare(id)
+        })
+        const original = yield* h.prepare(id)
+        expect(JSON.stringify(yield* h.source(id))).toContain("MINT-031")
+        yield* h.store.edit(note.id, { text: "datamart export schema COPPER-942" })
+        yield* h.prompt(id, "继续")
+        expect(yield* h.prepare(id)).toEqual(original)
+        const edited = yield* compact()
+        expect(edited.baseline).toContain("COPPER-942")
+        expect(edited.baseline).not.toContain("MINT-031")
+        expect(JSON.stringify(yield* h.source(id))).toContain("COPPER-942")
+        yield* h.store.remove(note.id)
+        const removed = yield* compact()
+        expect(removed.baseline).not.toContain("COPPER-942")
+        expect(removed.baseline).not.toContain("MINT-031")
+        expect(JSON.stringify(yield* h.source(id))).not.toContain(note.id)
+      }),
+    )
+    .finally(() => app.dispose())
+})
+
 test("task search ranks L1 and L2, labels unchecked notes, excludes other scopes and limits output", async () => {
   await using temp = await tmpdir()
   const app = runtime(temp.path, { enabled: true, taskSearch: true })
