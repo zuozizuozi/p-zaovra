@@ -806,7 +806,9 @@ describe("WorkRunner", () => {
           ),
         ).toBe(false)
       }),
-    60_000,
+    // Multiple independent Git snapshots and approval invalidations can run
+    // past a minute on Windows. Keep the runner's actual leases unchanged.
+    process.platform === "win32" ? 240_000 : 60_000,
   )
 
   it.live(
