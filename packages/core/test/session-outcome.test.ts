@@ -564,6 +564,20 @@ for (const [label, metadata] of [
     ).toBe("completed")
   })
 
+test("only project-relative path components can make a local source file look like an assertion", () => {
+  for (const parent of ["test", "tests", "__tests__", "fixtures", "fixture"]) {
+    const project = path.resolve(parent, "project")
+    expect(SessionOutcome.assertionPath(path.join(project, "source.cjs"), project)).toBe(false)
+    expect(SessionOutcome.assertionPath(path.join(project, "src", "main.ts"), project)).toBe(false)
+    expect(SessionOutcome.assertionPath(path.join(project, parent, "helpers.ts"), project)).toBe(true)
+    expect(SessionOutcome.assertionPath(path.join(project, "src", "ledger.test.cjs"), project)).toBe(true)
+    expect(SessionOutcome.assertionPath(path.join(project, "impl.spec.ts"), project)).toBe(true)
+    expect(SessionOutcome.assertionPath(path.join(project, "verify-all.cjs"), project)).toBe(true)
+    expect(SessionOutcome.assertionPath(path.resolve(parent, "other", "test", "index.ts"), project)).toBe(true)
+    expect(SessionOutcome.assertionPath(path.join(project, "source.cjs"))).toBe(true)
+  }
+})
+
 test("an invalid directory for a Node test is actionable without treating it as a failed test", () => {
   const directory = path.resolve("workspace")
   const command = "node --test src.test.cjs"

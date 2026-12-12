@@ -160,9 +160,12 @@ export function engineeringWork(messages: readonly SessionMessage.Message[]) {
 }
 
 /** Conservative legacy fallback; new callers explicitly identify assertion inputs. */
-export function assertionPath(path: string) {
+export function assertionPath(file: string, directory?: string) {
+  // Project ancestors are not part of an implementation file's role. Retain
+  // the full path for external targets and evidence without a trusted root.
+  const relative = directory && path.isAbsolute(file) ? path.relative(directory, file) : file
   return /(?:^|[\\/])(?:tests?|__tests__|fixtures?)[\\/]|(?:^|[\\/])[^\\/]*\.(?:test|spec)\.[^\\/]+$|(?:^|[\\/])(?:verify|check|smoke|acceptance)[^\\/]*\.[^\\/]+$/i.test(
-    path,
+    relative === ".." || relative.startsWith(".." + path.sep) ? file : relative,
   )
 }
 
@@ -669,7 +672,7 @@ export function derive(
         }
         if (check.exit !== 0 && !check.execution)
           for (const assertion of check.assertions ??
-            check.targets?.filter((target) => assertionPath(target.path)) ??
+            check.targets?.filter((target) => assertionPath(target.path, directory)) ??
             [])
             if (assertion.digest && !failedAssertions.has(assertion.path))
               failedAssertions.set(assertion.path, { check, digest: assertion.digest })

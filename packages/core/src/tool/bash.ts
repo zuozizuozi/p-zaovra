@@ -485,7 +485,7 @@ const layer = Layer.effectDiscard(
                 const filesBefore = yield* fingerprint(fs, targets)
                 const assertions = filesBefore.filter(
                   (file) =>
-                    assertionPath(file.path) ||
+                    assertionPath(file.path, location.directory) ||
                     input.verification_assertions?.some((value) => path.resolve(target.canonical, value) === file.path),
                 )
                 const targetsValid = filesBefore.every((file) => !!file.digest)
