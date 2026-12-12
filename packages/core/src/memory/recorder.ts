@@ -14,7 +14,6 @@ import { SessionTable } from "../session/sql"
 import { Hash } from "../util/hash"
 import { MemoryStore } from "./store"
 import { MemoryRetention } from "./retention"
-import { instructionCues, recallQuestion, standingCue } from "./standing-source-v1"
 
 /**
  * Notes the host records by itself, at no model cost: checks that passed, and standing
@@ -65,6 +64,13 @@ export function practice(input: { command: string; declared?: string; cwd?: stri
   }
 }
 
+const standing =
+  /以后[^。！？!?\n]{0,12}?(?:都|不要|别|请|要|只|用|记得|一律)|今后|从现在(?:起|开始)|记住|永远不要|一律|from now on|going forward|remember (?:that|to)\b|\balways (?:use|run|reply|answer|write|ask)\b|\bnever (?:use|run|commit|push|delete)\b|\b(?:do not|don't) ever\b/i
+
+// A scoped rule may name the field and unit before it states the constraint.
+// Do not expand the general "以后" pattern to arbitrary future plans.
+const projectRule =
+  /以后(?:在|对|对于)?(?:本|该|这个|当前)(?:项目|仓库|工程)[^。！？!?\n]{0,80}?(?:固定为|限制为|上限为|下限为|必须|统一用|统一使用|默认为|默认使用)/
 const optOut =
   /(?:不要|不必|不用|不需要|不能|禁止|别|无需)\s*(?:再|永久|长期|自动)?\s*(?:记住|记下|写入记忆|存入记忆)|\b(?:do not|don't|never)\s+(?:remember|memorize)\b/i
 const reference =
@@ -72,12 +78,27 @@ const reference =
 const example =
   /^(?:>|[“「『"']|(?:请)?(?:翻译|转述|分析|解释|引用)|(?:示例|例子|原文|举例|example|quote)\s*[:：]|translate\b)/i
 
+// A quoted "from now on" is not a user preference. Keep the original offsets
+// and line breaks so an actual instruction can still include a quoted value.
+const quotation =
+  /“[^”]*”|「[^」]*」|『[^』]*』|‘[^’]*’|"(?:\\.|[^"\\\n])*"|(?<![\p{L}\p{N}])'[^'\n]+'(?![\p{L}\p{N}])|(\x60+)[^\x60\n]+\1/gu
+const sourceParagraph =
+  /^[ \t]*(?:(?:请)?(?:翻译|转述|分析|解释|引用)[^。！？!?\r\n:：]{0,40}|原文|举例|示例|例子|example|quote|(?:please )?translate\b[^.\r\n:]{0,48})[ \t]*[:：][^\r\n]*(?:\r?\n(?![ \t]*\r?\n)[^\r\n]*)*/gim
+const recall = /^(?:(?:请问[，, ]*)?你.*记住.*(?:吗|么|没有|了没)[。！!…]?|(?:do|did|can) you (?:still )?remember\b)/i
+
+function mask(value: string) {
+  return value.replace(/[^\r\n]/g, "\uFFFC")
+}
+
 /** Keep the instruction's identity when retaining its adjacent, explicit reason. */
 export function standingInstructions(text: string) {
   if (MemoryRetention.excludesPrompt(text)) return []
   const input = text.slice(0, 4000)
   const fences = SessionRequest.fencedRanges(input)
-  const cues = instructionCues(input)
+  const cues = input
+    .replace(sourceParagraph, mask)
+    .replace(/^[ \t]*>[^\r\n]*/gm, mask)
+    .replace(quotation, mask)
   const sentences = Array.from(cues.matchAll(/[\s\S]+?(?:[。！？!?\n]|(?<=\.)\s+|$)/g))
   return sentences
     .flatMap((sentence, index) => {
@@ -93,8 +114,8 @@ export function standingInstructions(text: string) {
       if (
         instruction.length < 4 ||
         instruction.length > 200 ||
-        !standingCue(sentence[0]) ||
-        recallQuestion.test(instruction) ||
+        (!standing.test(sentence[0]) && !projectRule.test(sentence[0])) ||
+        recall.test(instruction) ||
         optOut.test(instruction) ||
         reference.test(instruction) ||
         /[?？]$/.test(instruction) ||
@@ -109,7 +130,8 @@ export function standingInstructions(text: string) {
         !next ||
         /[\r\n]/.test(sentence[0]) ||
         !/^(?:原因(?:是|在于)|这是因为|the reason (?:is\b|for this is\b)|this is because\b)/i.test(next[0].trim()) ||
-        standingCue(next[0]) ||
+        standing.test(next[0]) ||
+        projectRule.test(next[0]) ||
         (text.length > input.length && next.index + next[0].length === input.length)
       )
         return [{ instruction, text: instruction }]
