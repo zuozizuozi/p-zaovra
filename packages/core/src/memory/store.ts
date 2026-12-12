@@ -12,6 +12,7 @@ import { SessionMessageTable, SessionTable } from "../session/sql"
 import { Hash } from "../util/hash"
 import { extractedKey, spoken } from "./extracted-source"
 import { standingSetting } from "./standing-setting"
+import { MemoryRetention } from "./retention"
 import { MemoryFileEvidence } from "./file-evidence"
 import { MemoryNoteTable, MemoryRecoveryTable, MemoryRecoveryClaimTable } from "./sql"
 import { MemoryTidyRunTable } from "./tidy.sql"
@@ -760,6 +761,12 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
               )
                 return undefined
               if (input.key.startsWith(deletedTextPrefix)) return undefined
+              if (
+                input.kind === "practice" &&
+                input.seq !== undefined &&
+                (yield* MemoryRetention.at(db, input.sessionID, input.seq))
+              )
+                return undefined
               if (yield* find(input.scope, deletedTextPrefix + textHash(input.text))) return undefined
               const existing = yield* find(input.scope, input.key)
               if (existing?.time_deleted) return undefined
@@ -858,6 +865,13 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
               if ((yield* frozen(input.scope)) || (input.origin !== "user" && (yield* automaticFrozen(input.scope))))
                 return undefined
               const text = input.text.trim()
+              if (
+                (input.origin === "model" || input.extractedMessageID) &&
+                input.sessionID &&
+                input.seq !== undefined &&
+                (yield* MemoryRetention.at(db, input.sessionID, input.seq))
+              )
+                return undefined
               const files = input.readFiles === undefined ? undefined : MemoryFileEvidence.bindings(input.readFiles)
               if (
                 input.readFiles !== undefined &&
@@ -1086,6 +1100,7 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
         const rows = yield* db
           .select({
             session_id: SessionMessageTable.session_id,
+            seq: SessionMessageTable.seq,
             type: SessionMessageTable.type,
             data: SessionMessageTable.data,
             time: SessionMessageTable.time_created,
@@ -1112,14 +1127,19 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
           .limit(400)
           .all()
           .pipe(Effect.orDie)
+        const retention = yield* MemoryRetention.history(
+          db,
+          rows.map((row) => row.session_id),
+        )
         const sessions = rows.reduce(
           (found, row) => {
+            if (retention.hidden(row.session_id, row.seq)) return found
             const text = spoken(row.type, row.data)
             const score = relevance(text, words)
             if (score === 0) return found
             const match = found.get(row.session_id) ?? {
               sessionID: row.session_id,
-              title: row.title,
+              title: retention.title(row.session_id, row.title),
               time: row.time,
               score: 0,
               passages: [] as Array<{ role: string; text: string; score: number }>,

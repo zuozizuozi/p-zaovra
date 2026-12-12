@@ -18,6 +18,7 @@ import { ToolRegistry } from "../tool/registry"
 import { Tools } from "../tool/tools"
 import { Hash } from "../util/hash"
 import { MemoryStore } from "./store"
+import { MemoryRetention } from "./retention"
 import { MemoryTidyStore } from "./tidy-store"
 
 const source = Schema.Struct({
@@ -179,11 +180,18 @@ const layer = Layer.effectDiscard(
                         .limit(21)
                         .all()
                         .pipe(Effect.orDie)
-                      const sessions = yield* Effect.forEach(rows.slice(0, 20), (row) => eligible(row.id))
+                      const sessions = (yield* Effect.forEach(rows.slice(0, 20), (row) => eligible(row.id))).filter(
+                        (session) => session !== undefined,
+                      )
+                      const retention = yield* MemoryRetention.history(
+                        db,
+                        sessions.map((session) => session.id),
+                      )
                       return {
-                        sessions: sessions
-                          .filter((session) => session !== undefined)
-                          .map((session) => ({ id: session.id, title: session.title })),
+                        sessions: sessions.map((session) => ({
+                          id: session.id,
+                          title: retention.title(session.id, session.title),
+                        })),
                         ...(rows.length > 20 ? { nextSession: rows[19]!.id } : {}),
                       }
                     }
@@ -207,16 +215,20 @@ const layer = Layer.effectDiscard(
                         .limit(11)
                         .all()
                         .pipe(Effect.orDie)
+                      const retention = yield* MemoryRetention.history(db, [id])
                       return {
-                        messages: rows.slice(0, 10).map((row) => {
-                          const text = MemoryStore.spoken(row.type, row.data)
-                          return {
-                            source: { sessionID: id, messageID: row.id, seq: row.seq, digest: Hash.sha256(text) },
-                            role: row.type,
-                            text: text.slice(0, 4000),
-                            truncated: text.length > 4000,
-                          }
-                        }),
+                        messages: rows
+                          .slice(0, 10)
+                          .filter((row) => !retention.hidden(id, row.seq))
+                          .map((row) => {
+                            const text = MemoryStore.spoken(row.type, row.data)
+                            return {
+                              source: { sessionID: id, messageID: row.id, seq: row.seq, digest: Hash.sha256(text) },
+                              role: row.type,
+                              text: text.slice(0, 4000),
+                              truncated: text.length > 4000,
+                            }
+                          }),
                         ...(rows.length > 10 ? { next: rows[9]!.seq } : {}),
                       }
                     }

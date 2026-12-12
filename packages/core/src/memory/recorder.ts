@@ -13,6 +13,7 @@ import type { SessionSchema } from "../session/schema"
 import { SessionTable } from "../session/sql"
 import { Hash } from "../util/hash"
 import { MemoryStore } from "./store"
+import { MemoryRetention } from "./retention"
 
 /**
  * Notes the host records by itself, at no model cost: checks that passed, and standing
@@ -79,6 +80,7 @@ const example =
 
 /** Keep the instruction's identity when retaining its adjacent, explicit reason. */
 export function standingInstructions(text: string) {
+  if (MemoryRetention.declined(text)) return []
   const input = text.slice(0, 4000)
   const fences = SessionRequest.fencedRanges(input)
   const sentences = Array.from(input.matchAll(/[\s\S]+?(?:[。！？!?\n]|(?<=\.)\s+|$)/g))

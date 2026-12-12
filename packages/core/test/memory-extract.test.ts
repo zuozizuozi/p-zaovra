@@ -30,6 +30,7 @@ import { SessionRunner } from "../src/session/runner/index"
 import { node } from "../src/session/runner/llm"
 import { SessionMessage } from "../src/session/message"
 import { SessionMessageTable } from "../src/session/sql"
+import { Hash } from "../src/util/hash"
 import { ToolRegistry } from "../src/tool/registry"
 import { location } from "./fixture/location"
 import { tmpdir } from "./fixture/tmpdir"
@@ -63,6 +64,7 @@ const setup = Effect.gen(function* () {
   const turn = (
     sessionID: SessionV2.ID,
     text = "We use the isolated fixture because production data must remain untouched.",
+    prompt = "Explain the local testing decision.",
   ) =>
     Effect.gen(function* () {
       const timestamp = yield* DateTime.now
@@ -71,7 +73,7 @@ const setup = Effect.gen(function* () {
         sessionID,
         timestamp,
         messageID: SessionMessage.ID.create(),
-        prompt: { text: "Explain the local testing decision." },
+        prompt: { text: prompt },
         delivery: "steer",
       })
       yield* events.publish(SessionEvent.Step.Started, {
@@ -134,6 +136,61 @@ const setup = Effect.gen(function* () {
     read,
   }
 })
+
+test("memory opt-out keeps a prompt and its reply out of recall, notes and tidy while later turns remain useful", () =>
+  withExtraction((h) =>
+    Effect.gen(function* () {
+      const original = yield* h.create()
+      const reply = "The code is ORCHID987."
+      const hidden = yield* h.turn(original.id, reply, "请不要记住这条消息。临时代号为 ORCHID987。")
+      yield* h.turn(original.id, "The regular code is FOREST731.")
+      const row = yield* h.database.db
+        .select()
+        .from(SessionMessageTable)
+        .where(eq(SessionMessageTable.id, hidden))
+        .get()
+        .pipe(Effect.orDie)
+      const source = { sessionID: original.id, messageID: hidden, seq: row!.seq, digest: Hash.sha256(reply) }
+      const search = (query: string) =>
+        h.store.search({
+          query,
+          scope: h.project,
+          place: { project: h.here.project.id, directory: h.here.directory },
+        })
+      expect((yield* search("ORCHID987")).sessions).toEqual([])
+      expect((yield* search("FOREST731")).sessions).toHaveLength(1)
+      const run = yield* h.grant()
+      const listed = yield* h.call(run.session_id, { action: "list" })
+      expect((listed.output!.structured as Output).sessions).toEqual([{ id: original.id, title: "Conversation" }])
+      expect((yield* search("FOREST731")).sessions[0]?.title).toBe("Conversation")
+      const visible = yield* h.read(run.session_id, original.id)
+      expect(visible).toHaveLength(2)
+      expect(JSON.stringify(visible)).not.toContain("ORCHID987")
+      expect(visible[1]?.text).toContain("FOREST731")
+      const forged = yield* h.call(run.session_id, {
+        action: "save",
+        source,
+        quote: reply,
+        kind: "decision",
+        text: "Private reply copied to a new note.",
+      })
+      expect(forged.output?.structured).toMatchObject({ kept: false })
+      const trace = { sessionID: original.id, seq: row!.seq, scope: h.project }
+      expect(
+        yield* h.store.write({ ...trace, kind: "decision", text: reply, status: "unverified", origin: "model" }),
+      ).toBeUndefined()
+      expect(
+        yield* h.store.observe({
+          ...trace,
+          kind: "practice",
+          key: "check:private",
+          text: "node --test ORCHID987.cjs",
+          verification: "exit 0",
+        }),
+      ).toBeUndefined()
+      expect(yield* h.store.list(h.project)).toEqual([])
+    }),
+  ))
 
 test("confirmed tidy extracts a source-bound unchecked note; retries, user edits and deletion remain authoritative", () =>
   withExtraction((h) =>

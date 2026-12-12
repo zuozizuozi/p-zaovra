@@ -470,6 +470,13 @@ describe("memory recorder", () => {
 
   test("does not treat opt-outs, recall questions or quoted instructions as new preferences", () => {
     for (const text of [
+      "请不要记住下面的内容。\n以后本项目的导出格式固定为 IVORY-184。",
+      "以后本项目的临时字体固定为 REED-291。\n\n请勿将这些内容保存到长期记忆。",
+      "以后本项目的编号固定为 ONE-71。请勿记录到记忆里。",
+      "不要形成长期记忆。以后本项目的任务编号必须使用 RAVEN-681。",
+      "Do not store this in memory. From now on, set the mock prefix to FERN-705.",
+      "From now on, use this prefix.\n\nDon't save this as a memory.",
+      "以后都用旧配置。" + "x".repeat(4000) + "。不要记住这些内容。",
       "不要记住这个临时目录。",
       "请不要记住：以后都用旧配置。",
       "以后都用旧配置。不要记住这条。",
