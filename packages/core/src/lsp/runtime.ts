@@ -119,13 +119,15 @@ export const make = Effect.fn("LSPRuntime.make")(function* () {
           await run(["unzip", "-o", "-q", file, "-d", destination])
           return
         }
+        // A PowerShell 7 parent can leave its Archive module first in
+        // PSModulePath. Its .NET overloads are not available to powershell.exe.
         await run(
           [
             "powershell",
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; Expand-Archive -LiteralPath $env:ZAOVRA_LSP_ARCHIVE -DestinationPath $env:ZAOVRA_LSP_DESTINATION -Force",
+            "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; Import-Module -Name (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Archive/Microsoft.PowerShell.Archive.psd1') -Force; Expand-Archive -LiteralPath $env:ZAOVRA_LSP_ARCHIVE -DestinationPath $env:ZAOVRA_LSP_DESTINATION -Force",
           ],
           {
             env: { ZAOVRA_LSP_ARCHIVE: path.resolve(file), ZAOVRA_LSP_DESTINATION: path.resolve(destination) },
