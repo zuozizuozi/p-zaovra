@@ -228,7 +228,7 @@ const layer = Layer.effectDiscard(
                     message:
                       "No changes to apply: oldString and newString are identical." +
                       (input.oldString.includes("\n")
-                        ? " Identify the specific expression that must change and send just its unique matching lines."
+                        ? " No file was read or changed by this edit. Copy a short unique oldString from the current file. Put the replacement only in newString. If the current contents are missing from context, read the target first."
                         : ""),
                   })
                 }

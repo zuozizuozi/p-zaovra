@@ -483,6 +483,18 @@ describe("EditTool", () => {
                   type: "error",
                   value: "No changes to apply: oldString and newString are identical.",
                 })
+                const proposed = "future\nimplementation"
+                const rejected = yield* executeTool(
+                  registry,
+                  call({ path: "matches.txt", oldString: proposed, newString: proposed }),
+                )
+                expect(rejected).toMatchObject({
+                  type: "error",
+                  value: expect.stringContaining("No file was read or changed"),
+                })
+                expect(reads).toBe(0)
+                expect(writes).toEqual([])
+                expect(assertions).toEqual([])
                 expect(
                   yield* executeTool(registry, call({ path: "matches.txt", oldString: "", newString: "after" })),
                 ).toEqual({
