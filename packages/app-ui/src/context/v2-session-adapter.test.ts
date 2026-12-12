@@ -15,6 +15,44 @@ const session: SessionV2Info = {
   location: { directory: "/repo" },
 }
 
+test("only a terminal host check failure belongs to the historical answer", () => {
+  const receipt = {
+    request: "original",
+    started: 1,
+    tokens: 512,
+    decision: "unverified",
+    missing: ["failed: test (call)", "requirement 1 unverified: private clause"],
+  }
+  const host = { version: 1, kind: "delivery", receipt }
+  const project = (value: unknown, turn?: string) => {
+    const item = adaptSessionMessages(session, [
+      {
+        type: "synthetic",
+        id: "verdict",
+        sessionID: session.id,
+        time: { created: 2 },
+        turn,
+        host: value,
+        text: "Delivery contract review: " + JSON.stringify(receipt),
+        metadata: { zaovraFailedCheck: true },
+      },
+    ])[0].parts[0]
+    if (item.type !== "text") throw new Error("expected the projected notice")
+    return item.metadata
+  }
+  expect(project(host, "continuation")).toEqual({ zaovraTurn: "continuation", zaovraFailedCheck: true })
+  for (const value of [
+    undefined,
+    { ...host, version: 2 },
+    { ...host, receipt: { ...receipt, missing: [null] } },
+    { ...host, receipt: { ...receipt, missing: ["requirement 2 unverified: failed: test (a)"] } },
+    { ...host, receipt: { ...receipt, missing: ["failed: no check"] } },
+    ...["repair", "consumed", "finished", "review"].map((decision) => ({ ...host, receipt: { ...receipt, decision } })),
+  ])
+    expect(project(value, "continuation")).toEqual({ zaovraTurn: "continuation" })
+  expect(project(host)).toEqual({})
+})
+
 test("147 reads an off-page persisted verdict only from typed top-level fields", () => {
   const report = {
     version: 1 as const,

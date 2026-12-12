@@ -1742,6 +1742,7 @@ export function MessageTimeline(props: {
                     <SessionRecovery
                       draft={recoveryDraft}
                       message={message}
+                      failedCheck={recoveryRow().failedCheck}
                       targetID={recoveryTarget()?.visibleID === message.id ? recoveryTarget()?.messageID : undefined}
                     />
                   </Suspense>

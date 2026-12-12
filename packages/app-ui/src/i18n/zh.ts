@@ -512,6 +512,7 @@ export const dict = {
   "session.recovery.budgetStopped": "已达到会话预算，任务已停止。",
   "session.recovery.failed": "这次执行失败，可从保留的对话继续。",
   "session.recovery.checkFailed": "验证未通过",
+  "session.recovery.recordedFailure": "这轮任务结束时，仍有检查未通过。",
   "session.recovery.staleCheck": "无法核对检查记录与当前文件是否一致。",
   "session.recovery.coverageGap": "检查命令的退出码均为 0。仍有 {{count}} 项需求缺少对应的验证记录。",
   "session.recovery.viewRequirements": "查看未核验的要求",

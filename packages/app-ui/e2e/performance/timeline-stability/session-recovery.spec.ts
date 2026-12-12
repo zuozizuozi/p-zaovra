@@ -484,6 +484,43 @@ test("a repair without a new test still shows the preceding failed check at the 
   await expect.poll(() => calls).toEqual([{ messageID: assistantID, action: "continue" }])
 })
 
+test("an earlier failed check stays with its answer after a queued task completes", async ({ page }) => {
+  const first = assistantMessage([textPart("prt_claim", "All checks passed.")])
+  const next = assistantMessage([textPart("prt_answer", "Second result")], {
+    id: "msg_1004_next",
+    parentID: "msg_1003_next",
+    created: 1700000005000,
+  })
+  await setupTimeline(page, {
+    messages: [
+      userMessage(),
+      { ...first, info: { ...first.info, finish: "stop" } },
+      userMessage(
+        [
+          userText("Private delivery receipt", {
+            id: "prt_receipt",
+            synthetic: true,
+            metadata: { zaovraTurn: userID, zaovraFailedCheck: true },
+          }),
+        ],
+        { id: "msg_1002_notice", created: 1700000003000 },
+      ),
+      userMessage([userText("Next request", { id: "prt_next" })], { id: "msg_1003_next", created: 1700000004000 }),
+      { ...next, info: { ...next.info, finish: "stop" } },
+    ],
+  })
+  const failure = page.locator('[data-component="recorded-check-failure"]')
+  await expect(failure).toHaveCount(1)
+  await expect(failure).toBeVisible()
+  await expect(failure).toContainText("still failing")
+  await expect(page.locator('[data-component="session-recovery"] button')).toHaveCount(0)
+  await expect(page.getByText("Private delivery receipt")).toHaveCount(0)
+  const text = await page.locator("body").innerText()
+  expect(text.indexOf("All checks passed.")).toBeGreaterThanOrEqual(0)
+  expect(text.indexOf("still failing")).toBeGreaterThan(text.indexOf("All checks passed."))
+  expect(text.lastIndexOf("Second result")).toBeGreaterThan(text.indexOf("still failing"))
+})
+
 test("unavailable budget never offers a blind continue", async ({ page }) => {
   const { calls, card } = await stopped(page, { budgetFailure: true })
   await expect(card.getByRole("alert")).toContainText("Could not load")

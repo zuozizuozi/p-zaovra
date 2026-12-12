@@ -35,6 +35,7 @@ export function createRecoveryDraft() {
 export function SessionRecovery(props: {
   message: Message
   targetID?: string
+  failedCheck?: boolean
   draft: ReturnType<typeof createRecoveryDraft>
 }) {
   const sdk = useSDK()
@@ -88,6 +89,10 @@ export function SessionRecovery(props: {
     if (check?.execution === "not-run" && check.notRunReason === "invalid-workdir") return check
   })
   const skipped = () => checkIssue()?.execution === "not-run"
+  const recordedFailure = () =>
+    props.failedCheck &&
+    !checkIssue() &&
+    (!props.targetID || outcome.isError || currentOutcome()?.verification === "failed")
   const coverageGap = createMemo(() => {
     const current = currentOutcome()
     if (current?.runtime !== "completed" || current.outcomeUnknown || current.verification !== "unverified") return
@@ -236,6 +241,7 @@ export function SessionRecovery(props: {
   return (
     <Show
       when={
+        recordedFailure() ||
         checkIssue() ||
         budgetStop() ||
         failed() ||
@@ -245,11 +251,18 @@ export function SessionRecovery(props: {
       }
     >
       <section data-component="session-recovery" class="py-2 text-12-regular">
+        <Show when={recordedFailure()}>
+          <p role="alert" data-component="recorded-check-failure" class="text-13-medium text-icon-critical-base">
+            {language.t("session.recovery.recordedFailure")}
+          </p>
+        </Show>
         <Switch
           fallback={
-            <p class="text-text-weak">
-              {language.t(budgetStop() ? "session.recovery.budgetStopped" : "session.recovery.failed")}
-            </p>
+            <Show when={budgetStop() || failed()}>
+              <p class="text-text-weak">
+                {language.t(budgetStop() ? "session.recovery.budgetStopped" : "session.recovery.failed")}
+              </p>
+            </Show>
           }
         >
           <Match when={outcome.isError && props.targetID}>

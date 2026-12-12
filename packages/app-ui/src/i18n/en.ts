@@ -551,6 +551,7 @@ export const dict = {
   "session.recovery.budgetStopped": "The session budget was reached; work has stopped.",
   "session.recovery.failed": "This run failed. You can continue from the retained conversation.",
   "session.recovery.checkFailed": "Verification failed",
+  "session.recovery.recordedFailure": "At least one check was still failing when this turn ended.",
   "session.recovery.staleCheck": "The recorded checks could not be matched to the current files.",
   "session.recovery.coverageGap":
     "All check commands exited with code 0. Evidence is missing for {{count}} of the requirements.",

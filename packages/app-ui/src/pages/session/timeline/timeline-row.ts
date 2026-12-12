@@ -50,6 +50,7 @@ export namespace TimelineRow {
   export class Recovery extends Data.TaggedClass("Recovery")<{
     userMessageID: string
     messageID: string
+    failedCheck?: boolean
   }> {}
 
   export type TimelineRow =

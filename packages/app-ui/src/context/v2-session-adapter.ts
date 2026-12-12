@@ -9,6 +9,8 @@ import type {
 } from "@zaovra-ai/sdk/v2/client"
 import { toLegacySessionSummary } from "./global-sync/home-session-index"
 import { SessionToolDisposition } from "@zaovra-ai/schema/session-tool-disposition"
+import { SessionHostState } from "@zaovra-ai/schema/session-host-state"
+import { Schema } from "effect"
 
 export type SessionView = Session & Pick<SessionV2Info, "agent" | "model">
 
@@ -98,6 +100,21 @@ export function adaptSessionInput(
 type Adapted = { message: Message; parts: Part[] }
 type Shell = Extract<SessionMessage, { type: "shell" }>
 type Synthetic = Extract<SessionMessage, { type: "synthetic" }>
+
+const isHostState = Schema.is(SessionHostState.State)
+
+// A receipt can belong to a continuation of a much earlier request. Bind it
+// to the kernel's turn, never to a nearby answer or a model's matching text.
+function failedCheck(item: Synthetic) {
+  const host = item.host
+  if (!item.turn || !host || !isHostState(host) || host.kind !== "delivery") return false
+  return (
+    host.receipt.decision === "unverified" &&
+    host.receipt.missing.some((gap) =>
+      /^failed: (?:test|build|lint|typecheck|syntax|smoke|interaction) \(.+\)$/.test(gap),
+    )
+  )
+}
 
 /**
  * Remembers each message's adapted form for as long as the message object itself is unchanged, so
@@ -362,6 +379,7 @@ function adaptSessionMessage(
         metadata: {
           // The user message this record was produced for, as the kernel recorded it.
           ...(item.turn ? { zaovraTurn: item.turn } : {}),
+          ...(item.type === "synthetic" && failedCheck(item) ? { zaovraFailedCheck: true } : {}),
           ...(item.type === "synthetic" && item.completion
             ? {
                 zaovraSourceMessageID: item.completion.sourceMessageID,

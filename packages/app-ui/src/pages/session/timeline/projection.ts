@@ -181,7 +181,8 @@ export function createTimelineProjection(input: {
               ),
           ),
         )
-        const process = processMessages(continuations.flatMap(input.parts), jobs)
+        const notices = continuations.flatMap(input.parts)
+        const process = processMessages(notices, jobs)
         const filtered = rows.filter(
           (row) =>
             !(
@@ -197,22 +198,33 @@ export function createTimelineProjection(input: {
         // A killed process never got to set time.completed. Ask the server
         // for the outcome only at the confirmed tail, even with queued inputs.
         const interrupted = recoveryID && (displayTurns().get(recoveryID) ?? recoveryID) === owner
-        if (interrupted) filtered.push(new TimelineRow.Recovery({ userMessageID: owner, messageID: recoveryID }))
+        // Only the tail can query /outcome. Keep a prior turn's own failed
+        // receipt visible after queued work takes over, even across a reload.
+        const failedCheck = notices.some(
+          (part) =>
+            part.type === "text" &&
+            part.synthetic &&
+            part.metadata?.zaovraTurn === owner &&
+            part.metadata.zaovraFailedCheck === true,
+        )
+        if (interrupted)
+          filtered.push(new TimelineRow.Recovery({ userMessageID: owner, messageID: recoveryID, failedCheck }))
         else if (
           !working &&
           last &&
-          ((last.id === recoveryID &&
-            (last.time.completed === undefined ||
-              last.finish === "tool-calls" ||
-              (last.finish === "stop" &&
-                (input.parts(last.parentID).some(continuesTask) ||
-                  assistantMessagesByTurn()
-                    .get(owner)
-                    ?.some((message) => input.parts(message.id).some(checkRecorded)))))) ||
+          (failedCheck ||
+            (last.id === recoveryID &&
+              (last.time.completed === undefined ||
+                last.finish === "tool-calls" ||
+                (last.finish === "stop" &&
+                  (input.parts(last.parentID).some(continuesTask) ||
+                    assistantMessagesByTurn()
+                      .get(owner)
+                      ?.some((message) => input.parts(message.id).some(checkRecorded)))))) ||
             (last.time.completed !== undefined &&
               (last.error || (last.finish && last.finish !== "stop" && last.finish !== "tool-calls"))))
         )
-          filtered.push(new TimelineRow.Recovery({ userMessageID: owner, messageID: last.id }))
+          filtered.push(new TimelineRow.Recovery({ userMessageID: owner, messageID: last.id, failedCheck }))
         return placeToolFailuresAfterAnswer(
           filtered,
           input.parts,
