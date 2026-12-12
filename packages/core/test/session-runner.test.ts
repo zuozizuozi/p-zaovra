@@ -12069,8 +12069,19 @@ it.live("K1 seals verified delivery across resume and reopens changed artifacts"
     const jobs = yield* BackgroundJob.Service
     yield* jobs.start({ id: "late-check", type: "bash", metadata: { sessionID, kind: "task" }, run: Effect.never })
     responses = [stop]
+    const events = yield* EventV2.Service
+    const waiting = yield* Deferred.make<void>()
+    const unsubscribe = yield* events.listen((event) =>
+      Schema.is(SessionEvent.QualityProgress)(event) &&
+      event.data.sessionID === sessionID &&
+      event.data.category === "closing" &&
+      JSON.stringify(event.data.details).includes('"reason":"waiting"')
+        ? Deferred.succeed(waiting, undefined).pipe(Effect.asVoid)
+        : Effect.void,
+    )
+    yield* Effect.addFinalizer(() => unsubscribe)
     const run = yield* session.resume(sessionID).pipe(Effect.forkChild)
-    yield* Effect.sleep(150)
+    yield* Deferred.await(waiting).pipe(Effect.timeout("3 seconds"))
     expect(requests).toHaveLength(1)
     const pending = yield* (yield* Database.Service).db
       .select()
