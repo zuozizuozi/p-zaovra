@@ -570,7 +570,12 @@ const layer = Layer.effect(
                 Effect.gen(function* () {
                   const session = yield* result.get(input.sessionID)
                   if (session.time.archived) return yield* new OperationUnavailableError({ operation: "recover" })
-                  const messages = yield* store.context(input.sessionID).pipe(Effect.orDie)
+                  // Explicit continuation must see the same checks and durable
+                  // tail as outcome(), even after context compaction.
+                  const messages =
+                    input.action === "continue"
+                      ? yield* SessionOutcome.history(db, input.sessionID)
+                      : yield* store.context(input.sessionID).pipe(Effect.orDie)
                   const background = (yield* jobs.list()).filter(
                     (job) => job.status === "running" && job.metadata?.sessionID === input.sessionID,
                   )
@@ -586,9 +591,17 @@ const layer = Layer.effect(
                         .map((job) => job.id),
                     ),
                   )
+                  const repair =
+                    input.action === "continue" &&
+                    previous.runtime === "completed" &&
+                    previous.verification === "failed" &&
+                    !previous.outcomeUnknown
                   if (
                     previous.messageID !== input.messageID ||
-                    (previous.state !== "interrupted" && previous.state !== "failed" && previous.state !== "stopped") ||
+                    (!repair &&
+                      previous.state !== "interrupted" &&
+                      previous.state !== "failed" &&
+                      previous.state !== "stopped") ||
                     background.some((job) => job.type !== "bash" || job.metadata?.kind !== "preview")
                   )
                     return yield* new OperationUnavailableError({ operation: "recover" })
@@ -618,7 +631,7 @@ const layer = Layer.effect(
                     input.action === "retry"
                       ? Prompt.fromUserMessage(user)
                       : Prompt.make({
-                          text: SessionOutcome.RECOVERY_PROMPT,
+                          text: repair ? SessionOutcome.REPAIR_PROMPT : SessionOutcome.RECOVERY_PROMPT,
                         })
                   yield* result.prompt({ sessionID: input.sessionID, prompt, resume: false })
                   return { ...previous, state: "running" as const, outcomeUnknown: previous.outcomeUnknown }

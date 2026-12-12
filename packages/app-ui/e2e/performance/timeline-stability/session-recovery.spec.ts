@@ -160,6 +160,53 @@ test("failed run offers explicit continue without changing any budget", async ({
   expect(calls[0]).toEqual({ method: "recover", body: { messageID: assistantID, action: "continue" } })
 })
 
+test("a passing claim cannot hide a failed check, and continuing the repair is explicit", async ({ page }) => {
+  const assistant = assistantMessage([textPart("prt_claim", "All tests passed.")])
+  await setupTimeline(page, {
+    messages: [userMessage(), { ...assistant, info: { ...assistant.info, finish: "stop" } }],
+  })
+  const calls: unknown[] = []
+  const check = { kind: "test", callID: "c1", command: "node --test package.test.cjs", exit: 1 }
+  await page.route(`**/api/session/${sessionID}/outcome*`, (route) =>
+    route.fulfill({
+      json: {
+        data: {
+          state: "completed",
+          runtime: "completed",
+          verification: "failed",
+          messageID: assistantID,
+          outcomeUnknown: false,
+          missing: [],
+          checks: [
+            check,
+            { ...check, callID: "c2", command: "stale", supersededBy: "c3" },
+            { ...check, callID: "c3", command: "passed", exit: 0 },
+            { ...check, callID: "c4", command: "not run", execution: "not-run" },
+          ],
+        },
+      },
+    }),
+  )
+  await page.route(`**/api/session/${sessionID}/recover*`, async (route) => {
+    calls.push(route.request().postDataJSON())
+    await route.fulfill({ json: { data: {} } })
+  })
+  await page.reload()
+  const card = page.locator('[data-component="session-recovery"]')
+  await expect(card.getByRole("alert")).toContainText("Verification failed")
+  await expect(card.locator("code")).toHaveText(check.command)
+  await expect(card).toContainText("Exit code 1")
+  expect(calls).toEqual([])
+  const button = card.getByRole("button", { name: "Continue repair", exact: true })
+  await button.evaluate((element) => {
+    if (!(element instanceof HTMLButtonElement)) throw new Error("Expected a button")
+    element.click()
+    element.click()
+  })
+  await expect(card.getByRole("button", { name: "Continue requested", exact: true })).toBeDisabled()
+  expect(calls).toEqual([{ messageID: assistantID, action: "continue" }])
+})
+
 test("unavailable budget never offers a blind continue", async ({ page }) => {
   const { calls, card } = await stopped(page, { budgetFailure: true })
   await expect(card.getByRole("alert")).toContainText("Could not load")

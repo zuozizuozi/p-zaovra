@@ -6566,6 +6566,59 @@ describe("SessionRunnerLLM", () => {
     }),
   )
 
+  it.effect("continues a completed response with a failed advisory check only on explicit current repair intent", () =>
+    Effect.gen(function* () {
+      yield* setup
+      verificationEnabled = false
+      deliveryEnabled = false
+      const registry = yield* ToolRegistry.Service
+      yield* registry.register({
+        bash: Tool.make({
+          description: "a failed project test",
+          input: Schema.Struct({}),
+          output: Schema.Struct({ verification: Schema.Unknown }),
+          execute: (_, context) =>
+            Effect.succeed({
+              verification: { kind: "test", command: "bun test", callID: context.toolCallID, exit: 1 },
+            }),
+        }),
+      })
+      const session = yield* SessionV2.Service
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Fix the ledger" }), resume: false })
+      responses = [
+        [
+          LLMEvent.toolCall({ id: "failed", name: "bash", input: {} }),
+          LLMEvent.stepFinish({ index: 0, reason: "tool-calls" }),
+        ],
+        fragmentFixture("text", "claim", ["All passed."]).completeEvents,
+      ]
+      yield* session.resume(sessionID)
+      const prior = yield* session.outcome(sessionID)
+      expect(prior).toMatchObject({ state: "completed", runtime: "completed", verification: "failed" })
+      const original = SessionOutcome.requested(yield* session.context(sessionID))
+      const denied = (action: "continue" | "retry" | "abandon", messageID = prior.messageID!) =>
+        session.recover({ sessionID, messageID, action }).pipe(Effect.exit, Effect.map(Exit.isFailure))
+      expect(yield* denied("retry")).toBe(true)
+      expect(yield* denied("abandon")).toBe(true)
+      expect(yield* denied("continue", "stale")).toBe(true)
+      expect(requests).toHaveLength(2)
+      responses = [fragmentFixture("text", "ack", ["I see the failure."]).completeEvents]
+      yield* session.recover({ sessionID, messageID: prior.messageID!, action: "continue" })
+      yield* session.wait(sessionID)
+      expect(requests).toHaveLength(3)
+      expect(userTexts(requests[2]!).at(-1)).toContain("验证未通过")
+      expect(SessionOutcome.requested(yield* session.context(sessionID)).entries).toEqual(original.entries)
+      expect(yield* denied("continue")).toBe(true)
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Another task" }), resume: false })
+      responses = [fragmentFixture("text", "done", ["Done."]).completeEvents]
+      yield* session.resume(sessionID)
+      const next = yield* session.outcome(sessionID)
+      expect(next.state).toBe("completed")
+      expect(yield* denied("continue", next.messageID!)).toBe(true)
+      expect(requests).toHaveLength(4)
+    }),
+  )
+
   for (const action of ["continue", "retry", "abandon"] as const) {
     it.effect(`requires explicit ${action} for an unfinished durable turn`, () =>
       Effect.gen(function* () {

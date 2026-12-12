@@ -1,4 +1,4 @@
-import { createEffect, createMemo, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, Match, onCleanup, Show, Switch } from "solid-js"
 import { createStore } from "solid-js/store"
 import { createQuery } from "@tanstack/solid-query"
 import type { Message } from "@zaovra-ai/sdk/v2"
@@ -52,10 +52,20 @@ export function SessionRecovery(props: { message: Message; targetID?: string }) 
     },
     () => sync().queryClient,
   )
-  const terminal = () => {
+  const currentOutcome = () => {
     const current = outcome.data
     if (!props.targetID || current?.messageID !== props.targetID) return
-    return current.state === "failed" || current.state === "stopped" || current.state === "interrupted"
+    return current
+  }
+  const failedCheck = createMemo(() => {
+    const current = currentOutcome()
+    if (current?.runtime !== "completed" || current.verification !== "failed" || current.outcomeUnknown) return
+    return current.checks.findLast((check) => check.exit !== 0 && !check.supersededBy && !check.execution)
+  })
+  const terminal = () => {
+    const current = currentOutcome()
+    if (!current) return
+    return failedCheck() || current.state === "failed" || current.state === "stopped" || current.state === "interrupted"
       ? current
       : undefined
   }
@@ -181,36 +191,51 @@ export function SessionRecovery(props: { message: Message; targetID?: string }) 
       })
   }
   return (
-    <Show when={budgetStop() || failed() || interrupted() || (props.targetID && outcome.isError)}>
+    <Show when={failedCheck() || budgetStop() || failed() || interrupted() || (props.targetID && outcome.isError)}>
       <section data-component="session-recovery" class="py-2 text-12-regular">
-        <Show
-          when={outcome.isError && props.targetID}
+        <Switch
           fallback={
-            <Show
-              when={interrupted() || (!budgetStop() && requestUnknown())}
-              fallback={
-                <p class="text-text-weak">
-                  {language.t(budgetStop() ? "session.recovery.budgetStopped" : "session.recovery.failed")}
-                </p>
-              }
-            >
-              <p role="alert" class="text-text-strong">
-                {language.t(interrupted() ? "session.recovery.interrupted" : "session.recovery.requestUnknown")}
-              </p>
-            </Show>
+            <p class="text-text-weak">
+              {language.t(budgetStop() ? "session.recovery.budgetStopped" : "session.recovery.failed")}
+            </p>
           }
         >
-          <p role="alert">{language.t("session.recovery.outcomeUnavailable")}</p>
-          <Button size="small" onClick={() => void outcome.refetch()}>
-            {language.t("common.retry")}
-          </Button>
-        </Show>
+          <Match when={outcome.isError && props.targetID}>
+            <p role="alert">{language.t("session.recovery.outcomeUnavailable")}</p>
+            <Button size="small" onClick={() => void outcome.refetch()}>
+              {language.t("common.retry")}
+            </Button>
+          </Match>
+          <Match when={failedCheck()}>
+            {(check) => (
+              <div role="alert" class="flex flex-col items-start gap-1">
+                <p class="text-13-medium text-icon-critical-base">{language.t("session.recovery.checkFailed")}</p>
+                <div class="flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 text-text-strong">
+                  <code class="min-w-0 whitespace-pre-wrap break-all line-clamp-2">{check().command}</code>
+                  <span class="tabular-nums">{language.t("session.recovery.exitCode", { code: check().exit })}</span>
+                </div>
+                <p class="text-text-weak">{language.t("session.recovery.repairHint")}</p>
+              </div>
+            )}
+          </Match>
+          <Match when={interrupted() || (!budgetStop() && requestUnknown())}>
+            <p role="alert" class="text-text-strong">
+              {language.t(interrupted() ? "session.recovery.interrupted" : "session.recovery.requestUnknown")}
+            </p>
+          </Match>
+        </Switch>
         <Show when={props.targetID && terminal() && !outcome.isError}>
           <Show
             when={budgetStop()}
             fallback={
               <Button class="mt-2" size="small" disabled={state.pending || state.sent} onClick={() => void resume()}>
-                {language.t(state.sent ? "session.recovery.requested" : "session.recovery.continue")}
+                {language.t(
+                  state.sent
+                    ? "session.recovery.requested"
+                    : failedCheck()
+                      ? "session.recovery.repair"
+                      : "session.recovery.continue",
+                )}
               </Button>
             }
           >

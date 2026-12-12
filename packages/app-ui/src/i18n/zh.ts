@@ -511,6 +511,10 @@ export const dict = {
   "session.budget.tokens": "总 token 上限",
   "session.recovery.budgetStopped": "已达到会话预算，任务已停止。",
   "session.recovery.failed": "这次执行失败，可从保留的对话继续。",
+  "session.recovery.checkFailed": "验证未通过",
+  "session.recovery.exitCode": "退出码 {{code}}",
+  "session.recovery.repairHint": "请核对检查输出。继续修复会发起新的模型请求。",
+  "session.recovery.repair": "继续修复",
   "session.recovery.interrupted":
     "任务意外中断。上次请求可能已计费，部分操作可能已完成。请先核对文件和日志，再继续执行。",
   "session.recovery.requestUnknown":

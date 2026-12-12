@@ -11,11 +11,13 @@ type Message = {
 }
 export const RECOVERY_PROMPT =
   "核对现场后继续上一项任务：先检查保留的日志、当前工作区和仍在运行的预览，确认已完成的部分与结果不明的操作。不要假定未结束的命令已经成功，也不要重复执行已完成的操作；未验证的结果需明确说明。"
+export const REPAIR_PROMPT =
+  "继续修复。上一轮仍有验证未通过，请核对原始失败输出和当前文件，在原任务范围内修复并重新验证。不要重复已完成或效果不明的操作。请依据实际退出码和断言结果汇报，未通过的检查要明确说明。"
 
 // Only explicit continuation syntax establishes this relationship. Delivery
 // scheduling (steer/queue) and model-generated summaries are not task identity.
 export function continuationText(text = "") {
-  if (text === RECOVERY_PROMPT) return ""
+  if (text === RECOVERY_PROMPT || text === REPAIR_PROMPT) return ""
   if (/^(?:取消要求|撤销要求|将要求|修改要求)\s*[“「]/u.test(text.trim())) return text.trim()
   if (
     /^(?:请\s*)?(?:继续|继续执行|继续完成|继续修复|接着做)[。.!！\s]*$/u.test(text.trim()) ||

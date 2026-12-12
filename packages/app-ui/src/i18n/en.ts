@@ -550,6 +550,10 @@ export const dict = {
   "session.budget.tokens": "Total tokens",
   "session.recovery.budgetStopped": "The session budget was reached; work has stopped.",
   "session.recovery.failed": "This run failed. You can continue from the retained conversation.",
+  "session.recovery.checkFailed": "Verification failed",
+  "session.recovery.exitCode": "Exit code {{code}}",
+  "session.recovery.repairHint": "Review the check output. Continuing the repair sends a new model request.",
+  "session.recovery.repair": "Continue repair",
   "session.recovery.interrupted":
     "This run was interrupted. The last request may have incurred a charge and some actions may have completed. Check files and logs before continuing.",
   "session.recovery.requestUnknown":

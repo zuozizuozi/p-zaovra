@@ -18,6 +18,7 @@ import { DeliveryContract } from "./delivery-contract"
 import { ExecutionContext } from "./execution-context"
 
 export const RECOVERY_PROMPT = SessionRequest.RECOVERY_PROMPT
+export const REPAIR_PROMPT = SessionRequest.REPAIR_PROMPT
 
 export function acceptanceHistory(messages: readonly SessionMessage.Message[]) {
   return SessionRequest.acceptanceHistory(messages)
