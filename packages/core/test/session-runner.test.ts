@@ -7715,6 +7715,13 @@ describe("SessionRunnerLLM", () => {
     () =>
       Effect.gen(function* () {
         yield* setup
+        // Registration reads the current verification setting. Build only
+        // after this fixture resets it, including when run in isolation.
+        yield* Layer.build(
+          VerificationReviewTool.layer.pipe(
+            Layer.provide(Layer.mock(PermissionV2.Service, { assert: () => Effect.void })),
+          ),
+        )
         const session = yield* SessionV2.Service
         const registry = yield* ToolRegistry.Service
         const events = yield* EventV2.Service
@@ -7818,13 +7825,7 @@ describe("SessionRunnerLLM", () => {
           "解释一个新概念",
         ])
         expect(executions).toBe(1)
-      }).pipe(
-        Effect.provide(
-          VerificationReviewTool.layer.pipe(
-            Layer.provide(Layer.mock(PermissionV2.Service, { assert: () => Effect.void })),
-          ),
-        ),
-      ),
+      }),
   )
 
   it.effect("review immediately identifies stale documentation evidence while reusing unchanged code evidence", () =>
