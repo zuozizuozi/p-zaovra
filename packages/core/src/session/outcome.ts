@@ -85,6 +85,7 @@ export function deliveryFacts(messages: readonly SessionMessage.Message[]): type
 /** Load durable acceptance history, independently of generated compaction. */
 export const history = (db: Database.Interface["db"], sessionID: SessionSchema.ID, all = false) =>
   Effect.gen(function* () {
+    const decode = Schema.decodeUnknownSync(SessionMessage.Message)
     const users = yield* db
       .select()
       .from(SessionMessageTable)
@@ -92,9 +93,7 @@ export const history = (db: Database.Interface["db"], sessionID: SessionSchema.I
       .orderBy(asc(SessionMessageTable.seq))
       .all()
       .pipe(Effect.orDie)
-    const source = acceptanceHistory(
-      users.map((row) => Schema.decodeUnknownSync(SessionMessage.Message)({ ...row.data, id: row.id, type: row.type })),
-    )[0]
+    const source = acceptanceHistory(users.map((row) => decode({ ...row.data, id: row.id, type: row.type })))[0]
     const rows = yield* db
       .select()
       .from(SessionMessageTable)
@@ -107,9 +106,7 @@ export const history = (db: Database.Interface["db"], sessionID: SessionSchema.I
       .orderBy(asc(SessionMessageTable.seq))
       .all()
       .pipe(Effect.orDie)
-    const messages = rows.map((row) =>
-      Schema.decodeUnknownSync(SessionMessage.Message)({ ...row.data, id: row.id, type: row.type }),
-    )
+    const messages = rows.map((row) => decode({ ...row.data, id: row.id, type: row.type }))
     return all ? messages : acceptanceHistory(messages)
   })
 

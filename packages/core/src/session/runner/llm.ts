@@ -715,7 +715,18 @@ const layer = Layer.effect(
       ]
         .flatMap((input) => (input.prompt.selection ? [input.prompt.selection] : []))
         .at(-1)
-      const previousHistory = yield* SessionOutcome.history(db, sessionID)
+      // Admission needs only the last promoted user ID. Load and validate the
+      // full, uncompacted acceptance history after promotion for this request.
+      const latestUser = () =>
+        db
+          .select({ id: SessionMessageTable.id })
+          .from(SessionMessageTable)
+          .where(and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.type, "user")))
+          .orderBy(desc(SessionMessageTable.seq))
+          .limit(1)
+          .get()
+          .pipe(Effect.orDie)
+      const previousUser = yield* latestUser()
       const initialize = yield* Effect.cached(
         Effect.gen(function* () {
           yield* plugins.wait(PluginInternal.readyID)
@@ -731,7 +742,7 @@ const layer = Layer.effect(
       )
       // A first prompt stays admitted if initialization fails. Historical Sessions
       // may rebuild a moved epoch only after promotion has bound their repair cap.
-      if (!previousHistory.some((message) => message.type === "user")) yield* initialize
+      if (!previousUser) yield* initialize
       const toolFibers = yield* FiberSet.make<void, ToolOutputStore.Error>()
       const withTool = Semaphore.makeUnsafe(1).withPermit
       let toolStopCause: Cause.Cause<ToolOutputStore.Error> | undefined
@@ -755,7 +766,6 @@ const layer = Layer.effect(
       const hostedOperations = new Map<string, { id: string; fingerprint: string }>()
       let currentStep = step
       if (promotion) {
-        const previousUser = SessionOutcome.requested(previousHistory).userMessageID
         let promoted = 0
         if (promotion === "steer") promoted = yield* SessionInput.promoteSteers(db, events, sessionID, cutoff)
         if (promotion === "queue") {
@@ -764,7 +774,7 @@ const layer = Layer.effect(
         }
         if (budgetStop?.admissionRequired && promoted === 0) return { needsContinuation: false, step: currentStep }
         if (budgetStop && promoted > 0) budgetStop.admissionRequired = false
-        if (promoted > 0 && SessionOutcome.requested(yield* store.context(sessionID)).userMessageID !== previousUser) {
+        if (promoted > 0 && (yield* latestUser())?.id !== previousUser?.id) {
           // A new task cannot reuse side effects belonging to the interrupted task.
           networkRecovery?.operations.clear()
           currentStep = 1
@@ -788,14 +798,7 @@ const layer = Layer.effect(
       const initialized = yield* initialize
       const quality = Config.latest(configuration, "experimental")?.quality_progress
       if (quality?.facts !== false) {
-        const latest = yield* db
-          .select({ id: SessionMessageTable.id })
-          .from(SessionMessageTable)
-          .where(and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.type, "user")))
-          .orderBy(desc(SessionMessageTable.seq))
-          .limit(1)
-          .get()
-          .pipe(Effect.orDie)
+        const latest = yield* latestUser()
         yield* checkpointProgress(sessionID, latest?.id)
       }
       const session = promotion ? yield* getSession(sessionID) : placement
@@ -823,15 +826,21 @@ const layer = Layer.effect(
         yield* Deferred.succeed(budgetStop.providerReady, undefined)
       }
       if (yield* checkBudget(session, model, true)) return { needsContinuation: false, step: currentStep }
-      const repeated = SessionEfficiency.repeatedInspection(yield* getContext(session.id))
-      if (repeated.length)
+      // Inspection consumes completed tools, never live text. Reuse this
+      // step's snapshot unless the inspection appends a new observation.
+      const initialEntries = yield* SessionHistory.entriesForRunner(db, session.id, system.baselineSeq)
+      const repeated = SessionEfficiency.repeatedInspection(initialEntries.map((entry) => entry.message))
+      if (repeated.length) {
         yield* events.publish(SessionEvent.Synthetic, {
           sessionID: session.id,
           timestamp: yield* DateTime.now,
           messageID: SessionMessage.ID.create(),
           text: HostHints.repeatedInspection(JSON.stringify(repeated)),
         })
-      const entries = yield* SessionHistory.entriesForRunner(db, session.id, system.baselineSeq)
+      }
+      const entries = repeated.length
+        ? yield* SessionHistory.entriesForRunner(db, session.id, system.baselineSeq)
+        : initialEntries
       const checkpoint = entries.findLast((entry) => entry.message.type === "compaction")
       const originalRequests = checkpoint
         ? yield* SessionHistory.originalRequests(db, session.id, checkpoint.seq)

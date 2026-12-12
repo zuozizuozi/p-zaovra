@@ -17,6 +17,18 @@ export const prepareLLMMessages = Effect.fn("SessionRunner.prepareLLMMessages")(
     ["anthropic-messages", "bedrock-converse"].includes(model.route.protocol)
   )
     return messages
+  if (
+    !messages.some((message) =>
+      message.content.some((part) =>
+        part.type === "media"
+          ? part.mediaType === "application/pdf"
+          : part.type === "tool-result" &&
+            part.result.type === "content" &&
+            part.result.value.some((item: ToolContent) => item.type === "file" && item.mime === "application/pdf"),
+      ),
+    )
+  )
+    return messages
   return yield* Effect.forEach(messages, (message) =>
     Effect.gen(function* () {
       const content = yield* Effect.forEach(message.content, (part): Effect.Effect<ContentPart> => {
