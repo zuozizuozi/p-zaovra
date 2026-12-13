@@ -180,10 +180,10 @@ export const interrupted = Effect.fn("SessionAttempt.interrupted")(function* (
   return !!last && missing([last]).length > 0
 })
 
-// A wake can outlive the drain that received it. Only a user input admitted
-// after a lost response can authorize another request. A queued job completion
-// or a second delivery of a previous input is not new consent.
-export const unknownResponse = Effect.fn("SessionAttempt.unknownResponse")(function* (
+// A wake can outlive the drain that received it. Old inputs and job
+// completions cannot authorize another request after a lost response or
+// a paused automatic summary.
+export const resumeBarrier = Effect.fn("SessionAttempt.resumeBarrier")(function* (
   db: Database.Interface["db"],
   session: string,
 ) {
@@ -192,6 +192,7 @@ export const unknownResponse = Effect.fn("SessionAttempt.unknownResponse")(funct
       seq: EventTable.seq,
       type: EventTable.type,
       outcome: sql<string | null>`json_extract(${EventTable.data}, '$.error.metadata.requestOutcome')`,
+      phase: sql<string | null>`json_extract(${EventTable.data}, '$.termination.phase')`,
     })
     .from(EventTable)
     .where(and(eq(EventTable.aggregate_id, session), inArray(EventTable.type, [prompted, ended, failed])))
@@ -199,5 +200,6 @@ export const unknownResponse = Effect.fn("SessionAttempt.unknownResponse")(funct
     .limit(1)
     .get()
     .pipe(Effect.orDie)
-  return last?.type === failed && last.outcome === "unknown" ? last.seq : undefined
+  if (last?.type === failed && last.outcome === "unknown") return { seq: last.seq, compaction: false }
+  if (last?.type === ended && last.phase === "compaction") return { seq: last.seq, compaction: true }
 })

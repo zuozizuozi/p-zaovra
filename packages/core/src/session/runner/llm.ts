@@ -1391,7 +1391,7 @@ const layer = Layer.effect(
           cost: 0,
           tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
         })
-        return { needsContinuation: false, step: currentStep }
+        return { needsContinuation: false, step: currentStep, pauseDrain: true }
       }
       // Consume each turn before dispatch. A cancellation leaves consumed state,
       // never a resumable repair receipt or a renewed original allowance.
@@ -2686,7 +2686,10 @@ const layer = Layer.effect(
       toolCallAttempts: ToolCallAttempts,
       contextWindow: SessionContextWindow.State,
       admissionRequired: boolean,
-    ) => Effect.Effect<{ readonly needsContinuation: boolean; readonly step: number }, RunError>
+    ) => Effect.Effect<
+      { readonly needsContinuation: boolean; readonly step: number; readonly pauseDrain?: boolean },
+      RunError
+    >
 
     const runTurn: RunTurn = Effect.fnUntraced(
       function* (sessionID, promotion, step, toolCallAttempts, contextWindow, admissionRequired) {
@@ -2998,13 +3001,17 @@ const layer = Layer.effect(
       yield* Effect.addFinalizer(() => lsp.release?.(input.sessionID) ?? Effect.void)
       const hasSteer = yield* SessionInput.hasPending(db, input.sessionID, "steer")
       const hasQueue = hasSteer ? false : yield* SessionInput.hasPending(db, input.sessionID, "queue")
-      if (!input.force) {
-        if (!hasSteer && !hasQueue) return
-        const lost = yield* SessionAttempt.unknownResponse(db, input.sessionID)
-        if (lost !== undefined) {
-          const pending = yield* SessionInput.pending(db, input.sessionID)
-          if (!pending.some((item) => !item.completion && item.admittedSeq > lost)) return
-        }
+      if (!input.force && !hasSteer && !hasQueue) return
+      const barrier = !input.force || hasQueue ? yield* SessionAttempt.resumeBarrier(db, input.sessionID) : undefined
+      if (!input.force && barrier) {
+        const pending = yield* SessionInput.pending(db, input.sessionID)
+        if (
+          !pending.some(
+            (item) =>
+              !item.completion && item.admittedSeq > barrier.seq && (!barrier.compaction || item.delivery === "steer"),
+          )
+        )
+          return
       }
       if (
         !hasSteer &&
@@ -3095,7 +3102,13 @@ const layer = Layer.effect(
       yield* settleInterruptedTurn(input.sessionID)
       const toolCallAttempts: ToolCallAttempts = { count: 0 }
       const contextWindow = SessionContextWindow.make()
-      let promotion: SessionInput.Delivery | undefined = hasSteer ? "steer" : hasQueue ? "queue" : undefined
+      // Explicit resume with only queued work must finish the paused request
+      // before promoting the next one into its context.
+      let promotion: SessionInput.Delivery | undefined = hasSteer
+        ? "steer"
+        : hasQueue && !barrier?.compaction
+          ? "queue"
+          : undefined
       let shouldRun = input.force || hasSteer || hasQueue
       let admissionRequired = !input.force
       let step = 1
@@ -3111,6 +3124,7 @@ const layer = Layer.effect(
             contextWindow,
             admissionRequired,
           )
+          if (result.pauseDrain) return
           admissionRequired = !result.needsContinuation
           needsContinuation = result.needsContinuation
           step = result.step + 1

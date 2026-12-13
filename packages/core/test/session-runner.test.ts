@@ -5836,6 +5836,68 @@ describe("SessionRunnerLLM", () => {
       }),
     )
 
+  for (const manual of ["force", "steer"] as const)
+    it.effect(`keeps queued input out of a failed summary until an explicit ${manual} resumes the earlier task`, () =>
+      Effect.gen(function* () {
+        yield* setup
+        const session = yield* SessionV2.Service
+        const runner = yield* SessionRunner.Service
+        const question = "WORK_BEFORE_QUEUE ".repeat(180)
+        const waiting = "DO_NOT_VERIFY_YET"
+        response = fragmentFixture("text", "first", ["Earlier answer"]).completeEvents
+        yield* session.prompt({
+          sessionID,
+          prompt: Prompt.make({ text: "Earlier question ".repeat(180) }),
+          resume: false,
+        })
+        yield* session.resume(sessionID)
+        currentModel = compactModel
+        requests.length = 0
+        const failure = new LLMError({
+          module: "fixed",
+          method: "stream",
+          reason: new TransportReason({ message: "connection lost", kind: "StreamReadError" }),
+        })
+        responses = [failure, failure]
+        yield* session.prompt({ sessionID, prompt: Prompt.make({ text: question }), resume: false })
+        yield* session.prompt({ sessionID, prompt: Prompt.make({ text: waiting }), delivery: "queue", resume: false })
+        yield* session.resume(sessionID)
+        expect(requests).toHaveLength(1)
+        expect(JSON.stringify(requests[0].system)).toContain("conversation summarizer")
+        expect(JSON.stringify(requests[0].messages)).not.toContain(waiting)
+        expect(yield* session.outcome(sessionID)).toMatchObject({
+          state: "stopped",
+          termination: { category: "request", phase: "compaction" },
+        })
+        // A duplicate wake may arrive after the owner releases the session.
+        yield* runner.run({ sessionID, force: false })
+        expect(requests).toHaveLength(1)
+        expect(yield* session.pendingInputs(sessionID)).toHaveLength(1)
+        const later = "FOLLOW_UP_AFTER_VERIFICATION"
+        yield* session.prompt({ sessionID, prompt: Prompt.make({ text: later }), delivery: "queue", resume: false })
+        yield* runner.run({ sessionID, force: false })
+        expect(requests).toHaveLength(1)
+        expect(yield* session.pendingInputs(sessionID)).toHaveLength(2)
+        currentModel = model
+        responses = [
+          fragmentFixture("text", "recovered", ["First task complete"]).completeEvents,
+          fragmentFixture("text", "queued", ["Now verified"]).completeEvents,
+          fragmentFixture("text", "later", ["Follow-up done"]).completeEvents,
+        ]
+        if (manual === "steer") {
+          yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Resume earlier task" }), resume: false })
+          yield* runner.run({ sessionID, force: false })
+        } else yield* session.resume(sessionID)
+        expect(requests).toHaveLength(4)
+        expect(userTexts(requests[1]!)).toContain(question)
+        expect(userTexts(requests[1]!)).not.toContain(waiting)
+        expect(userTexts(requests[2]!).filter((item) => item === waiting)).toHaveLength(1)
+        expect(userTexts(requests[2]!)).not.toContain(later)
+        expect(userTexts(requests[3]!).filter((item) => item === later)).toHaveLength(1)
+        expect(yield* session.pendingInputs(sessionID)).toEqual([])
+      }),
+    )
+
   it.effect("cancelling an automatic summary settles only that call and records an explicit stop", () =>
     Effect.gen(function* () {
       yield* setup
