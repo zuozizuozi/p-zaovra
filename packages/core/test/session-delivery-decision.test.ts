@@ -138,13 +138,11 @@ const cases: {
     decision: "repair",
     reason: "one bounded local repair cycle",
   },
-  // The caller's estimator normally prevents this combination. Extraction must
-  // not silently add an over-budget guard to the original continuing predicate.
   {
-    name: "overspend with sufficient estimate preserves predicate",
+    name: "actual overspend stops a repair even when the next estimate fits",
     change: { spent: 1.01 },
-    continuing: true,
-    decision: "repair",
+    continuing: false,
+    decision: "unverified",
     reason: "reported repair usage exceeded estimated allowance; no further requests",
   },
 ]
@@ -158,6 +156,25 @@ for (const item of cases)
     expect(result.report).toBe(before.reviewing && before.hard.length === 0)
     expect(before).toEqual(frozen)
   })
+
+test("a free context tier after compaction does not reopen an exceeded repair allowance", () => {
+  const configured = { input: true, output: true, cacheRead: true, cacheWrite: true }
+  const cache = { read: 0, write: 0 }
+  const estimate = DeliveryContract.allowance(
+    0,
+    [
+      { configured, input: 0, output: 0, cache },
+      { configured, input: 2, output: 4, cache, tier: { type: "context", size: 4096 } },
+    ],
+    0,
+    { messages: ["short summary"] },
+  )
+  expect(estimate).toMatchObject({ output: DeliveryContract.budget.output, pricingAvailable: true, estimatedCost: 0 })
+  const result = DeliveryContract.decide({ ...input, output: estimate.output, spent: 1.01 })
+  expect(result.continuing).toBe(false)
+  expect(result.decision).toBe("unverified")
+  expect(result.missing).toContain("unverified: actual repair usage exceeded admission estimate")
+})
 
 test("delivery decision preserves missing order, deduplication and all failure annotations", () => {
   const result = DeliveryContract.decide({ ...input, observed: false, unreported: 1, spent: 2 })

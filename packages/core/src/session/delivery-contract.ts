@@ -130,8 +130,11 @@ export function decide(input: {
   allowance: number
 }) {
   const report = input.reviewing && !input.hard.length
+  // An estimate for the next request cannot revoke a prior settlement.
+  const overBudget = input.spent > input.allowance
   const continuing =
     input.observed &&
+    !overBudget &&
     !input.outcomeUnknown &&
     !input.pending &&
     input.turns < budget.turns &&
@@ -141,7 +144,6 @@ export function decide(input: {
     (!input.reviewing || !input.reported) &&
     (input.hard.length > 0 || (input.reviewing && input.needsContinuation))
   const accountingUnknown = input.reviewing && input.unreported > input.previousUnreported
-  const overBudget = input.spent > input.allowance
   const exhausted = input.turns >= budget.turns || input.toolCalls >= budget.tools || input.output < 256
   const reason = !input.observed
     ? "host inspection budget exhausted"
