@@ -1698,7 +1698,7 @@ export const dict = {
   "settings.memory.recovery.confirmBlank": "确认不复制旧笔记，并保留删除保护",
   "settings.memory.recovery.retry": "重新加载恢复状态",
   "settings.memory.description":
-    "Zaovra 从以往对话里留下来的内容。核对过的笔记会作为背景带进每个新对话；你的指令永远优先。每一条都可以改、可以删，删掉的不会再被记回来。",
+    "你可以核对、修改或删除笔记。删除后，下一次请求不再从记忆中带入这条笔记。已有聊天记录和摘要会保留。",
   "settings.memory.project.title": "本项目",
   "settings.memory.project.description": "只在这个项目的对话里使用。",
   "settings.memory.project.add": "给这个项目加一条笔记",
@@ -1709,7 +1709,13 @@ export const dict = {
   "settings.memory.use": "采用",
   "settings.memory.enabled.title": "跨对话保留笔记",
   "settings.memory.index.title": "带上启动索引",
-  "settings.memory.index.description": "新对话带上一小段记忆索引。已有对话在压缩后刷新。",
+  "settings.memory.index.description": "新对话会带上一小段记忆索引。已有对话通常在上下文压缩后读取新增或修改的笔记。",
+  "settings.memory.refresh.title": "本项目的已有对话",
+  "settings.memory.refresh.description": "让这些对话在下次请求时读取最新保存的记忆。刷新本身不调用模型。",
+  "settings.memory.refresh.action": "刷新记忆",
+  "settings.memory.refresh.pending": "正在保存刷新请求…",
+  "settings.memory.refresh.done": "已安排刷新。本项目的对话将在下次请求时重新读取记忆。",
+  "settings.memory.refresh.failed": "未能刷新。请确认已开启记忆和至少一种读取方式，然后重试。",
   "settings.memory.search.title": "任务开始时搜索记忆",
   "settings.memory.search.description": "在本地找出最多三条相关笔记或主题，不额外调用模型；检索结果仍占用上下文。",
   "settings.memory.index.limits": "启动索引上限",
@@ -1725,8 +1731,7 @@ export const dict = {
   "settings.memory.note.removed": "这条笔记已被删除。你仍可复制下面的草稿。",
   "settings.memory.note.discard": "丢弃草稿",
   "settings.memory.note.failed": "笔记修改未完成，已保留输入。请检查笔记后重试。",
-  "settings.memory.enabled.description":
-    "实验功能，默认关闭。关闭后不再记录新内容，新对话也不会带上笔记。已经留下的笔记仍保留在这里，直到你删除。",
+  "settings.memory.enabled.description": "实验功能，默认关闭。关闭后停止自动记录和读取记忆，已保存的笔记会保留。",
   "settings.memory.tidy.title": "整理本项目的笔记",
   "settings.memory.tidy.description":
     "开一个对话，逐条对照项目核对笔记，过时的标出来，重复的合并。可为本次整理选择模型，也可沿用默认；最多用30万token，只有点击才会运行。",

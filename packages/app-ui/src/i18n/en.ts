@@ -1886,7 +1886,7 @@ export const dict = {
   "settings.memory.recovery.confirmBlank": "Confirm: do not copy old notes; keep deletion protection",
   "settings.memory.recovery.retry": "Reload recovery status",
   "settings.memory.description":
-    "What Zaovra keeps from earlier conversations. Notes it has checked are given to every new conversation as background; your instructions always come first. You can edit or delete any of them, and a deleted note is not recorded again.",
+    "Review, edit or delete notes here. Starting with the next request, deleted notes are excluded from memory context. Existing chat history and summaries are kept.",
   "settings.memory.project.title": "This project",
   "settings.memory.project.description": "Used only in conversations in this project.",
   "settings.memory.project.add": "Add a note for this project",
@@ -1898,7 +1898,15 @@ export const dict = {
   "settings.memory.enabled.title": "Keep notes across conversations",
   "settings.memory.index.title": "Include the startup index",
   "settings.memory.index.description":
-    "A short memory index for new conversations. Existing conversations refresh it after compaction.",
+    "New conversations include a short memory index. Existing conversations usually pick up additions and edits after context compaction.",
+  "settings.memory.refresh.title": "Existing conversations in this project",
+  "settings.memory.refresh.description":
+    "Read the latest saved memory on each conversation’s next request. Refreshing makes no model call.",
+  "settings.memory.refresh.action": "Refresh memory",
+  "settings.memory.refresh.pending": "Saving refresh request…",
+  "settings.memory.refresh.done": "Each conversation in this project will reload memory on its next request.",
+  "settings.memory.refresh.failed":
+    "Refresh failed. Check that memory and at least one retrieval option are enabled, then try again.",
   "settings.memory.search.title": "Search memory when a task starts",
   "settings.memory.search.description":
     "Locally find up to three relevant notes or topics. Makes no extra model call; matches still occupy context.",
@@ -1917,7 +1925,7 @@ export const dict = {
   "settings.memory.note.discard": "Discard draft",
   "settings.memory.note.failed": "The note change was not completed. Your input is kept; check the note and try again.",
   "settings.memory.enabled.description":
-    "Experimental and off by default. When off, nothing new is recorded and new conversations do not receive notes. Notes already kept stay here until you delete them.",
+    "Experimental and off by default. Turning this off stops automatic recording and retrieval. Saved notes are kept.",
   "settings.memory.tidy.title": "Tidy this project's notes",
   "settings.memory.tidy.description":
     "Starts a conversation that checks each note against the project, marks what no longer holds and merges repeats. Choose a model for this run or keep the default. It stops at 300,000 tokens and only runs when you press the button.",

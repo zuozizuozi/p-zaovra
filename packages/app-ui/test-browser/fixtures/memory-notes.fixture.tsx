@@ -10,8 +10,12 @@ const language = { locale: () => "en", t: (key: string) => dict[key as keyof typ
 let target: () => { scope: string; client: ReturnType<typeof createZaovraClient> }
 mock.module("@/context/language", () => ({ useLanguage: () => language }))
 mock.module("@/context/server-sdk", () => ({ useServerSDK: () => target }))
+let enabled = true
 mock.module("@/context/server-sync", () => ({
-  useServerSync: () => () => ({ data: { config: {} }, session: { lineage: { peek: () => undefined } } }),
+  useServerSync: () => () => ({
+    data: { config: { memory: { enabled } } },
+    session: { lineage: { peek: () => undefined } },
+  }),
 }))
 // Keep this fixture on the ordinary-note controls; other panels have separate DOM suites.
 mock.module("../../src/components/settings-v2/memory-tidy", () => ({ MemoryTidyPanel: () => null }))
@@ -108,7 +112,7 @@ async function mount() {
             }
             throw new Error("Unexpected read: " + url.pathname)
           }
-          const body = request.method === "DELETE" ? {} : await request.json()
+          const body = request.body ? await request.json() : {}
           calls.push({
             expected: url.searchParams.get("expected"),
             server,
@@ -123,6 +127,7 @@ async function mount() {
           if (result === "conflict")
             return Response.json({ _tag: "MemoryNoteConflict", message: "Changed" }, { status: 409 })
           if (result === "failure") return Response.json({ message: "Rejected" }, { status: 503 })
+          if (url.pathname === "/api/memory/context/refresh") return Response.json({ accepted: result === "ok" })
           if (request.method === "DELETE") return new Response(null, { status: 204 })
           return Response.json({ data: result === "null" ? null : { ...note, ...body } })
         },
@@ -162,10 +167,54 @@ afterEach(() => {
   document.body.replaceChildren()
   calls.length = 0
   reads.length = 0
+  enabled = true
   response = "ok"
   revision = 0
   failedRead = undefined
   renderErrors.length = 0
+})
+
+const refresh = () => document.querySelector<HTMLButtonElement>('[data-action="settings-memory-refresh"]')!
+
+test("a project refresh is explicit, serialized and bound to its location", async () => {
+  await mount()
+  expect(calls).toHaveLength(0)
+  held = Promise.withResolvers<void>()
+  refresh().click()
+  refresh().click()
+  await until(() => calls.length > 0)
+  expect(refresh().disabled).toBe(true)
+  expect(calls).toHaveLength(1)
+  expect(calls[0]).toMatchObject({
+    path: "/api/memory/context/refresh",
+    method: "POST",
+    server: "a",
+    directory: "/a",
+    layer: null,
+    body: {},
+  })
+  move({ directory: "/b", server: "b" })
+  await until(() => !refresh().disabled)
+  held.resolve()
+  await Bun.sleep(30)
+  expect(document.body.textContent).not.toContain(dict["settings.memory.refresh.done"])
+  response = "null"
+  refresh().click()
+  await until(() => !!document.body.textContent?.includes(dict["settings.memory.refresh.failed"]))
+  expect(calls[1]).toMatchObject({ server: "b", directory: "/b" })
+  response = "ok"
+  refresh().click()
+  await until(() => !!document.body.textContent?.includes(dict["settings.memory.refresh.done"]))
+  expect(document.body.textContent).not.toContain(dict["settings.memory.refresh.failed"])
+  expect(calls).toHaveLength(3)
+})
+
+test("disabled memory cannot refresh project conversations", async () => {
+  enabled = false
+  await mount()
+  expect(refresh().disabled).toBe(true)
+  refresh().click()
+  expect(calls).toHaveLength(0)
 })
 
 test("a rejected save keeps the draft next to the new revision until the user reviews it", async () => {

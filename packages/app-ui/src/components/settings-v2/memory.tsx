@@ -73,6 +73,7 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
     noteError: undefined as Layer | undefined,
     conflict: undefined as Layer | undefined,
     pagesRevision: 0,
+    refresh: undefined as "pending" | "done" | "failed" | undefined,
     saving: false,
     configError: false,
   })
@@ -89,6 +90,7 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
           draft: { project: "", user: "" },
           confirming: undefined,
           noteBusy: false,
+          refresh: undefined,
           noteError: undefined,
           conflict: undefined,
         })
@@ -111,7 +113,7 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
     const revision = ++pendingConfig.revision
     const target = serverSdk().scope
     const sync = serverSync()
-    setState({ saving: true, configError: false })
+    setState({ saving: true, configError: false, refresh: undefined })
     try {
       // Send only the changed leaf. Other windows may have since disabled memory.
       await sync.updateConfig({ memory: patch })
@@ -122,6 +124,37 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
     }
   }
   const reload = (layer: Layer) => (layer === "project" ? projectActions.refetch() : userActions.refetch())
+
+  const canRefresh = () => {
+    const options = serverSync().data.config.memory
+    return (
+      !!directory() &&
+      !frozen() &&
+      options?.enabled === true &&
+      (options.index?.enabled !== false || options.taskSearch !== false) &&
+      !state.saving &&
+      !state.noteBusy &&
+      state.refresh !== "pending"
+    )
+  }
+  const refresh = async () => {
+    const target = directory()
+    if (!target || !canRefresh()) return
+    const server = serverSdk().scope
+    const revision = ++pendingNotes.revision
+    setState("refresh", "pending")
+    const accepted = await memory()
+      .refreshContext({ location: { directory: target } }, { throwOnError: true })
+      .then((result) => result.data.accepted)
+      .catch(() => false)
+    if (
+      state.refresh === "pending" &&
+      revision === pendingNotes.revision &&
+      server === serverSdk().scope &&
+      target === directory()
+    )
+      setState("refresh", accepted ? "done" : "failed")
+  }
 
   const confirmed = (layer: Layer) =>
     state.confirming?.layer === layer &&
@@ -150,7 +183,7 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
     const selection = { location: target ? { directory: target } : undefined, layer }
     const revision = ++pendingNotes.revision
     const current = () => pendingNotes.revision === revision && serverSdk().scope === server && directory() === target
-    setState({ noteBusy: true, noteError: undefined, conflict: undefined })
+    setState({ noteBusy: true, noteError: undefined, conflict: undefined, refresh: undefined })
     try {
       const accepted = await (action === "add"
         ? client
@@ -339,6 +372,25 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
                 )
               }}
             </For>
+          </Show>
+          <Show when={directory()}>
+            <SettingsRowV2
+              title={language.t("settings.memory.refresh.title")}
+              description={
+                <span role={state.refresh === "failed" ? "alert" : "status"}>
+                  {language.t(`settings.memory.refresh.${state.refresh ?? "description"}`)}
+                </span>
+              }
+            >
+              <ButtonV2
+                data-action="settings-memory-refresh"
+                variant="neutral"
+                disabled={!canRefresh()}
+                onClick={() => void refresh()}
+              >
+                {language.t("settings.memory.refresh.action")}
+              </ButtonV2>
+            </SettingsRowV2>
           </Show>
         </SettingsListV2>
         <Show
