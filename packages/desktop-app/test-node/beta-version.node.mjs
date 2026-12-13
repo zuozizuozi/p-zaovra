@@ -18,3 +18,17 @@ test("780 installed electron-updater accepts Beta.19 to Beta 0.2.0 and refuses d
   assert.equal(await current.isUpdateAvailable({ version: "0.2.1-beta.1" }), true)
   assert.equal(await current.isUpdateAvailable({ version: "0.2.2-beta.1" }), true)
 })
+
+test("the repair Beta upgrades to 0.3 and cannot replace it on a later check", async () => {
+  const available = (from, to) => {
+    const updater = new AppUpdater(undefined, { version: from })
+    updater.channel = "beta"
+    updater.allowPrerelease = true
+    updater.allowDowngrade = false
+    return updater.isUpdateAvailable({ version: to })
+  }
+  assert.equal(await available("0.2.4-beta.1", "0.3.0-beta.1"), true)
+  assert.equal(await available("0.3.0-beta.1", "0.2.4-beta.1"), false)
+  assert.equal(await available("0.3.0-beta.1", "0.3.0-beta.1"), false)
+  assert.equal(await available("0.3.0-beta.1", "0.3.1-beta.1"), true)
+})

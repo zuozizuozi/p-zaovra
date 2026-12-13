@@ -107,17 +107,18 @@ test("780 visible patch sequence includes reservations and immutable directories
       ["beta/0.1.0-beta.99/release.json", "beta/0.1.1-beta.9/installer.exe", "beta/reservations/0.1.1-beta.11.json"],
       "0.1.1-beta.10",
     ),
-  ).toBe("0.2.0-beta.1")
-  expect(nextBetaVersion([], "0.1.1-beta.19")).toBe("0.2.0-beta.1")
-  expect(nextBetaVersion([], "0.2.3-beta.1")).toBe("0.2.4-beta.1")
-  // Repair releases continue the existing line and never reuse reserved versions.
-  expect(nextBetaVersion(["beta/0.2.3-beta.1/release.json", "beta/reservations/0.2.4-beta.1.json"], "0.2.3-beta.1")).toBe(
-    "0.2.5-beta.1",
-  )
-  expect(nextBetaVersion(["beta/reservations/0.3.0-beta.1.json"], "0.2.3-beta.1")).toBe("0.2.4-beta.1")
-  expect(() => nextBetaVersion(["beta/0.3.1-beta.1/release.json"], "0.3.0-beta.1")).toThrow("newer")
+  ).toBe("0.3.0-beta.1")
+  expect(nextBetaVersion([], "0.1.1-beta.19")).toBe("0.3.0-beta.1")
+  expect(
+    nextBetaVersion(["beta/0.2.4-beta.1/release.json", "beta/reservations/0.2.5-beta.1.json"], "0.2.4-beta.1"),
+  ).toBe("0.3.0-beta.1")
+  expect(nextBetaVersion(["beta/reservations/0.3.0-beta.1.json"], "0.2.4-beta.1")).toBe("0.3.1-beta.1")
+  expect(nextBetaVersion(["beta/0.3.1-beta.1/release.json"], "0.3.0-beta.1")).toBe("0.3.2-beta.1")
+  expect(nextBetaVersion([], "0.3.8-beta.1")).toBe("0.3.9-beta.1")
   expect(() => nextBetaVersion([], "0.4.0-beta.1")).toThrow()
-  expect(() => nextBetaVersion([], "0.2.65535-beta.1")).toThrow()
+  expect(() => nextBetaVersion(["beta/0.4.0-beta.1/release.json"], "0.2.4-beta.1")).toThrow()
+  expect(() => nextBetaVersion([], "0.3.65535-beta.1")).toThrow()
+  expect(nextBetaVersion([], "0.2.65535-beta.1")).toBe("0.3.0-beta.1")
   expect(() => nextBetaVersion([], "0.2.0-beta.2")).toThrow()
   expect(() => nextBetaVersion([], "prod")).toThrow()
 })
@@ -158,13 +159,16 @@ test("780 manual CLI writes only the reviewed version to workflow output without
   expect(await Bun.file(output).text()).toBe("ZAOVRA_VERSION=0.2.0-beta.1\n")
 })
 
-test("780 Beta.19 pointer upgrades through the existing immutable delivery and rollback contract", async () => {
-  const f = await fixture("0.2.0-beta.1", "0.1.1-beta.19")
+test.each([
+  ["0.1.1-beta.19", "0.2.0-beta.1"],
+  ["0.2.4-beta.1", "0.3.0-beta.1"],
+])("upgrades the immutable Beta pointer from %s to %s exactly once", async (previous, version) => {
+  const f = await fixture(version, previous)
   try {
     await deliverBeta(f.bucket, f.directory, f.plan, f.server.url.origin + "/public/", identity)
     const published = YAML.parse(f.objects.get("beta/beta.yml")!)
-    expect(published.version).toBe("0.2.0-beta.1")
-    expect(published.path).toBe("0.2.0-beta.1/zaovra-desktop-win-x64.exe")
+    expect(published.version).toBe(version)
+    expect(published.path).toBe(version + "/zaovra-desktop-win-x64.exe")
     expect(f.writes.at(-1)).toBe("beta/beta.yml")
     await expect(
       deliverBeta(f.bucket, f.directory, f.plan, f.server.url.origin + "/public/", identity),
@@ -196,7 +200,7 @@ test("646 concurrent HTTP reservations allocate distinct never-reused versions",
       reserveBetaVersion(f.bucket, { ...identity, attempt: "2" }),
     ])
     expect(new Set(versions).size).toBe(2)
-    expect(versions.toSorted()).toEqual(["0.2.0-beta.1", "0.2.1-beta.1"])
+    expect(versions.toSorted()).toEqual(["0.3.0-beta.1", "0.3.1-beta.1"])
   } finally {
     await f.server.stop(true)
   }

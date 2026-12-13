@@ -1,11 +1,25 @@
 # Windows Beta delivery
 
-The windows-beta workflow builds an artifact only after the exact main SHA has successful test and typecheck runs. It uses beta channel, signed NSIS x64 output, packaged electron-updater, and an increasing 0.1.0-beta.<workflow-run-number> version. A failed workflow accepted under a separate audit exception is not treated as successful by this automatic gate.
+## Before merging
 
-Upload is a separate manual dispatch: provide the reviewed SHA, successful build run ID, and evaluator approval reference. The beta-publish GitHub environment must require the evaluator named by BETA_APPROVER_LOGIN, with self-review prevented. The workflow verifies that protection before uploading. Configure bucket-scoped R2_UPDATES_ACCESS_KEY_ID and R2_UPDATES_SECRET_ACCESS_KEY secrets there, restricted to zaovra-updates object read/write/delete. Existing Azure signing secrets and WINDOWS_SIGNING_PUBLISHER_NAME are reused. No credential belongs in source or release notes.
+A push to main can publish a Windows Beta. Confirm that the exact changes are approved for distribution before merging. The workflow listens for completed test and typecheck runs on main. It checks the latest matching runs for the same commit, the source of the workflow and any existing build. A failed test run requires the narrowly scoped K63 evidence enforced by `beta-ci.ts`. A successful PR run alone cannot authorize delivery.
 
-The default beta-release.ts operation is an offline dry run. Publishing requires --publish plus BETA_APPROVED_SHA and BETA_APPROVAL_REF. It validates installer size/SHA512 and Windows publisher signature, uploads immutable beta/<version>/ files, re-reads their hashes, then commits beta/beta.yml with no-store metadata. Only after that does it retain five versions listed in its own beta/versions.json index. Other bucket prefixes are never pruned. Interrupted unreferenced uploads are not advertised; review them before any manual cleanup.
+Continuous delivery reserves the next available version on the 0.3 line. The first choice is `0.3.0-beta.1`, displayed as **Beta 0.3.0**. A reserved number stays taken, even if the build failed. Check the public pointer, the immutable version inventory and reservations before promising a particular number. Older 0.2 releases remain valid upgrade sources. Never replace an existing release.
 
-Before quitAndInstall, the main process performs a SQLite online backup into the app userData/update-backups directory and runs quick_check. Committed WAL pages are included while the writer remains open. A backup error blocks the installer. A missing database or :memory: database has nothing to back up. Backups remain local and are never uploaded.
+Update both languages in `packages/app-ui/src/release-notes/next.json`. The gate compares this file against the commit in the last published Beta manifest. The prepare script writes the assigned version into the app and its release notes at build time. The package version in a development checkout does not identify the published build.
 
-The first real Beta upload still requires the evaluator's explicit confirmation of the concrete artifact. No upload is implied by a local test or source commit.
+## Delivery paths
+
+- **Continuous.** The Windows workflow builds x64 NSIS, verifies the packaged channel and signing policy, refreshes CI evidence and can publish immediately. Check the repository signing setting before approving distribution. The continuous path selects an unsigned Beta when `WINDOWS_SIGNING_ENABLED` differs from `true`.
+- **Manual build.** Select `build_only`, the reviewed main SHA and the reviewed version. This path produces an artifact for inspection. Its unsigned option requires an explicit choice.
+- **Manual publish.** Supply the reviewed SHA, build run ID and evaluator approval reference. The protected `beta-publish` environment requires the configured evaluator and prevents self-review. The workflow compares the artifact to fresh CI and the selected signing policy before upload.
+
+Keep bucket-scoped credentials, signing credentials and approval settings out of source and release notes. Only the release workflow needs them.
+
+## Offline checks and rollout
+
+Use `beta-release.ts` without `--publish` for a local dry run. It checks the installer size and SHA-512 against the generated metadata and requires a blockmap. A dry run cannot establish that the production signature or update service is valid.
+
+During publication the uploader stores immutable files under `beta/<version>/`, checks their public hashes and then conditionally writes `beta/beta.yml`. If readback fails, the uploader attempts to restore the previous pointer. Verify the actual public pointer and its versioned manifest after any failure. The retention pass keeps the five newest owned versions. Review unreferenced uploads before any cleanup.
+
+Before `quitAndInstall`, the main process creates a local SQLite backup under `userData/update-backups` and runs `quick_check`. The backup includes committed WAL pages. Backup errors block installation. A missing or in-memory database requires no backup.
