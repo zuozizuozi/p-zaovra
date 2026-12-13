@@ -4,9 +4,10 @@ import { isAbsolute, join, resolve } from "node:path"
 import { _electron } from "playwright-core"
 
 // Run against an unpacked desktop artifact, never a user's installed profile.
-// node e2e/first-launch.mjs <executable> <new-record-directory>
+// node e2e/first-launch.mjs <executable> <new-record-directory> [--manual-proxy]
 const executable = resolve(process.argv[2] ?? "")
 const record = resolve(process.argv[3] ?? "")
+const proxy = process.argv.includes("--manual-proxy")
 assert(process.argv[2] && process.argv[3] && isAbsolute(executable) && isAbsolute(record))
 assert.equal(
   await stat(record).then(
@@ -39,9 +40,14 @@ for (const [key, dir] of Object.entries({
   await mkdir(env[key], { recursive: true })
 }
 env.ZAOVRA_TEST_ONBOARDING = "1"
+env.ZAOVRA_DISABLE_MODELS_FETCH = "true"
 const desktop = await _electron.launch({
   executablePath: executable,
-  args: ["--user-data-dir=" + join(record, "explicit-profile"), "--lang=zh-CN"],
+  args: [
+    "--user-data-dir=" + join(record, "explicit-profile"),
+    "--lang=zh-CN",
+    ...(proxy ? ["--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=direct.invalid"] : []),
+  ],
   env,
   timeout: 90_000,
 })
@@ -64,7 +70,31 @@ try {
   }
   const page = await desktop.firstWindow({ timeout: 90_000 })
   page.setDefaultTimeout(90_000)
+  if (proxy) {
+    // Resolve only. External destinations must still follow the caller's policy.
+    summary.proxy = await desktop.evaluate(({ session }) =>
+      Promise.all(
+        ["127.0.0.1", "localhost", "[::1]", "direct.invalid", "remote.invalid"].map((host) =>
+          session.defaultSession.resolveProxy(`http://${host}:8080/`),
+        ),
+      ),
+    )
+    assert.deepEqual(summary.proxy, ["DIRECT", "DIRECT", "DIRECT", "DIRECT", "PROXY 127.0.0.1:9"])
+  }
   await page.locator('[data-component="prompt-input"][contenteditable="true"]').waitFor({ state: "visible" })
+  summary.health = await page.evaluate(async () => {
+    const { url, password } = await window.api.awaitInitialization()
+    const endpoint = new URL("/global/health", url)
+    if (endpoint.hostname !== "127.0.0.1") throw new Error("Expected an isolated local server")
+    const response = await fetch(endpoint, {
+      headers: { authorization: "Basic " + btoa("zaovra:" + password) },
+      redirect: "error",
+    })
+    if (!response.ok) throw new Error(`Health request failed: ${response.status}`)
+    const { healthy, version } = await response.json()
+    return { healthy, version }
+  })
+  assert.deepEqual(summary.health, { healthy: true, version: runtime.version })
   const sidebar = page.locator('[data-component="desktop-sidebar-v2"]')
   summary.oldLayoutEligible = await page.evaluate(() => window.api.isOldLayoutEligible())
   summary.firstLaunchPending = await page.evaluate(() => window.api.isFirstLaunchOnboardingPending())
@@ -87,6 +117,8 @@ try {
   assert.equal(await page.getByRole("dialog").count(), 0, "no release-notes modal")
   assert((await stat(join(runtime.documents, "Zaovra 项目"))).isDirectory())
   summary.assertions = {
+    matchingServer: true,
+    ...(proxy ? { proxy: true } : {}),
     sidebar: true,
     logo: true,
     project: true,
@@ -100,11 +132,7 @@ try {
   await writeFile(join(record, "visible-ui.txt"), await page.locator("body").innerText())
   await writeFile(
     join(record, "draft-links.json"),
-    JSON.stringify(
-      { pathname: draft.pathname, draftID: draft.searchParams.get("draftId") },
-      null,
-      2,
-    ),
+    JSON.stringify({ pathname: draft.pathname, draftID: draft.searchParams.get("draftId") }, null, 2),
   )
   const input = page.locator('[data-component="prompt-input"][contenteditable="true"]')
   await input.fill("首启无模型保护验证")

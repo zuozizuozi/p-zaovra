@@ -223,7 +223,8 @@ const main = Effect.gen(function* () {
 
   ensureLoopbackNoProxy()
   useEnvProxy()
-  app.commandLine.appendSwitch("proxy-bypass-list", "<-loopback>")
+  // Preserve Chromium's implicit local bypass and any caller-supplied proxy rules.
+  // The subtractive "<-loopback>" rule would proxy the renderer's own sidecar.
   const features = app.commandLine.getSwitchValue("enable-features")
   const requiredFeatures = [
     jsCallStackFeature,
