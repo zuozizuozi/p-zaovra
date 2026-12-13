@@ -105,7 +105,7 @@ function failedCheck(part: SessionMessage.AssistantTool) {
   return { check, record }
 }
 
-// Alternating a failed test and an empty edit evades both consecutive-edit
+// Alternating a failed test and a rejected edit evades both consecutive-edit
 // and changed-file checks. Advise once, without blocking deliberate reruns.
 export function unappliedRepair(history: readonly SessionMessage.Message[]) {
   let rejected = false
@@ -117,7 +117,13 @@ export function unappliedRepair(history: readonly SessionMessage.Message[]) {
       const part = message.content[j]!
       if (part.type !== "tool") continue
       if (!rejected) {
-        if (!SessionEfficiency.unchanged(part)) return false
+        const missed =
+          part.name === "edit" &&
+          !part.provider?.executed &&
+          part.state.status === "error" &&
+          part.state.error.metadata?.phase === "mutation" &&
+          part.state.error.metadata.reason === "match-failed"
+        if (!missed && !SessionEfficiency.unchanged(part)) return false
         rejected = true
         continue
       }

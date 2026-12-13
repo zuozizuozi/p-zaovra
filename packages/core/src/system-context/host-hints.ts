@@ -47,7 +47,7 @@ export function unappliedRepair() {
   return (
     "Unapplied repair: " +
     select(
-      "The test failed. Your edit replaced text with itself. Before retrying, compare one failing input's original value and type with the expected result. Find the first expression that gives the wrong result. Use a short exact oldString and a DIFFERENT newString for that expression. Preserve the original assertions and verify after the change. If a rerun without changes is needed, explain why.",
+      "The test failed and the edit changed nothing. Before retrying, compare one failing input's original value and type with the expected result. Find the first expression that gives the wrong result. Copy just that unique fragment from the current file into oldString. Use a DIFFERENT newString for that expression. Preserve the original assertions and verify after the change. If a rerun without changes is needed, explain why.",
       "The failed test has no fix from that edit. Trace the original input and type. Change one expression with different replacement text, keep assertions intact, then verify.",
       "刚才的编辑没有改变文件。重跑前，从失败断言找出一个原始输入，核对它的值、类型和预期结果。找到第一个算错或判断错的表达式，只把这个短片段填入 oldString，在 newString 中给出不同的修正。保留原断言，修改后复测。如果需要原样重跑，请说明原因。",
       "编辑没有生效。核对失败断言中原始输入的值和类型，用不同的文本修正一个表达式，保留断言，修改后复测。",

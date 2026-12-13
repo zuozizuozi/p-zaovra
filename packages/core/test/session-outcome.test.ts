@@ -136,7 +136,7 @@ test("recovery only rechecks an observed failed project test after a local repai
     text: "Repair diagnosis: retain evidence.",
     time: assistant.time,
   }
-  const noop = (executed = false, different = false): SessionMessage.Assistant => ({
+  const noop = (executed = false, different = false, rejection?: string): SessionMessage.Assistant => ({
     ...assistant,
     content: [
       {
@@ -150,12 +150,17 @@ test("recovery only rechecks an observed failed project test after a local repai
           input: { path: "private.cjs", oldString: "private", newString: different ? "changed" : "private" },
           content: [],
           structured: {},
-          error: { type: "unknown", message: "No changes to apply: oldString and newString are identical." },
+          error: rejection
+            ? { type: "unknown", message: "Edit rejected", metadata: { phase: "mutation", reason: rejection } }
+            : { type: "unknown", message: "No changes to apply: oldString and newString are identical." },
         },
       },
     ],
   })
   const warning = { ...diagnosis, text: "Unapplied repair: keep original tests." }
+  const missed = noop(false, true, "match-failed")
+  expect(SessionOperation.unappliedRepair([prompt, failed, missed])).toBe(true)
+  expect(SessionOperation.unappliedRepair([prompt, failed, call("read", {}, {}), missed])).toBe(true)
   expect(SessionOperation.unappliedRepair([prompt, failed, noop()])).toBe(true)
   expect(SessionOperation.unappliedRepair([prompt, failed, call("read", {}, {}), noop()])).toBe(true)
   for (const tail of [
@@ -165,6 +170,10 @@ test("recovery only rechecks an observed failed project test after a local repai
     [failed, edit, noop()],
     [failed, noop(true)],
     [failed, noop(false, true)],
+    [failed, noop(true, true, "match-failed")],
+    [failed, noop(false, true, "target-changed")],
+    [failed, missed, warning, again, missed],
+    [failed, edit, missed],
     [failed, prompt, noop()],
     [failed, noop(), call("read", {}, {})],
     [failed, noop(), warning, again, noop()],
