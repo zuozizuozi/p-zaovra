@@ -154,7 +154,7 @@ export type PromptAdmitted = typeof PromptAdmitted.Type
 export const PromptCancelled = Event.define({
   type: "session.next.prompt.cancelled",
   ...options,
-  schema: { ...Base, messageID: SessionMessage.ID },
+  schema: { ...Base, messageID: SessionMessage.ID, ifMissing: Schema.Literal("reserve").pipe(optional) },
 })
 export type PromptCancelled = typeof PromptCancelled.Type
 

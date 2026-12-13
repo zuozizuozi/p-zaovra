@@ -160,16 +160,25 @@ test("queue admission sends a stable ID, shows a pending bubble and does not cha
     expect(await sendFollowupDraft({ ...input, draft: frozen, messageID: "msg_frozen" })).toBe(true)
     expect(requests.at(-1)).toEqual(first)
     paths.length = 0
-    await cancelFollowupDraft({ ...input, messageID: "msg_conversion", cancelID: "msg_original" })
+    const conversion = {
+      client: input.client,
+      sessionID: input.draft.sessionID,
+      messageID: "msg_conversion",
+      cancelID: "msg_original",
+    }
+    const count = requests.length
+    await cancelFollowupDraft(conversion)
     expect(paths).toEqual([
       "/api/session/ses_queue/input/msg_original/cancel",
-      "/api/session/ses_queue/prompt",
-      "/api/session/ses_queue/input/msg_conversion/cancel",
+      "/api/session/ses_queue/input/msg_conversion/cancel?ifMissing=reserve",
     ])
-    expect(requests.at(-1)).toMatchObject({ id: "msg_conversion", delivery: "steer", resume: false })
+    expect(requests).toHaveLength(count)
+    paths.length = 0
+    await cancelFollowupDraft({ ...conversion, cancelID: undefined, admitted: true })
+    expect(paths).toEqual(["/api/session/ses_queue/input/msg_conversion/cancel"])
     cancelled = true
     await expect(sendFollowupDraft(input)).rejects.toThrow("already been cancelled")
-    await cancelFollowupDraft({ ...input, messageID: "msg_conversion", cancelID: "msg_original" })
+    await cancelFollowupDraft(conversion)
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()))
   }

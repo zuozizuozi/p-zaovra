@@ -95,6 +95,7 @@ export const projectAdmitted = Effect.fn("SessionInput.projectAdmitted")(functio
   db: DatabaseService,
   input: {
     readonly admittedSeq: number
+    readonly cancelled?: true
     readonly id: SessionMessage.ID
     readonly sessionID: SessionSchema.ID
     readonly prompt: Prompt
@@ -116,6 +117,7 @@ export const projectAdmitted = Effect.fn("SessionInput.projectAdmitted")(functio
       id: input.id,
       session_id: input.sessionID,
       admitted_seq: input.admittedSeq,
+      cancelled_seq: input.cancelled ? input.admittedSeq : undefined,
       prompt: encodePrompt(input.prompt),
       delivery: input.delivery,
       completion: input.completion,
@@ -200,7 +202,12 @@ export const projectPrompted = Effect.fn("SessionInput.projectPrompted")(functio
 
 export const projectCancelled = Effect.fn("SessionInput.projectCancelled")(function* (
   db: DatabaseService,
-  input: { readonly id: SessionMessage.ID; readonly sessionID: SessionSchema.ID; readonly cancelledSeq: number },
+  input: {
+    readonly id: SessionMessage.ID
+    readonly sessionID: SessionSchema.ID
+    readonly cancelledSeq: number
+    readonly reserveAt?: DateTime.Utc
+  },
 ) {
   const updated = yield* db
     .update(SessionInputTable)
@@ -219,6 +226,18 @@ export const projectCancelled = Effect.fn("SessionInput.projectCancelled")(funct
   if (updated) return
   const stored = yield* find(db, input.id)
   if (stored?.sessionID === input.sessionID && stored.cancelledSeq === input.cancelledSeq) return
+  // A lost request may still arrive. Reserve its ID in one already-cancelled
+  // row, with no draft content and no admission event for a drain to promote.
+  if (!stored && input.reserveAt)
+    return yield* projectAdmitted(db, {
+      id: input.id,
+      sessionID: input.sessionID,
+      timeCreated: input.reserveAt,
+      admittedSeq: input.cancelledSeq,
+      cancelled: true,
+      prompt: Prompt.make({ text: "" }),
+      delivery: "queue",
+    })
   return yield* Effect.die(new LifecycleConflict({ id: input.id }))
 })
 

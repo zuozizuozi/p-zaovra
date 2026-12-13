@@ -313,6 +313,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S>(sessionLo
     .add(
       HttpApiEndpoint.post("session.cancelInput", "/api/session/:sessionID/input/:messageID/cancel", {
         params: { sessionID: Session.ID, messageID: SessionMessage.ID },
+        query: { ifMissing: Schema.Literal("reserve").pipe(Schema.optional) },
         success: Schema.Struct({ data: SessionInput.Admitted }),
         error: [SessionNotFoundError, ConflictError],
       })
@@ -322,7 +323,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S>(sessionLo
             identifier: "v2.session.cancelInput",
             summary: "Cancel a pending session input",
             description:
-              "Cancel an admitted input before promotion. Repeated cancellation is idempotent; promoted inputs conflict.",
+              "Cancel an input before promotion. For an unconfirmed submission, ifMissing=reserve prevents a late delivery of the same ID without sending its content. Repeated cancellation is idempotent. Promoted inputs conflict.",
           }),
         ),
     )

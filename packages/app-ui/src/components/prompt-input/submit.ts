@@ -298,25 +298,23 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
   }
 }
 
-export async function cancelFollowupDraft(
-  input: FollowupSendInput & { messageID: string; admitted?: boolean; cancelID?: string },
-) {
+export async function cancelFollowupDraft(input: {
+  client: DirectorySDK["client"]
+  sessionID: string
+  messageID: string
+  admitted?: boolean
+  cancelID?: string
+}) {
   // A failed queue-to-steer conversion may still have its original input.
   if (input.cancelID)
     await input.client.v2.session.cancelInput(
-      { sessionID: input.draft.sessionID, messageID: input.cancelID },
+      { sessionID: input.sessionID, messageID: input.cancelID },
       { throwOnError: true },
     )
-  // Reconcile a lost admission response without waking model execution.
-  if (!input.admitted)
-    await sendFollowupDraft({ ...input, delivery: input.cancelID ? "steer" : "queue", resume: false }).catch(
-      (error) => {
-        if (error instanceof CancelledFollowupInput) return
-        throw error
-      },
-    )
+  // Sending the draft with resume=false would still allow a running drain
+  // to promote it before the cancellation arrived. Send only its ID.
   await input.client.v2.session.cancelInput(
-    { sessionID: input.draft.sessionID, messageID: input.messageID },
+    { sessionID: input.sessionID, messageID: input.messageID, ifMissing: input.admitted ? undefined : "reserve" },
     { throwOnError: true },
   )
 }

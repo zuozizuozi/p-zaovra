@@ -505,6 +505,7 @@ const layer = Layer.effectDiscard(
         id: event.data.messageID,
         sessionID: event.data.sessionID,
         cancelledSeq: event.durable.seq,
+        reserveAt: event.data.ifMissing === "reserve" ? event.data.timestamp : undefined,
       })
     })
     yield* events.project(SessionEvent.ContextUpdated, (event) => run(db, event))

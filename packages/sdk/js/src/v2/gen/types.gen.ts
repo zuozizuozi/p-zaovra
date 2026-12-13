@@ -950,6 +950,7 @@ export type GlobalEvent = {
           timestamp: number
           sessionID: string
           messageID: string
+          ifMissing?: "reserve"
         }
       }
     | {
@@ -4587,6 +4588,7 @@ export type SyncEventSessionNextPromptCancelled = {
       timestamp: number
       sessionID: string
       messageID: string
+      ifMissing?: "reserve"
     }
   }
 }
@@ -6424,6 +6426,7 @@ export type SessionNextPromptCancelled = {
     timestamp: number
     sessionID: string
     messageID: string
+    ifMissing?: "reserve"
   }
 }
 
@@ -9962,6 +9965,7 @@ export type EventSessionNextPromptCancelled = {
     timestamp: number
     sessionID: string
     messageID: string
+    ifMissing?: "reserve"
   }
 }
 
@@ -14615,7 +14619,9 @@ export type V2SessionCancelInputData = {
     sessionID: string
     messageID: string
   }
-  query?: never
+  query?: {
+    ifMissing?: "reserve"
+  }
   url: "/api/session/{sessionID}/input/{messageID}/cancel"
 }
 

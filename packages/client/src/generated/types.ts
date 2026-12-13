@@ -926,6 +926,7 @@ export type SessionsTurnDiffOutput = {
 export type SessionsCancelInputInput = {
   readonly sessionID: { readonly sessionID: string; readonly messageID: string }["sessionID"]
   readonly messageID: { readonly sessionID: string; readonly messageID: string }["messageID"]
+  readonly ifMissing?: { readonly ifMissing?: "reserve" | undefined }["ifMissing"]
 }
 
 export type SessionsCancelInputOutput = {
@@ -2115,7 +2116,12 @@ export type SessionsHistoryOutput = {
         readonly type: "session.next.prompt.cancelled"
         readonly durable?: { readonly aggregateID: string; readonly seq: number; readonly version: number }
         readonly location?: { readonly directory: string; readonly workspaceID?: string }
-        readonly data: { readonly timestamp: number; readonly sessionID: string; readonly messageID: string }
+        readonly data: {
+          readonly timestamp: number
+          readonly sessionID: string
+          readonly messageID: string
+          readonly ifMissing?: "reserve"
+        }
       }
     | {
         readonly id: string
@@ -3384,7 +3390,12 @@ export type SessionsEventsOutput =
       readonly type: "session.next.prompt.cancelled"
       readonly durable?: { readonly aggregateID: string; readonly seq: number; readonly version: number }
       readonly location?: { readonly directory: string; readonly workspaceID?: string }
-      readonly data: { readonly timestamp: number; readonly sessionID: string; readonly messageID: string }
+      readonly data: {
+        readonly timestamp: number
+        readonly sessionID: string
+        readonly messageID: string
+        readonly ifMissing?: "reserve"
+      }
     }
   | {
       readonly id: string

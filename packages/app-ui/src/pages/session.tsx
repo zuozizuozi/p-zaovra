@@ -2033,16 +2033,13 @@ export default function Page() {
 
     const client = sdk().client
     const target = serverSync()
-    const currentSync = sync()
     setUi("followupRemoving", { sessionID, id })
     const cancelled = await (async () => {
       // Nothing reached the server for a draft still waiting behind a failed admission.
       if (delivery[id] === "new") return true
       await cancelFollowupDraft({
         client,
-        serverSync: target,
-        sync: currentSync,
-        draft: item,
+        sessionID,
         messageID: id,
         admitted: item.admitted,
         cancelID: item.cancelID,

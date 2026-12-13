@@ -563,6 +563,7 @@ export function make(options: ClientOptions) {
           {
             method: "POST",
             path: `/api/session/${encodeURIComponent(input.sessionID)}/input/${encodeURIComponent(input.messageID)}/cancel`,
+            query: { ifMissing: input["ifMissing"] },
             successStatus: 200,
             declaredStatuses: [404, 409, 400, 401],
             empty: false,

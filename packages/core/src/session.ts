@@ -222,6 +222,7 @@ export interface Interface {
   readonly cancelInput: (input: {
     sessionID: SessionSchema.ID
     messageID: SessionMessage.ID
+    ifMissing?: "reserve"
   }) => Effect.Effect<SessionInput.Admitted, NotFoundError | PromptConflictError>
   /** Cancel only the Session incarnation identified by its original durable admission. */
   readonly cancelPending: (input: {
@@ -999,7 +1000,9 @@ const layer = Layer.effect(
                 const first = yield* db
                   .select()
                   .from(SessionInputTable)
-                  .where(eq(SessionInputTable.session_id, input.sessionID))
+                  .where(
+                    and(eq(SessionInputTable.session_id, input.sessionID), isNull(SessionInputTable.cancelled_seq)),
+                  )
                   .orderBy(asc(SessionInputTable.admitted_seq))
                   .limit(1)
                   .get()
@@ -1060,12 +1063,15 @@ const layer = Layer.effect(
       cancelInput: Effect.fn("V2Session.cancelInput")(function* (input) {
         yield* result.get(input.sessionID)
         const stored = yield* SessionInput.find(db, input.messageID)
-        if (!stored || stored.sessionID !== input.sessionID || stored.promotedSeq !== undefined)
+        if (!stored && input.ifMissing !== "reserve") return yield* new PromptConflictError(input)
+        if (stored && (stored.sessionID !== input.sessionID || stored.promotedSeq !== undefined))
           return yield* new PromptConflictError(input)
-        if (stored.cancelledSeq !== undefined) return stored
+        if (stored?.cancelledSeq !== undefined) return stored
         yield* events
           .publish(SessionEvent.PromptCancelled, {
-            ...input,
+            sessionID: input.sessionID,
+            messageID: input.messageID,
+            ...(!stored ? { ifMissing: input.ifMissing } : {}),
             timestamp: yield* DateTime.now,
           })
           .pipe(

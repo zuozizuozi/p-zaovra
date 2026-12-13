@@ -620,6 +620,76 @@ describe("SessionV2.prompt", () => {
     }),
   )
 
+  it.effect("cancels an uncertain ID without admitting a draft or waking a running session", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      const database = yield* Database.Service
+      const events = yield* EventV2.Service
+      const messageID = SessionMessage.ID.create()
+      const input = { sessionID, messageID }
+      wakeCalls.length = 0
+      expect((yield* session.cancelInput(input).pipe(Effect.flip))._tag).toBe("Session.PromptConflictError")
+      expect(yield* admitted(messageID)).toBeUndefined()
+      const cancelled = yield* session.cancelInput({ ...input, ifMissing: "reserve" })
+      expect(cancelled.id).toBe(messageID)
+      expect(cancelled.cancelledSeq).toBe(cancelled.admittedSeq)
+      expect(cancelled.prompt.text).toBe("")
+      expect(yield* session.cancelInput(input)).toEqual(cancelled)
+      expect(yield* session.pendingInputs(sessionID)).toEqual([])
+      expect(yield* SessionInput.promoteNextQueued(database.db, events, sessionID)).toBe(false)
+      for (const delivery of ["queue", "steer"] as const) {
+        const late = yield* session
+          .prompt({ sessionID, id: messageID, delivery, prompt: Prompt.make({ text: "late body" }) })
+          .pipe(Effect.flip)
+        expect(late._tag).toBe("Session.PromptConflictError")
+      }
+      expect(yield* eventCount(EventV2.versionedType(SessionEvent.PromptAdmitted.type, 1))).toBe(0)
+      expect(yield* eventCount(EventV2.versionedType(SessionEvent.PromptCancelled.type, 1))).toBe(1)
+      expect(yield* session.messages({ sessionID })).toEqual([])
+      expect(wakeCalls).toEqual([])
+    }),
+  )
+
+  it.effect("keeps simultaneous reservations and late admissions out of the inbox", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      const database = yield* Database.Service
+      const events = yield* EventV2.Service
+      yield* database.db
+        .update(SessionTable)
+        .set({ title: "New session - 2026-10-05T00:00:00.000Z" })
+        .where(eq(SessionTable.id, sessionID))
+        .run()
+        .pipe(Effect.orDie)
+      const id = SessionMessage.ID.create()
+      const cancel = session.cancelInput({ sessionID, messageID: id, ifMissing: "reserve" })
+      const [first, second] = yield* Effect.all([cancel, cancel], { concurrency: "unbounded" })
+      expect(first).toEqual(second)
+      expect(yield* eventCount(EventV2.versionedType(SessionEvent.PromptCancelled.type, 1))).toBe(1)
+      const prompt = Prompt.make({ text: "First real requirement" })
+      const real = yield* session.prompt({ sessionID, prompt, resume: false })
+      expect((yield* session.get(sessionID)).title).toBe(prompt.text)
+      yield* session.cancelInput({ sessionID, messageID: real.id })
+      for (const delivery of ["queue", "steer"] as const) {
+        const messageID = SessionMessage.ID.create()
+        const attempt = session
+          .prompt({ sessionID, id: messageID, prompt, delivery, resume: false })
+          .pipe(Effect.catchTag("Session.PromptConflictError", () => Effect.void))
+        const [cancelled] = yield* Effect.all(
+          [session.cancelInput({ sessionID, messageID, ifMissing: "reserve" }), attempt],
+          { concurrency: "unbounded" },
+        )
+        expect(cancelled.cancelledSeq).toBeDefined()
+        expect(yield* admitted(messageID)).toEqual(cancelled)
+      }
+      expect(yield* session.pendingInputs(sessionID)).toEqual([])
+      expect(yield* SessionInput.promoteNextQueued(database.db, events, sessionID)).toBe(false)
+      expect(yield* session.messages({ sessionID })).toEqual([])
+    }),
+  )
+
   it.effect("a message page reports the sequence it reflects, pending inputs and execution status", () =>
     Effect.gen(function* () {
       yield* setup
@@ -671,6 +741,10 @@ describe("SessionV2.prompt", () => {
       expect(yield* SessionInput.promoteNextQueued(database.db, events, sessionID)).toBe(true)
       const error = yield* session.cancelInput({ sessionID, messageID: input.id }).pipe(Effect.flip)
       expect(error._tag).toBe("Session.PromptConflictError")
+      const uncertain = yield* session
+        .cancelInput({ sessionID, messageID: input.id, ifMissing: "reserve" })
+        .pipe(Effect.flip)
+      expect(uncertain._tag).toBe("Session.PromptConflictError")
       expect((yield* admitted(input.id))?.cancelledSeq).toBeUndefined()
     }),
   )
@@ -716,6 +790,11 @@ describe("SessionV2.prompt", () => {
         resume: false,
       })
       const cancelled = yield* session.cancelInput({ sessionID, messageID: input.id })
+      const missing = yield* session.cancelInput({
+        sessionID,
+        messageID: SessionMessage.ID.create(),
+        ifMissing: "reserve",
+      })
       const recorded = yield* database.db
         .select()
         .from(EventTable)
@@ -738,6 +817,7 @@ describe("SessionV2.prompt", () => {
         })),
       )
       expect(yield* admitted(input.id)).toEqual(cancelled)
+      expect(yield* admitted(missing.id)).toEqual(missing)
       expect(yield* session.pendingInputs(sessionID)).toEqual([])
     }),
   )

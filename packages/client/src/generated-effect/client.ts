@@ -184,9 +184,13 @@ type Endpoint3_12Request = Parameters<RawClient["server.session"]["session.cance
 type Endpoint3_12Input = {
   readonly sessionID: Endpoint3_12Request["params"]["sessionID"]
   readonly messageID: Endpoint3_12Request["params"]["messageID"]
+  readonly ifMissing?: Endpoint3_12Request["query"]["ifMissing"]
 }
 const Endpoint3_12 = (raw: RawClient["server.session"]) => (input: Endpoint3_12Input) =>
-  raw["session.cancelInput"]({ params: { sessionID: input["sessionID"], messageID: input["messageID"] } }).pipe(
+  raw["session.cancelInput"]({
+    params: { sessionID: input["sessionID"], messageID: input["messageID"] },
+    query: { ifMissing: input["ifMissing"] },
+  }).pipe(
     Effect.mapError(mapClientError),
     Effect.map((value) => value.data),
   )

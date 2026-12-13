@@ -315,7 +315,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         "session.cancelInput",
         Effect.fn(function* (ctx) {
           return {
-            data: yield* session.cancelInput(ctx.params).pipe(
+            data: yield* session.cancelInput({ ...ctx.params, ifMissing: ctx.query.ifMissing }).pipe(
               Effect.catchTag("Session.NotFoundError", (error) =>
                 Effect.fail(
                   new SessionNotFoundError({

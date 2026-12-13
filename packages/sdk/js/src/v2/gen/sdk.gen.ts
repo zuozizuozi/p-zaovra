@@ -4003,12 +4003,13 @@ export class Session extends HeyApiClient {
   /**
    * Cancel a pending session input
    *
-   * Cancel an admitted input before promotion. Repeated cancellation is idempotent; promoted inputs conflict.
+   * Cancel an input before promotion. For an unconfirmed submission, ifMissing=reserve prevents a late delivery of the same ID without sending its content. Repeated cancellation is idempotent. Promoted inputs conflict.
    */
   public cancelInput<ThrowOnError extends boolean = false>(
     parameters: {
       sessionID: string
       messageID: string
+      ifMissing?: "reserve"
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -4019,6 +4020,7 @@ export class Session extends HeyApiClient {
           args: [
             { in: "path", key: "sessionID" },
             { in: "path", key: "messageID" },
+            { in: "query", key: "ifMissing" },
           ],
         },
       ],
