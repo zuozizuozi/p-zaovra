@@ -21,7 +21,10 @@ const expectClean = async (page: Page) => {
 }
 
 test("the area above the input stays clean while running, after an interrupt and after completion", async ({ page }) => {
-  const timeline = await setupTimeline(page, { messages: [userMessage(), assistantMessage([], { completed: false })] })
+  const timeline = await setupTimeline(page, {
+    messages: [userMessage(), assistantMessage([], { completed: false })],
+    v2ToolUpdates: true,
+  })
   const chip = page.locator('[data-component="followup-chip"]')
 
   await timeline.send(status("busy"))

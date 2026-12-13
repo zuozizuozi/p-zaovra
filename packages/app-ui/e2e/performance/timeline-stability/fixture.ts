@@ -96,6 +96,7 @@ export async function setupTimeline(
     notices?: SessionMessageSynthetic[]
     settings?: Record<string, boolean>
     sessions?: Session[]
+    providerID?: string
     cpuRate?: number
     viewport?: { width: number; height: number }
     eventRetry?: number
@@ -126,7 +127,7 @@ export async function setupTimeline(
   await mockZaovraServer(page, {
     directory,
     project: project(),
-    provider: provider(),
+    provider: provider(input.providerID),
     sessions,
     sessionStatus,
     activeSessions,
@@ -697,16 +698,16 @@ function eventSchema<
   })
 }
 
-export function provider() {
+export function provider(providerID = "zaovra") {
   return {
     all: [
       {
-        id: "zaovra",
+        id: providerID,
         name: "Zaovra",
         models: { "claude-opus-4-6": { id: "claude-opus-4-6", name: "Claude Opus 4.6", limit: { context: 200_000 } } },
       },
     ],
-    connected: ["zaovra"],
-    default: { providerID: "zaovra", modelID: "claude-opus-4-6" },
+    connected: [providerID],
+    default: { providerID, modelID: "claude-opus-4-6" },
   }
 }
