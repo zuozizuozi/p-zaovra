@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test"
-import { DateTime, Effect, Fiber, Layer, Stream } from "effect"
+import { Cause, DateTime, Effect, Fiber, Layer, Stream } from "effect"
 import { asc, eq } from "drizzle-orm"
 import { Database } from "@zaovra-ai/core/database/database"
 import { AppNodeBuilder } from "@zaovra-ai/core/effect/app-node-builder"
@@ -882,6 +882,45 @@ describe("SessionV2.prompt", () => {
         prompt: { text: "Fix the failing tests" },
         delivery: "steer",
       })
+    }),
+  )
+
+  it.effect("a full SQLite database cannot wake a prompt or prevent an exact retry after space returns", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      const { db } = yield* Database.Service
+      const input = {
+        sessionID,
+        id: messageID,
+        prompt: Prompt.make({ text: "Check the retained files.\n" + "x".repeat(131072) }),
+      }
+      const admission = EventV2.versionedType(SessionEvent.PromptAdmitted.type, 1)
+      wakeCalls.length = 0
+      // Limit this test connection to its current pages without filling the disk.
+      const limit = yield* db.get<{ max_page_count: number }>("PRAGMA max_page_count")
+      if (!limit) return yield* Effect.die("Missing SQLite page limit")
+      const failure = yield* db
+        .run("PRAGMA max_page_count = 1")
+        .pipe(
+          Effect.andThen(Effect.exit(session.prompt(input))),
+          Effect.ensuring(db.run("PRAGMA max_page_count = " + limit.max_page_count).pipe(Effect.orDie)),
+        )
+      expect(
+        failure._tag === "Failure" && /SQLITE_FULL|database or disk is full/i.test(Cause.pretty(failure.cause)),
+      ).toBe(true)
+      expect(wakeCalls).toEqual([])
+      expect(yield* admittedCount).toBe(0)
+      expect(yield* eventCount(admission)).toBe(0)
+      expect(yield* session.messages({ sessionID })).toEqual([])
+
+      const recorded = yield* session.prompt(input)
+      expect(recorded.id).toBe(input.id)
+      expect(recorded.prompt.text === input.prompt.text).toBe(true)
+      expect(wakeCalls).toEqual([sessionID])
+      expect(yield* admittedCount).toBe(1)
+      expect(yield* eventCount(admission)).toBe(1)
+      expect(yield* db.get<{ integrity_check: string }>("PRAGMA integrity_check")).toEqual({ integrity_check: "ok" })
     }),
   )
 
