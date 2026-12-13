@@ -249,6 +249,31 @@ describe("FSUtil", () => {
 
   describe("up", () => {
     it(
+      "respects equivalent stop paths and skips roots outside the requested boundary",
+      Effect.gen(function* () {
+        const fs = yield* FSUtil.Service
+        const filesys = yield* FileSystem.FileSystem
+        const tmp = yield* filesys.makeTempDirectoryScoped()
+        const child = path.join(tmp, "child")
+        yield* filesys.makeDirectory(child)
+        yield* filesys.writeFileString(path.join(tmp, "marker"), "outside")
+        yield* filesys.writeFileString(path.join(child, "marker"), "inside")
+        const expected = [path.join(child, "marker")]
+        for (const stop of [
+          child + path.sep,
+          child + path.sep + ".",
+          ...(process.platform === "win32" ? [child.toUpperCase()] : []),
+        ]) {
+          expect(yield* fs.findUp("marker", child, stop)).toEqual(expected)
+          expect(yield* fs.globUp("marker", child, stop)).toEqual(expected)
+          expect(yield* fs.up({ targets: ["marker"], start: child, stop })).toEqual(expected)
+        }
+        expect(yield* fs.findUp("marker", tmp, child)).toEqual([])
+        expect(yield* fs.up({ targets: ["marker"], start: tmp, stop: child })).toEqual([])
+      }),
+    )
+
+    it(
       "finds multiple targets walking up",
       Effect.gen(function* () {
         const fs = yield* FSUtil.Service

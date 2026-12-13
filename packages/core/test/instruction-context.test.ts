@@ -1,4 +1,6 @@
 import { describe, expect } from "bun:test"
+import { $ } from "bun"
+import { Config } from "@zaovra-ai/core/config"
 import { Effect, Layer } from "effect"
 import fs from "fs/promises"
 import path from "path"
@@ -29,6 +31,55 @@ const instructionLayer = (input: {
   ])
 
 describe("InstructionContext", () => {
+  for (const git of [false, true])
+    it.live("keeps instructions and configuration inside the opened boundary, git=" + git, () =>
+      Effect.acquireUseRelease(
+        Effect.promise(() => tmpdir()),
+        (tmp) =>
+          Effect.gen(function* () {
+            const global = path.join(tmp.path, "config")
+            const parent = path.join(tmp.path, "parent")
+            const directory = path.join(parent, "opened")
+            yield* Effect.promise(async () => {
+              await fs.mkdir(directory, { recursive: true })
+              await fs.mkdir(global)
+              await fs.writeFile(path.join(tmp.path, "AGENTS.md"), "unrelated-ancestor")
+              await fs.writeFile(path.join(parent, "AGENTS.md"), "repository-directive")
+              await fs.writeFile(path.join(parent, "zaovra.json"), JSON.stringify({ formatter: false }))
+              await fs.writeFile(path.join(directory, "AGENTS.md"), "local-directive")
+              await fs.writeFile(path.join(directory, "zaovra.json"), JSON.stringify({ lsp: false }))
+              await fs.writeFile(path.join(global, "AGENTS.md"), "user-directive")
+              if (git) await $`git init`.cwd(parent).quiet()
+            })
+            yield* Effect.gen(function* () {
+              const registry = yield* SystemContextRegistry.Service
+              const initialized = yield* SystemContext.initialize(yield* registry.load())
+              const location = yield* Location.Service
+              const config = yield* Config.Service
+              const paths = (yield* config.entries()).filter((c) => c.type === "document").map((c) => c.path)
+              expect(initialized.baseline).toContain("local-directive")
+              expect(initialized.baseline).toContain("user-directive")
+              expect(initialized.baseline).not.toContain("unrelated-ancestor")
+              expect(initialized.baseline.includes("repository-directive")).toBe(git)
+              expect(paths).toContain(path.join(directory, "zaovra.json"))
+              expect(paths.includes(path.join(parent, "zaovra.json"))).toBe(git)
+              expect(path.resolve(location.project.directory)).toBe(git ? parent : directory)
+            }).pipe(
+              Effect.provide(
+                AppNodeBuilder.build(
+                  LayerNode.group([SystemContextRegistry.node, InstructionContext.node, Config.node, Location.node]),
+                  [
+                    [Global.node, Global.layerWith({ config: global })],
+                    [Location.node, Location.boundNode({ directory: AbsolutePath.make(directory) })],
+                  ],
+                ),
+              ),
+            )
+          }),
+        (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+      ),
+    )
+
   it.live("loads global and upward project AGENTS.md files as one aggregate context", () =>
     Effect.acquireRelease(
       Effect.promise(() => tmpdir()),

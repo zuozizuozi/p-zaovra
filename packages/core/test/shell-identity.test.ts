@@ -163,6 +163,13 @@ test("live shell selection notices newly created project config and fails closed
   await fs.writeFile(path.join(global, "zaovra.json"), JSON.stringify({ shell: executable }))
   const initial = ShellIdentity.snapshot(entries, location)
   expect(initial.identity?.source).toBe("global")
+  await fs.writeFile(path.join(dir.path, "zaovra.json"), '{"shell":')
+  expect(
+    ShellIdentity.snapshot(entries, {
+      directory: project,
+      project: { directory: process.platform === "win32" ? project.toUpperCase() : project + path.sep },
+    }),
+  ).toEqual(initial)
   await fs.writeFile(path.join(project, "zaovra.json"), JSON.stringify({ shell: executable }))
   const override = ShellIdentity.snapshot(entries, location)
   expect(override.identity?.source).toBe("project")

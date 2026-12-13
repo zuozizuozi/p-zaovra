@@ -22,10 +22,14 @@ const layer = (ref: Ref) =>
     Effect.gen(function* () {
       const project = yield* Project.Service
       const resolved = yield* project.resolve(ref.directory)
+      // The global project's filesystem root is a storage identity. Opening
+      // a plain folder must not import settings or instructions from its
+      // ancestors. Even an unborn Git repository has its own worktree.
+      const directory = resolved.id === Project.ID.global && !resolved.vcs ? ref.directory : resolved.directory
       return Service.of({
         directory: ref.directory,
         workspaceID: ref.workspaceID,
-        project: { id: resolved.id, directory: resolved.directory },
+        project: { id: resolved.id, directory },
         vcs: resolved.vcs,
       })
     }),

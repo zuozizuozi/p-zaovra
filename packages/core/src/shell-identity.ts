@@ -4,6 +4,7 @@ import path from "node:path"
 import { statSync, readFileSync, readdirSync } from "node:fs"
 import { spawnSync } from "node:child_process"
 import { which } from "./util/which"
+import { ancestors } from "./util/ancestors"
 import { Context } from "effect"
 import { parse, type ParseError } from "jsonc-parser"
 import type { Config } from "./config"
@@ -37,16 +38,9 @@ export function snapshot(
   location?: { directory: string; project: { directory: string } },
 ): Snapshot {
   const global = entries.find((entry) => entry.type === "directory")?.path ?? Global.Path.config
-  const directories: string[] = []
-  if (location) {
-    let directory = path.resolve(location.directory)
-    const root = path.resolve(location.project.directory)
-    while (true) {
-      directories.unshift(directory)
-      if (directory === root || path.dirname(directory) === directory) break
-      directory = path.dirname(directory)
-    }
-  }
+  const directories = location
+    ? [...ancestors(path.resolve(location.directory), path.resolve(location.project.directory))].reverse()
+    : []
   const names = ["zaovra.json", "zaovra.jsonc"]
   const paths = location
     ? [global, ...directories, ...directories.map((directory) => path.join(directory, ".zaovra"))].flatMap(
