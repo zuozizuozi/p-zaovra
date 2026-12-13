@@ -60,7 +60,7 @@ describe("contract hygiene", () => {
       Schema.decodeUnknownSync(SessionMessage.HostCompletion)({ ...completion, sourceMessageID: "invalid" }),
     ).toThrow()
   })
-  test("the compaction phase round trips without changing old terminations", () => {
+  test("compaction and delivery phases round trip without changing old terminations", () => {
     const stop = { category: "request", message: "paused" } as const
     const decode = Schema.decodeUnknownSync(SessionOutcome.Termination)
     const encode = Schema.encodeSync(SessionOutcome.Termination)
@@ -68,6 +68,8 @@ describe("contract hygiene", () => {
     expect(encode({ ...stop, phase: undefined })).not.toHaveProperty("phase")
     const summary = { ...stop, phase: "compaction" } as const
     expect(encode(decode(summary))).toEqual(summary)
+    const repair = { category: "budget", phase: "delivery", message: "repair timeout" } as const
+    expect(encode(decode(repair))).toEqual(repair)
     expect(() => decode({ ...stop, phase: "other" })).toThrow()
   })
 

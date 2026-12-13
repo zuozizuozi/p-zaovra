@@ -549,6 +549,8 @@ export const dict = {
     "Shared by planning, execution and review from goal creation. A limit stops work without marking it successful.",
   "session.budget.tokens": "Total tokens",
   "session.recovery.budgetStopped": "The session budget was reached; work has stopped.",
+  "session.recovery.repairTimeout":
+    "Automatic repair timed out. The result is unverified and the last request may have incurred a charge. Check your files and activity before continuing.",
   "session.recovery.compactionStopped":
     "Automatic compaction did not finish. Your conversation is intact. No follow-up request was sent. Check the model service and usage before continuing.",
   "session.recovery.failed": "This run failed. You can continue from the retained conversation.",

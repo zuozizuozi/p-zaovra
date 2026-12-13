@@ -28,6 +28,7 @@ async function stopped(
   options: {
     failed?: boolean
     compaction?: boolean
+    delivery?: "interrupted" | "stopped"
     budgetFailure?: boolean
     locale?: string
     seedHistory?: boolean
@@ -44,7 +45,7 @@ async function stopped(
     seedHistory: options.seedHistory,
     messages: [
       userMessage(),
-      { ...assistant, info: { ...assistant.info, finish: options.failed ? "error" : "stopped" } },
+      { ...assistant, info: { ...assistant.info, finish: options.delivery ?? (options.failed ? "error" : "stopped") } },
     ],
     sessions: [session(), { ...session(), id: "ses_recovery_other", title: "Another session" }],
   })
@@ -53,11 +54,13 @@ async function stopped(
     route.fulfill({
       json: {
         data: {
-          state: options.failed ? "failed" : "stopped",
+          state: options.delivery ?? (options.failed ? "failed" : "stopped"),
           messageID: assistantID,
           termination: options.compaction
             ? { category: "request", phase: "compaction", message: "Private details" }
-            : { category: options.failed ? "network" : "budget", message: "Fixture stop" },
+            : options.delivery
+              ? { category: "budget", phase: "delivery", message: "Private repair details" }
+              : { category: options.failed ? "network" : "budget", message: "Fixture stop" },
           outcomeUnknown: false,
           checks: [],
           missing: [],
@@ -224,6 +227,20 @@ test("a failed automatic summary explains the pause and requires explicit contin
   await recovery.getByRole("button", { name: "Continue", exact: true }).click()
   await expect.poll(() => calls).toEqual([{ method: "recover", body: { messageID: assistantID, action: "continue" } }])
 })
+
+for (const delivery of ["interrupted", "stopped"] as const)
+  test(`delivery timeout (${delivery}) keeps the session budget intact and continues only once`, async ({ page }) => {
+    const { calls, card } = await stopped(page, { delivery, budgetFailure: true })
+    const recovery = page.locator('[data-component="session-recovery"]')
+    await expect(recovery.getByRole("alert")).toContainText("Automatic repair timed out")
+    await expect(page.getByText("Private repair details")).toHaveCount(0)
+    await expect(card).toHaveCount(0)
+    expect(calls).toEqual([])
+    await recovery.getByRole("button", { name: "Continue", exact: true }).dblclick()
+    await expect
+      .poll(() => calls)
+      .toEqual([{ method: "recover", body: { messageID: assistantID, action: "continue" } }])
+  })
 
 test("a passing claim cannot hide a failed check, and continuing the repair is explicit", async ({ page }) => {
   const check = { kind: "test", callID: "call_prt_test", command: "node --test package.test.cjs", exit: 1 }

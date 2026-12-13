@@ -1299,6 +1299,7 @@ it.effect("368 the absolute repair deadline includes stalled local tools", () =>
     expect(receipt?.decision).toBe("unverified")
     expect(receipt?.reason).toContain("wall-clock")
     expect(receipt?.turns).toBe(1)
+    expect((yield* session.outcome(sessionID)).termination).toMatchObject({ category: "budget", phase: "delivery" })
     expect(requests).toHaveLength(1)
   }),
 )
@@ -1522,6 +1523,14 @@ it.effect("367 review wall budget expires even while provider progress continues
     expect(DeliveryContract.receipt(saved, SessionOutcome.requested(saved).userMessageID)?.missing.join(" ")).toContain(
       "wall-clock budget exhausted",
     )
+    expect(saved.findLast((message) => message.type === "assistant")?.termination).toMatchObject({
+      category: "budget",
+      phase: "delivery",
+    })
+    expect(yield* session.outcome(sessionID)).toMatchObject({
+      state: "interrupted",
+      termination: { category: "budget", phase: "delivery" },
+    })
     expect(requests).toHaveLength(1)
   }),
 )

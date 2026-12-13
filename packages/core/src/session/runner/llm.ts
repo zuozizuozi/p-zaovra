@@ -537,7 +537,7 @@ const layer = Layer.effect(
         publisher: ReturnType<typeof createLLMEventPublisher>
         requestPerformed: boolean
         source?: "permission"
-        budget?: boolean
+        budget?: "session" | "delivery"
       },
     ) {
       // Cancellation can precede the provider's first event. Still record the
@@ -585,9 +585,12 @@ const layer = Layer.effect(
           timestamp: yield* DateTime.now,
           assistantMessageID: message.id,
           finish: "interrupted",
-          termination: current?.budget
-            ? { category: "budget", message: "达到会话预算，当前等待已取消；已完成的操作保留，请核对现场后继续。" }
-            : { category: "interrupted", source, message: "执行已中断；请核对现场后继续。" },
+          termination:
+            current?.budget === "delivery"
+              ? DeliveryContract.timeout
+              : current?.budget === "session"
+                ? { category: "budget", message: "达到会话预算，当前等待已取消；已完成的操作保留，请核对现场后继续。" }
+                : { category: "interrupted", source, message: "执行已中断；请核对现场后继续。" },
           cost: 0,
           // The provider can finish before a long-running local tool. Preserve
           // its reported usage when cancellation interrupts tool settlement.
@@ -671,6 +674,10 @@ const layer = Layer.effect(
       providerDeadline?: number
       model?: { id: string; provider: string }
       repairScope: Deferred.Deferred<typeof DeliveryContract.Receipt.Type | undefined>
+    }
+    const interruptedBudget = (stop?: TurnBudget) => {
+      if (stop?.expired || stop?.closing) return "session" as const
+      if (stop?.repairExpired) return "delivery" as const
     }
     const runTurnAttempt = Effect.fn("SessionRunner.runTurn")(function* (
       sessionID: SessionSchema.ID,
@@ -1016,7 +1023,7 @@ const layer = Layer.effect(
           ...SessionHost.delivery({
             ...deliveryReceipt!,
             decision: "unverified",
-            reason: "wall-clock budget exhausted",
+            reason: DeliveryContract.timeoutReason,
             missing: [...deliveryReceipt!.missing, "unverified: repair wall-clock budget exhausted"],
           }),
         })
@@ -1357,7 +1364,7 @@ const layer = Layer.effect(
         settleInterruptedTurn(session.id, {
           publisher: original ?? makePublisher(),
           requestPerformed: !!original,
-          budget: budgetStop?.expired || budgetStop?.closing || budgetStop?.repairExpired,
+          budget: interruptedBudget(budgetStop),
         })
       const windowEpoch = `${system.baselineSeq}/${entries.findLast((entry) => entry.message.type === "compaction")?.seq ?? 0}`
       const compacted =
@@ -2026,7 +2033,7 @@ const layer = Layer.effect(
             yield* withPublication(
               settleInterruptedTurn(session.id, {
                 publisher,
-                budget: budgetStop?.expired || budgetStop?.closing || budgetStop?.repairExpired,
+                budget: interruptedBudget(budgetStop),
                 source: permissionStopped ? "permission" : undefined,
                 requestPerformed: !(subtask?.type === "user" && subtask.subtask),
               }),
@@ -2961,7 +2968,7 @@ const layer = Layer.effect(
                 ...SessionHost.delivery({
                   ...consumed,
                   decision: "unverified",
-                  reason: "wall-clock budget exhausted",
+                  reason: DeliveryContract.timeoutReason,
                   missing: [...consumed.missing, "unverified: repair wall-clock budget exhausted"],
                 }),
               })

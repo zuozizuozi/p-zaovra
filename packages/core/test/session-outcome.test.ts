@@ -7,6 +7,7 @@ import path from "node:path"
 import { ModelV2 } from "@zaovra-ai/core/model"
 import { ProviderV2 } from "@zaovra-ai/core/provider"
 import { SessionOutcome } from "@zaovra-ai/core/session/outcome"
+import { SessionHost } from "../src/session/host-state"
 import { SessionOperation } from "../src/session/operation"
 import { SessionMessage } from "@zaovra-ai/core/session/message"
 import { SessionSchema } from "@zaovra-ai/core/session/schema"
@@ -2664,6 +2665,42 @@ test("304 new identified suite replaces coverage once across durable and repeate
     ]).checks.some((check) => check.kind === "interaction" && check.callID === "full304"),
   ).toBe(true)
   expect(derive([full, suite("other-sample", 2, ["syntax", "smoke"], cwd, "mobile")]).state).toBe("completed_verified")
+})
+
+test("only the current host delivery timeout distinguishes a repair deadline from a session budget", () => {
+  const user: SessionMessage.User = {
+    type: "user",
+    id: SessionMessage.ID.create(),
+    text: "交付 result.json。",
+    time: assistant.time,
+  }
+  const receipt: SessionMessage.Synthetic = {
+    type: "synthetic",
+    id: SessionMessage.ID.create(),
+    sessionID: SessionSchema.ID.make("ses_review"),
+    ...SessionHost.delivery({
+      request: user.id,
+      started: 1,
+      tokens: 100,
+      decision: "unverified",
+      reason: "wall-clock budget exhausted",
+      missing: ["unverified: repair wall-clock budget exhausted"],
+    }),
+    time: assistant.time,
+  }
+  const stopped: SessionMessage.Assistant = {
+    ...assistant,
+    finish: "interrupted",
+    termination: { category: "budget", message: "old unlimited session" },
+  }
+  const termination = { category: "budget", phase: "delivery" }
+  const derive = (...tail: SessionMessage.Message[]) => SessionOutcome.derive([user, ...tail], false)
+  expect(derive(stopped, receipt)).toMatchObject({ state: "interrupted", termination, messageID: receipt.id })
+  expect(derive(assistant, receipt)).toMatchObject({ state: "stopped", termination, messageID: receipt.id })
+  expect(derive(receipt, stopped).termination).toEqual(stopped.termination)
+  expect(derive(stopped, { ...receipt, host: undefined }).termination).toEqual(stopped.termination)
+  expect(derive(stopped, { ...receipt, text: "unrelated", host: undefined }).termination).toEqual(stopped.termination)
+  expect(derive(stopped, receipt, { ...user, id: SessionMessage.ID.create() }, assistant).termination).toBeUndefined()
 })
 
 test("S1 runtime and verification are independent and old finishes retain interpretation", () => {

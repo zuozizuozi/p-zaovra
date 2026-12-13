@@ -1066,6 +1066,23 @@ export function derive(
     messageID: turn.at(-1)?.id,
   }
   if (active) return { ...base, state: "running", runtime: "running" }
+  // A repair can time out between provider turns. Older builds also recorded
+  // a generic budget interruption. Only a trailing, scoped host receipt can
+  // disambiguate those cases without relabeling a later session limit.
+  const tail = latest.at(-1)
+  if (
+    !unknown &&
+    delivery?.decision === "unverified" &&
+    delivery.reason === DeliveryContract.timeoutReason &&
+    tail?.type === "synthetic" &&
+    tail.id === delivery.id &&
+    SessionHost.read(tail)?.kind === "delivery" &&
+    ((last?.finish === "stop" && !last.error) ||
+      (last?.finish === "interrupted" && last.termination?.category === "budget" && !last.termination.phase))
+  ) {
+    const state = last.finish === "interrupted" ? "interrupted" : "stopped"
+    return { ...base, state, runtime: state, termination: DeliveryContract.timeout }
+  }
   if (last?.finish === "stopped")
     return { ...base, state: "stopped", runtime: "stopped", termination: last.termination }
   if (unknown || last?.finish === "interrupted") return { ...base, state: "interrupted", runtime: "interrupted" }

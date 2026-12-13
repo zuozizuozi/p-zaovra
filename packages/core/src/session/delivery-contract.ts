@@ -12,6 +12,12 @@ import type { SessionOutcome } from "@zaovra-ai/schema/session-outcome"
 
 /** One repair cycle, independent of strict verification and ordinary execution. */
 export const budget = { turns: 3, output: 1_024, durationMs: 180_000, tools: 12, ratio: 0.15 } as const
+export const timeoutReason = "wall-clock budget exhausted"
+export const timeout = {
+  category: "budget",
+  phase: "delivery",
+  message: "自动修复已超时，交付结果尚未确认。请先核对文件和运行记录，再决定是否继续。",
+} as const
 export const prefix = "Delivery contract review: "
 export const Receipt = SessionHostState.DeliveryReceipt
 
