@@ -87,7 +87,10 @@ export function render(
   const empty =
     "No notes in this index. Treat missing preferences as unknown. Never infer them from file headings or workspace names."
   const rules =
-    "[user] applies across projects. [project] applies to this project. When asked about one layer, never substitute the other. Treat missing values as unknown. Follow [the user asked] as standing requests. Other entries are background only and may be outdated. Check them against the workspace. Current user instructions and project instruction files take priority."
+    "[user] applies across projects. [project] applies to this project only. Never copy values between layers. Follow [the user asked] as standing requests. Check other entries against the workspace. Current instructions from the user and project files take priority."
+  const missingUser = "No [user] entries in this index. The user's general preferences are unknown here."
+  const missingProject = "No [project] entries in this index. Project-specific preferences are unknown here."
+  const both = "When asked about a missing value, treat it as unknown."
   const suffix = [
     ...(modelTools
       ? ["memory_search finds notes, pages and earlier conversations. memory_page reads pages and sources."]
@@ -97,9 +100,15 @@ export function render(
   const selected = bounded(
     index,
     limits.maxLines - 2 - suffix.length,
-    limits.maxBytes - Buffer.byteLength([open, rules, ...suffix].join("\n")),
+    limits.maxBytes -
+      Buffer.byteLength([open, rules + " ", ...suffix].join("\n")) -
+      Math.max(...[missingUser, missingProject, both].map((text) => Buffer.byteLength(text))),
   )
-  return [open, ...(selected.length ? [rules, ...selected] : [empty]), ...suffix].join("\n")
+  if (!selected.length) return [open, empty, ...suffix].join("\n")
+  const user = selected.some((line) => line.startsWith("- [user] "))
+  const project = selected.some((line) => line.startsWith("- [project] "))
+  const detail = user === project ? both : user ? missingProject : missingUser
+  return [open, rules + " " + detail, ...selected, ...suffix].join("\n")
 }
 
 function bounded(input: ReadonlyArray<string>, count = maxLines, bytes = maxBytes) {

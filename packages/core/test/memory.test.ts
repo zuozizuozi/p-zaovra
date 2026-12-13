@@ -996,6 +996,25 @@ describe("memory index", () => {
       expect(empty).toContain("No notes in this index.")
       expect(empty).toContain("unknown")
       expect(empty.includes("memory_search")).toBe(tools)
+      for (const [only, missing] of [
+        [local, "user"],
+        [user, "project"],
+      ] as const) {
+        const index = MemoryContext.index([only], [], limits, tools)
+        const value = MemoryContext.render("User and project memory", index, limits, tools)
+        expect(value).toContain(`No [${missing}] entries in this index.`)
+        expect(value).toContain(only.text)
+        expect(Buffer.byteLength(value)).toBeLessThanOrEqual(limits.maxBytes)
+        expect(value.split("\n").length).toBeLessThanOrEqual(limits.maxLines)
+      }
+      const incomplete = MemoryContext.render(
+        "User and project memory",
+        ["- [project] [the user asked] A short local rule", "- [user] " + "中".repeat(360)],
+        limits,
+        tools,
+      )
+      expect(incomplete).toContain("No [user] entries in this index.")
+      expect(incomplete).not.toContain("中")
       const full = MemoryContext.render("User and project memory", ["中".repeat(360)], limits, tools)
       expect(full).toContain("No notes in this index.")
       expect(Buffer.byteLength(full)).toBeLessThanOrEqual(limits.maxBytes)
