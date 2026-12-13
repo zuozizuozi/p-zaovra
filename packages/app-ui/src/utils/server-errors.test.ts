@@ -4,11 +4,21 @@ import type { ConfigInvalidError, ProviderModelNotFoundError } from "./server-er
 import {
   formatServerError,
   isDirectoryUnavailableError,
+  isInputConflictError,
   isSessionNotFoundError,
   isQuestionNotFoundError,
   parseReadableConfigInvalidError,
   serverErrorDetails,
 } from "./server-errors"
+
+test("queued cancellation conflicts must refer to the selected message", () => {
+  const body = { _tag: "ConflictError", resource: "msg_a" }
+  expect(isInputConflictError(body, "msg_a")).toBe(true)
+  expect(isInputConflictError(new Error("UnexpectedStatus", { cause: { body } }), "msg_a")).toBe(true)
+  expect(isInputConflictError(body, "msg_b")).toBe(false)
+  expect(isInputConflictError({ ...body, _tag: "UnknownError" }, "msg_a")).toBe(false)
+  expect(isInputConflictError(new Error("409 ConflictError msg_a"), "msg_a")).toBe(false)
+})
 
 test("only confirmed abort is silent, raw 499 remains visible with decoded path", () => {
   expect(serverErrorDetails(new DOMException("cancelled", "AbortError"))).toBeUndefined()

@@ -278,6 +278,11 @@ function TimelineDiffView(props: { diff: SummaryDiff }) {
 
 export function MessageTimeline(props: {
   actions?: UserActions
+  queued?: {
+    admitted: (id: string) => boolean
+    disabled: boolean
+    remove: (id: string) => void
+  }
   compactTurnID?: string
   scroll: { overflow: boolean; bottom: boolean; jump: boolean }
   onResumeScroll: () => void
@@ -1475,8 +1480,23 @@ export function MessageTimeline(props: {
                     />
                     <Show when={waitingToJoin(userMessageRow().userMessageID)}>
                       {(label) => (
-                        <div class="flex justify-end pt-1 pr-1 text-11-regular text-text-weak" role="status">
-                          {language.t(label())}
+                        <div class="flex items-center justify-end gap-2 pt-1 pr-1 text-11-regular text-text-weak">
+                          <span role="status">{language.t(label())}</span>
+                          <Show
+                            when={
+                              label() === "session.message.queued" &&
+                              props.queued?.admitted(userMessageRow().userMessageID)
+                            }
+                          >
+                            <Button
+                              size="small"
+                              variant="ghost"
+                              disabled={props.queued?.disabled}
+                              onClick={() => props.queued?.remove(userMessageRow().userMessageID)}
+                            >
+                              {language.t("session.followupDock.remove")}
+                            </Button>
+                          </Show>
                         </div>
                       )}
                     </Show>

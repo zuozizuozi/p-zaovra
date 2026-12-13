@@ -591,6 +591,8 @@ export const dict = {
   "session.followupDock.keepDraft": "Finish the current draft or clear its attachments first.",
   "session.followupDock.retrySteer": "Retry follow-up",
   "session.followupDock.remove": "Remove queued message",
+  "session.followupDock.conflict":
+    "Could not withdraw the message. It may have started running. Check the conversation.",
   "session.permission.rememberScope": "What does Always allow remember?",
   "session.permission.rememberHint":
     "Allow future matching operations in this project. Explicit deny rules still apply. Allow once only approves this request.",

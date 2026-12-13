@@ -84,6 +84,18 @@ export function isSessionNotFoundError(error: unknown, sessionID: string) {
   return value._tag === "SessionNotFoundError" && value.sessionID === sessionID
 }
 
+export function isInputConflictError(error: unknown, messageID: string) {
+  const value = unwrapNamedError(error)
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "_tag" in value &&
+    value._tag === "ConflictError" &&
+    "resource" in value &&
+    value.resource === messageID
+  )
+}
+
 export function isQuestionNotFoundError(error: unknown, requestID: string) {
   const value = unwrapNamedError(error)
   return (

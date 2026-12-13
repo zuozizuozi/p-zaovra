@@ -123,7 +123,12 @@ import { Identifier } from "@/utils/id"
 import { diffs as list } from "@/utils/diffs"
 import { Persist, persisted } from "@/utils/persist"
 import { extractPromptFromParts } from "@/utils/prompt"
-import { formatServerError, isLocalSessionNotFoundError, isSessionNotFoundError } from "@/utils/server-errors"
+import {
+  formatServerError,
+  isInputConflictError,
+  isLocalSessionNotFoundError,
+  isSessionNotFoundError,
+} from "@/utils/server-errors"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
 import { useUsageExceededDialogs } from "./session/usage-exceeded-dialogs"
 import { createSessionOwnership } from "./session/session-ownership"
@@ -2036,7 +2041,7 @@ export default function Page() {
     setUi("followupRemoving", { sessionID, id })
     const cancelled = await (async () => {
       // Nothing reached the server for a draft still waiting behind a failed admission.
-      if (delivery[id] === "new") return true
+      if (!item.admitted && delivery[id] === "new") return true
       await cancelFollowupDraft({
         client,
         sessionID,
@@ -2046,12 +2051,14 @@ export default function Page() {
       })
       return true
     })().catch((error) => {
-      fail(error)
+      fail(isInputConflictError(error, id) ? language.t("session.followupDock.conflict") : error)
       return false
     })
     batch(() => {
       if (cancelled) {
         setDelivery(id, undefined)
+        // The cancellation receipt may arrive before the event stream.
+        if (item.admitted) target.session.apply({ type: "message.removed", properties: { sessionID, messageID: id } })
         target.session.set("pending_input", sessionID, (items = []) => items.filter((input) => input.id !== id))
         setFollowup("items", sessionID, (items) => (items ?? []).filter((entry) => entry.id !== id))
         setFollowup("failed", sessionID, (value) => (value === id ? undefined : value))
@@ -2059,7 +2066,11 @@ export default function Page() {
       // Remove the draft before unblocking automatic queue admission.
       setUi("followupRemoving", undefined)
     })
-    if (!cancelled) return
+    if (!cancelled) {
+      // A promotion can win the race. Keep the message and refresh ownership.
+      if (item.admitted) await target.session.sync(sessionID, { force: true }).catch(fail)
+      return
+    }
     return { sessionID, item }
   }
 
@@ -2354,6 +2365,17 @@ export default function Page() {
               {(_id) => (
                 <MessageTimeline
                   actions={actions}
+                  queued={
+                    isChildSession()
+                      ? undefined
+                      : {
+                          admitted: (id) => queuedFollowups().some((item) => item.id === id && item.admitted),
+                          disabled: sdk().serverExited || !!ui.followupRemoving || followupBusy(_id),
+                          remove: (id) => {
+                            if (params.id === _id) void removeFollowup(id)
+                          },
+                        }
+                  }
                   compactTurnID={turnMessageID()}
                   scroll={ui.scroll}
                   onResumeScroll={resumeScroll}

@@ -224,6 +224,44 @@ test("701 steer and queue admissions appear as labeled bubbles", async ({ page }
   await expect(page.getByText("排队中，任务结束后发送", { exact: true })).toBeVisible()
   await expect(page.locator('[data-component="session-followup-dock"]')).toHaveCount(0)
   await page.screenshot({ path: test.info().outputPath("pending-bubbles.png") })
+  const remove = page.getByRole("button", { name: "删除排队消息", exact: true })
+  await expect(remove).toHaveCount(1)
+  const input = page.locator('[data-component="prompt-input"][contenteditable="true"]')
+  await input.fill("本地草稿保留")
+  const calls: string[] = []
+  const receipt = Promise.withResolvers<void>()
+  await page.route(/\/api\/session\/[^/]+\/input\/[^/]+\/cancel(?:\?|$)/, async (route) => {
+    const url = new URL(route.request().url())
+    calls.push(url.pathname + url.search)
+    const queued = pending[1]!
+    if (calls.length === 1)
+      return route.fulfill({
+        status: 409,
+        json: {
+          _tag: "ConflictError",
+          resource: queued.id,
+          message: "Input is missing or has already entered execution",
+        },
+      })
+    await receipt.promise
+    pending.pop()
+    return route.fulfill({ json: { data: { ...queued, cancelledSeq: 7 } } })
+  })
+  await remove.click()
+  await expect(page.getByText("未能撤回。消息可能已开始执行，请核对当前对话。", { exact: true })).toBeVisible()
+  await expect(page.getByText("稍后排队701", { exact: true })).toBeVisible()
+  await remove.click()
+  try {
+    await expect(remove).toBeDisabled()
+    await expect(page.getByText("稍后排队701", { exact: true })).toBeVisible()
+  } finally {
+    receipt.resolve()
+  }
+  await expect(remove).toHaveCount(0)
+  await expect(page.getByText("稍后排队701", { exact: true })).toHaveCount(0)
+  await expect(page.getByText("立即插入701", { exact: true })).toBeVisible()
+  await expect(input).toHaveText("本地草稿保留")
+  expect(calls).toEqual(Array(2).fill("/api/session/" + sessionID + "/input/msg_701_queue/cancel"))
 })
 
 test("701 an expired permission becomes noninteractive with readable feedback", async ({ page }) => {

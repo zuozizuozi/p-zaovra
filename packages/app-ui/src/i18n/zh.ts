@@ -548,6 +548,7 @@ export const dict = {
   "session.followupDock.keepDraft": "请先处理输入框里的草稿或附件。",
   "session.followupDock.retrySteer": "重试补充",
   "session.followupDock.remove": "删除排队消息",
+  "session.followupDock.conflict": "未能撤回。消息可能已开始执行，请核对当前对话。",
   "session.permission.rememberScope": "“始终允许”会记住哪些范围？",
   "session.permission.rememberHint":
     "允许此项目今后匹配下列范围的操作，明确的拒绝规则仍然有效。“允许一次”只批准本次请求。",
