@@ -84,9 +84,22 @@ const prepareOnce = Effect.fnUntraced(function* (
     return { baseline: generation.baseline, baselineSeq }
   }
 
-  const snapshot = yield* Schema.decodeUnknownEffect(SystemContext.Snapshot)(stored.snapshot).pipe(
-    Effect.mapError((error) => new ContextSnapshotDecodeError({ sessionID, details: String(error) })),
+  const snapshot: SystemContext.Snapshot = yield* Schema.decodeUnknownEffect(SystemContext.Snapshot)(
+    stored.snapshot,
+  ).pipe(Effect.mapError((error) => new ContextSnapshotDecodeError({ sessionID, details: String(error) })))
+  // A legacy source may already be gone from the registry (memory switched off,
+  // or instructions outside this workspace). Its old text is still in the prefix.
+  const legacy = ["core/instructions", "memory/index", "memory/task-search"].some(
+    (key) => Object.hasOwn(snapshot, key) && snapshot[key].boundary === undefined,
   )
+  if (legacy || SystemContext.boundaryChanged(value, snapshot)) {
+    // A blocked replacement would keep serving revoked content. Require a fresh
+    // baseline and retire only system updates, preserving the user's transcript.
+    const generation = yield* SystemContext.initialize(value)
+    const baselineSeq = yield* EventV2.latestSequence(db, sessionID)
+    yield* replace(db, sessionID, baselineSeq, generation)
+    return { baseline: generation.baseline, baselineSeq }
+  }
   const replacementSeq = compaction !== undefined && compaction.seq > stored.baseline_seq ? compaction.seq : undefined
   const result = replacementSeq
     ? yield* SystemContext.replace(value, snapshot)
@@ -151,7 +164,7 @@ export const reset = Effect.fn("SessionContextEpoch.reset")(function* (
 })
 
 /** A new compaction replaces the entire generation, including cached task matches. */
-export const sourceValue = Effect.fn("SessionContextEpoch.sourceValue")(function* (
+export const sourceSnapshot = Effect.fn("SessionContextEpoch.sourceSnapshot")(function* (
   db: DatabaseService,
   sessionID: SessionSchema.ID,
   key: SystemContext.Key,
@@ -171,7 +184,7 @@ export const sourceValue = Effect.fn("SessionContextEpoch.sourceValue")(function
     .get()
     .pipe(Effect.orDie)
   const snapshot = Schema.decodeUnknownOption(SystemContext.Snapshot)(stored?.snapshot)
-  return Option.isSome(snapshot) ? snapshot.value[key]?.value : undefined
+  return Option.isSome(snapshot) ? snapshot.value[key] : undefined
 })
 
 const insert = Effect.fnUntraced(function* (

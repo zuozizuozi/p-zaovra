@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "9b1f56d7-676a-4ac8-8b44-3e0f955556d2",
+  "id": "ac757dba-842f-4c35-817e-5f8bc775d9f2",
   "prevIds": [
-    "13b2fe6e-873d-4fb1-8d06-fdeefefba88e"
+    "9b1f56d7-676a-4ac8-8b44-3e0f955556d2"
   ],
   "ddl": [
     {
@@ -5679,6 +5679,20 @@
         {
           "value": "scope",
           "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": "(\"memory_page\".\"time_deleted\" is not null)",
+      "origin": "manual",
+      "name": "memory_page_deleted_scope_idx",
+      "entityType": "indexes",
+      "table": "memory_page"
+    },
+    {
+      "columns": [
+        {
+          "value": "scope",
+          "isExpression": false
         },
         {
           "value": "key",
@@ -5847,6 +5861,20 @@
       "where": null,
       "origin": "manual",
       "name": "memory_note_scope_time_updated_idx",
+      "entityType": "indexes",
+      "table": "memory_note"
+    },
+    {
+      "columns": [
+        {
+          "value": "scope",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": "(\"memory_note\".\"time_deleted\" is not null)",
+      "origin": "manual",
+      "name": "memory_note_deleted_scope_idx",
       "entityType": "indexes",
       "table": "memory_note"
     },

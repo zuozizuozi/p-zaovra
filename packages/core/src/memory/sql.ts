@@ -1,3 +1,4 @@
+import { isNotNull } from "drizzle-orm"
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 import { Timestamps } from "../database/schema.sql"
 import type { Memory } from "@zaovra-ai/schema/memory"
@@ -32,6 +33,7 @@ export const MemoryNoteTable = sqliteTable(
     uniqueIndex("memory_note_scope_key_idx").on(table.scope, table.key),
     index("memory_note_scope_extracted_digest_idx").on(table.scope, table.extracted_digest),
     index("memory_note_scope_time_updated_idx").on(table.scope, table.time_updated),
+    index("memory_note_deleted_scope_idx").on(table.scope).where(isNotNull(table.time_deleted)),
   ],
 )
 

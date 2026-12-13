@@ -27,7 +27,10 @@ export interface Request {
   readonly text: string
 }
 export interface Interface {
-  readonly load: (request: Request | undefined, previous: unknown) => Effect.Effect<SystemContext.SystemContext>
+  readonly load: (
+    request: Request | undefined,
+    previous: SystemContext.SourceSnapshot | undefined,
+  ) => Effect.Effect<SystemContext.SystemContext>
 }
 export class Service extends Context.Service<Service, Interface>()("@zaovra/MemoryTaskContext") {}
 
@@ -89,11 +92,12 @@ const layer = Layer.effect(
         Effect.gen(function* () {
           const options = Config.latest(yield* config.entries(), "memory")
           if (!request || options?.enabled !== true || options?.taskSearch === false) return SystemContext.empty
-          const cached = Schema.decodeUnknownOption(Snapshot)(previous)
+          const boundary = yield* store.boundary(scope)
+          const cached = Schema.decodeUnknownOption(Snapshot)(previous?.value)
           const read = Effect.gen(function* () {
             // The Session owns this persisted snapshot. Notes changing in another
             // Session must not silently change this task's admitted context.
-            if (Option.isSome(cached) && cached.value.request === request.id)
+            if (previous?.boundary === boundary && Option.isSome(cached) && cached.value.request === request.id)
               return {
                 request: request.id,
                 results: cached.value.results.filter(
@@ -152,6 +156,7 @@ const layer = Layer.effect(
           })
           return SystemContext.make({
             key,
+            boundary,
             codec: Schema.toCodecJson(Snapshot),
             load: read,
             baseline: (value) => render(value, options.modelTools),

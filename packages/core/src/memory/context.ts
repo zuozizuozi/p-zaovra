@@ -143,9 +143,10 @@ const layer = Layer.effectDiscard(
         if ((yield* SessionOwnership.Current)?.memoryTidy) return SystemContext.empty
         return SystemContext.make({
           key: SystemContext.Key.make("memory/index"),
+          boundary: yield* store.boundary(scope),
           codec: Schema.toCodecJson(Schema.Array(Schema.String)),
           // SessionContextEpoch owns the admitted snapshot. Another Session must
-          // not refresh this Session's prefix; compaction loads the latest notes.
+          // not refresh this prefix for ordinary edits. Explicit erasure revokes it.
           refresh: "generation",
           load: read,
           baseline: (index) => render("User and project memory", index, limits, options?.modelTools),

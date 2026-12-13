@@ -16,6 +16,7 @@ import { MemoryRetention } from "./retention"
 import { MemoryFileEvidence } from "./file-evidence"
 import { MemoryNoteTable, MemoryRecoveryTable, MemoryRecoveryClaimTable } from "./sql"
 import { MemoryTidyRunTable } from "./tidy.sql"
+import { MemoryPageTable } from "./pages.sql"
 
 export { spoken } from "./extracted-source"
 
@@ -101,6 +102,8 @@ export interface SearchInput {
 export interface Interface {
   /** Bind a Location directory before using its scope; no legacy content is read into context. */
   readonly scope: (place: Place) => Effect.Effect<Memory.Scope>
+  /** Changes on explicit erasure in either visible layer, never on ordinary edits. */
+  readonly boundary: (scope: Memory.Scope) => Effect.Effect<string>
   /** Safe status for hosts, including old tidy-run lifecycle handling. */
   readonly recovery: (place: Place) => Effect.Effect<Memory.Recovery>
   readonly resolveRecovery: (place: Place, choice: Memory.RecoveryChoice) => Effect.Effect<boolean>
@@ -1216,6 +1219,22 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
 
       return Service.of({
         scope: locate,
+        boundary: Effect.fn("MemoryStore.boundary")(function* (scope: Memory.Scope) {
+          // Erasure leaves permanent tombstones. Counting avoids clock collisions
+          // on fast consecutive deletes and reads no note or page contents.
+          const deleted = yield* db
+            .get<{ notes: number; pages: number }>(
+              sql`
+                SELECT (SELECT count(*) FROM ${MemoryNoteTable}
+                  WHERE scope IN (${scope}, ${Memory.Scope.user}) AND time_deleted IS NOT NULL) AS notes,
+                  (SELECT count(*) FROM ${MemoryPageTable}
+                  WHERE scope IN (${scope}, ${Memory.Scope.user}) AND time_deleted IS NOT NULL) AS pages
+              `,
+            )
+            .pipe(Effect.orDie)
+          if (!deleted) return yield* Effect.die("Missing memory erasure counts")
+          return Hash.sha256(JSON.stringify([scope, deleted.notes, deleted.pages]))
+        }),
         recovery,
         resolveRecovery,
         canAutomate: (scope) =>

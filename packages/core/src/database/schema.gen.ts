@@ -690,6 +690,9 @@ export default {
       yield* tx.run(`CREATE UNIQUE INDEX \`memory_page_scope_key_idx\` ON \`memory_page\` (\`scope\`,\`key\`);`)
       yield* tx.run(`CREATE INDEX \`memory_page_scope_updated_idx\` ON \`memory_page\` (\`scope\`,\`time_updated\`);`)
       yield* tx.run(
+        `CREATE INDEX \`memory_page_deleted_scope_idx\` ON \`memory_page\` (\`scope\`) WHERE ("memory_page"."time_deleted" is not null);`,
+      )
+      yield* tx.run(
         `CREATE UNIQUE INDEX \`memory_page_tombstone_scope_key_idx\` ON \`memory_page_tombstone\` (\`scope\`,\`key\`);`,
       )
       yield* tx.run(`CREATE INDEX \`memory_tidy_attempt_run_idx\` ON \`memory_tidy_attempt\` (\`run_id\`);`)
@@ -706,6 +709,9 @@ export default {
       )
       yield* tx.run(
         `CREATE INDEX \`memory_note_scope_time_updated_idx\` ON \`memory_note\` (\`scope\`,\`time_updated\`);`,
+      )
+      yield* tx.run(
+        `CREATE INDEX \`memory_note_deleted_scope_idx\` ON \`memory_note\` (\`scope\`) WHERE ("memory_note"."time_deleted" is not null);`,
       )
       yield* tx.run(
         `CREATE UNIQUE INDEX \`permission_project_action_resource_mode_origin_idx\` ON \`permission\` (\`project_id\`,\`action\`,\`resource\`,\`match_mode\`,\`origin\`);`,

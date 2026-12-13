@@ -42,7 +42,7 @@ export const checkpointMatches = Effect.fn("SessionMemoryContext.checkpointMatch
   )
     return
   return MemoryTaskContext.verifiedMatches(
-    yield* SessionContextEpoch.sourceValue(db, sessionID, MemoryTaskContext.key),
+    (yield* SessionContextEpoch.sourceSnapshot(db, sessionID, MemoryTaskContext.key))?.value,
     request,
   )
 })
@@ -66,5 +66,8 @@ export const load = Effect.fn("SessionMemoryContext.load")(function* (
     rows.map((row) => Schema.decodeUnknownSync(SessionMessage.User)({ ...row.data, id: row.id, type: row.type })),
     Hash.sha256,
   )
-  return yield* memory.load(task(request), yield* SessionContextEpoch.sourceValue(db, sessionID, MemoryTaskContext.key))
+  return yield* memory.load(
+    task(request),
+    yield* SessionContextEpoch.sourceSnapshot(db, sessionID, MemoryTaskContext.key),
+  )
 })

@@ -31,6 +31,8 @@ export type Unavailable = typeof unavailable
 /** Defines one typed source before its value type is hidden by `make`. */
 export interface Source<A> {
   readonly key: Key
+  /** Change this token to revoke even previously rendered copies of a source. */
+  readonly boundary?: string
   readonly codec: Schema.Codec<A, Schema.Json, never, never>
   /** Keep the admitted value until a new context generation is constructed. */
   readonly refresh?: "generation"
@@ -50,6 +52,7 @@ export interface SystemContext {
 /** Durable comparison state for one admitted source. */
 export const SourceSnapshot = Schema.Struct({
   value: Schema.Json,
+  boundary: Schema.optional(Schema.String),
   removed: Schema.optional(Schema.NonEmptyString),
 })
 export type SourceSnapshot = typeof SourceSnapshot.Type
@@ -100,6 +103,7 @@ export class DuplicateKeyError extends Schema.TaggedErrorClass<DuplicateKeyError
 
 interface PackedSource {
   readonly key: Key
+  readonly boundary?: string
   readonly load: Effect.Effect<Loaded | Unavailable>
 }
 
@@ -141,11 +145,13 @@ export function make<A>(source: Source<A>): SystemContext {
   return context([
     {
       key: source.key,
+      boundary: source.boundary,
       load: source.load.pipe(
         Effect.map((value) => {
           if (isUnavailable(value)) return value
           const snapshot = (): SourceSnapshot => ({
             value: encode(value),
+            ...(source.boundary !== undefined ? { boundary: source.boundary } : {}),
             ...(source.removed ? { removed: requireText(source.key, "removal", source.removed(value)) } : {}),
           })
           return {
@@ -179,6 +185,14 @@ export function combine(values: ReadonlyArray<SystemContext>): SystemContext {
   const sources = values.flatMap((value) => value[ContextTypeId])
   assertUniqueKeys(sources)
   return context(sources)
+}
+
+/** An incremental update cannot retract text from the baseline or earlier updates. */
+export function boundaryChanged(value: SystemContext, previous: Snapshot) {
+  const current = new Map<string, string | undefined>(
+    value[ContextTypeId].map((source) => [source.key, source.boundary]),
+  )
+  return Object.entries(previous).some(([key, stored]) => stored.boundary !== current.get(key))
 }
 
 const observe = (value: SystemContext) =>

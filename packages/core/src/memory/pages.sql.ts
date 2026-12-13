@@ -1,3 +1,4 @@
+import { isNotNull } from "drizzle-orm"
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 import type { Memory } from "@zaovra-ai/schema/memory"
 import { Timestamps } from "../database/schema.sql"
@@ -22,6 +23,7 @@ export const MemoryPageTable = sqliteTable(
   (table) => [
     uniqueIndex("memory_page_scope_key_idx").on(table.scope, table.key),
     index("memory_page_scope_updated_idx").on(table.scope, table.time_updated),
+    index("memory_page_deleted_scope_idx").on(table.scope).where(isNotNull(table.time_deleted)),
   ],
 )
 

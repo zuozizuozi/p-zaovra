@@ -3,6 +3,7 @@ import { SqliteClient } from "@effect/sql-sqlite-bun"
 import { EffectDrizzleSqlite } from "@zaovra-ai/effect-drizzle-sqlite"
 import { DatabaseMigration } from "@zaovra-ai/core/database/migration"
 import memoryMigration from "@zaovra-ai/core/database/migration/20261113202309_agent-memory"
+import pageMigration from "@zaovra-ai/core/database/migration/20261115181429_memory-pages"
 import fileMigration from "@zaovra-ai/core/database/migration/20261115184829_memory-file-links"
 import digestMigration from "@zaovra-ai/core/database/migration/20261119153927_memory-extracted-digest"
 import deletedExtractions from "@zaovra-ai/core/database/migration/20261212194000_memory-deleted-extractions"
@@ -12,6 +13,8 @@ import quotedInstructions from "@zaovra-ai/core/database/migration/2026121304000
 import declinedPrompts from "@zaovra-ai/core/database/migration/20261213073600_memory-declined-prompts"
 import declinedStorage from "@zaovra-ai/core/database/migration/20261213090700_memory-retention-storage"
 import assignmentReasons from "@zaovra-ai/core/database/migration/20261213091000_memory-assignment-reasons"
+import contextRevocation from "@zaovra-ai/core/database/migration/20261213101600_memory-context-revocation"
+import erasureIndex from "@zaovra-ai/core/database/migration/20261213102018_memory-erasure-index"
 import { MemoryRetention } from "@zaovra-ai/core/memory/retention"
 import { Hash } from "../src/util/hash"
 import { Effect } from "effect"
@@ -411,20 +414,54 @@ describe("agent memory migration", () => {
     )
   })
 
+  test("retires only exposed epochs, including withdrawn system updates, without changing the transcript", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const db = yield* EffectDrizzleSqlite.makeWithDefaults()
+        yield* DatabaseMigration.applyOnly(db, [memoryMigration, pageMigration])
+        yield* db.run(sql`CREATE TABLE session_context_epoch(session_id TEXT, baseline TEXT, baseline_seq INTEGER)`)
+        yield* db.run(sql`CREATE TABLE session_message(session_id TEXT, seq INTEGER, type TEXT, data TEXT)`)
+        yield* db.run(sql`INSERT INTO session_context_epoch VALUES
+          ('index', '<memory title="old">', 1), ('pre', 'Instructions from: old', 1),
+          ('remote', '', 1), ('task', '', 1), ('safe', 'Hello', 4), ('user', '', 0)`)
+        yield* db.run(sql`INSERT INTO session_message VALUES
+          ('remote', 2, 'system', 'Instructions from: old'), ('task', 3, 'system', '<memory-task-search>'),
+          ('safe', 4, 'system', '<memory title="expired">'), ('user', 2, 'user', '<memory title="example">')`)
+        const messages = yield* db.all(sql`SELECT * FROM session_message ORDER BY session_id`)
+        yield* DatabaseMigration.applyOnly(db, [contextRevocation])
+        expect(yield* db.all(sql`SELECT session_id FROM session_context_epoch ORDER BY session_id`)).toEqual([
+          { session_id: "safe" },
+          { session_id: "user" },
+        ])
+        yield* db.run(sql`INSERT INTO session_context_epoch VALUES ('fresh', '<memory title="new">', 5)`)
+        yield* DatabaseMigration.applyOnly(db, [contextRevocation])
+        expect(yield* db.get(sql`SELECT count(*) AS n FROM session_context_epoch`)).toEqual({ n: 3 })
+        expect(yield* db.all(sql`SELECT * FROM session_message ORDER BY session_id`)).toEqual(messages)
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:", disableWAL: true })), Effect.scoped),
+    )
+  })
+
   test("fresh schema and upgrade use the same memory columns and indexes", async () => {
     const inspect = (fresh: boolean) =>
       Effect.runPromise(
         Effect.gen(function* () {
           const db = yield* EffectDrizzleSqlite.makeWithDefaults()
           if (fresh) yield* DatabaseMigration.apply(db)
-          if (!fresh) yield* DatabaseMigration.applyOnly(db, [memoryMigration, fileMigration, digestMigration])
+          if (!fresh)
+            yield* DatabaseMigration.applyOnly(db, [
+              memoryMigration,
+              pageMigration,
+              fileMigration,
+              digestMigration,
+              erasureIndex,
+            ])
           return {
             // ALTER TABLE appends columns; physical ordinal is not part of the
             // named-column contract. Compare every logical constraint instead.
             columns: yield* db.all(sql`SELECT name, type, "notnull", dflt_value, pk
               FROM pragma_table_info('memory_note') ORDER BY name`),
             indexes: yield* db.all(
-              sql`SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'memory_note' ORDER BY name`,
+              sql`SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('memory_note', 'memory_page') ORDER BY name`,
             ),
           }
         }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:", disableWAL: true })), Effect.scoped),

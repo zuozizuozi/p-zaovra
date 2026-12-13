@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import path from "node:path"
-import { DateTime, Effect, Layer, ManagedRuntime } from "effect"
+import { DateTime, Effect, Layer, ManagedRuntime, Schema } from "effect"
+import { Memory } from "@zaovra-ai/schema/memory"
 import { Config } from "../src/config"
 import { Database } from "../src/database/database"
 import { AppNodeBuilder } from "../src/effect/app-node-builder"
@@ -16,11 +17,12 @@ import { SessionContextEpoch } from "../src/session/context-epoch"
 import { SessionEvent } from "../src/session/event"
 import { SessionExecution } from "../src/session/execution"
 import { SessionMessage } from "../src/session/message"
+import { SystemContext } from "../src/system-context"
 import { SystemContextRegistry } from "../src/system-context/registry"
 import { location } from "./fixture/location"
 import { tmpdir } from "./fixture/tmpdir"
 
-test("memory index stays local to an admitted epoch across another session and restart, then refreshes on compaction", async () => {
+test("memory edits wait for compaction across restarts but erasure invalidates the affected index immediately", async () => {
   await using temp = await tmpdir()
   const runtime = () =>
     ManagedRuntime.make(
@@ -136,8 +138,34 @@ test("memory index stays local to an admitted epoch across another session and r
         const events = yield* EventV2.Service
         const memory = yield* MemoryStore.Service
         expect(yield* SessionContextEpoch.prepare(database.db, events, registry.load(), saved.id)).toEqual(saved.before)
-        yield* memory.remove(saved.note)
+        const other = Memory.Scope.make("another_project")
+        yield* memory.write({
+          scope: other,
+          kind: "convention",
+          text: "other project text",
+          origin: "user",
+          status: "verified",
+        })
+        yield* memory.clear(other)
         expect(yield* SessionContextEpoch.prepare(database.db, events, registry.load(), saved.id)).toEqual(saved.before)
+        yield* memory.remove(saved.note)
+        const unavailable = SystemContext.make({
+          key: SystemContext.Key.make("fixture/paused"),
+          codec: Schema.toCodecJson(Schema.String),
+          load: Effect.succeed(SystemContext.unavailable),
+          baseline: String,
+          update: (_before, text) => text,
+        })
+        const blocked = registry.load().pipe(Effect.map((value) => SystemContext.combine([value, unavailable])))
+        expect((yield* Effect.flip(SessionContextEpoch.prepare(database.db, events, blocked, saved.id)))._tag).toBe(
+          "SystemContext.InitializationBlocked",
+        )
+        // A failed observation must not clear the revocation or fall back to old text.
+        const erased = yield* SessionContextEpoch.prepare(database.db, events, registry.load(), saved.id)
+        expect(erased.baseline).not.toContain("original memory text")
+        expect(erased.baseline).not.toContain("new memory text")
+        expect(erased.baseline).toContain("No notes in this index.")
+        expect(yield* SessionContextEpoch.prepare(database.db, events, registry.load(), saved.id)).toEqual(erased)
         yield* events.publish(SessionEvent.Compaction.Ended, {
           sessionID: saved.id,
           timestamp: DateTime.makeUnsafe(0),

@@ -9,6 +9,7 @@ import { Location } from "./location"
 import { AbsolutePath } from "./schema"
 import { SystemContext } from "./system-context/index"
 import { SystemContextRegistry } from "./system-context/registry"
+import { Hash } from "./util/hash"
 import { makeLocationNode } from "./effect/app-node"
 
 class File extends Schema.Class<File>("InstructionContext.File")({
@@ -29,6 +30,8 @@ const layer = Layer.effectDiscard(
     const source = (value: ReadonlyArray<File> | SystemContext.Unavailable) =>
       SystemContext.make({
         key,
+        boundary:
+          value === SystemContext.unavailable ? undefined : Hash.sha256(JSON.stringify(value.map((file) => file.path))),
         codec: Schema.toCodecJson(Files),
         load: Effect.succeed(value),
         baseline: render,

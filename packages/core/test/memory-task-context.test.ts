@@ -46,6 +46,7 @@ function runtime(directory: string, state: { enabled: boolean; taskSearch: boole
       LayerNode.group([
         MemoryContext.node,
         MemoryTaskContext.node,
+        MemoryPages.node,
         MemoryStore.node,
         SystemContextRegistry.node,
         Location.node,
@@ -136,7 +137,8 @@ const setup = Effect.gen(function* () {
       Effect.map(SystemContext.combine),
     )
   const prepare = (id: SessionV2.ID) => SessionContextEpoch.prepare(database.db, events, context(id), id)
-  const source = (id: SessionV2.ID) => SessionContextEpoch.sourceValue(database.db, id, MemoryTaskContext.key)
+  const source = (id: SessionV2.ID) =>
+    SessionContextEpoch.sourceSnapshot(database.db, id, MemoryTaskContext.key).pipe(Effect.map((entry) => entry?.value))
   const prompt = (id: SessionV2.ID, text: string) =>
     Effect.gen(function* () {
       yield* sessions.prompt({ sessionID: id, resume: false, prompt: { text } })
@@ -291,10 +293,49 @@ test("compacting the same task refreshes edited and removed search matches with 
         yield* h.prepare(id)
         expect(JSON.stringify(yield* h.source(id))).toContain("COPPER-942")
         yield* h.store.remove(note.id)
+        const erased = yield* h.prepare(id)
+        expect(erased.baseline).not.toContain("COPPER-942")
+        expect(JSON.stringify(yield* h.source(id))).not.toContain(note.id)
+        expect(yield* h.prepare(id)).toEqual(erased)
         const removed = yield* compact()
         expect(removed.baseline).not.toContain("COPPER-942")
         expect(removed.baseline).not.toContain("MINT-031")
         expect(JSON.stringify(yield* h.source(id))).not.toContain(note.id)
+      }),
+    )
+    .finally(() => app.dispose())
+})
+
+test("clearing personal memory removes earlier task updates while preserving the user's own messages", async () => {
+  await using temp = await tmpdir()
+  const app = runtime(temp.path, { enabled: true, taskSearch: true })
+  await app
+    .runPromise(
+      Effect.gen(function* () {
+        const h = yield* setup
+        const { id } = yield* h.sessions.create({ location: { directory: h.here.directory } })
+        const initial = yield* h.prepare(id)
+        const note = yield* h.store.write({
+          scope: Memory.Scope.user,
+          kind: "convention",
+          text: "datamart export schema CITRUS-294",
+          origin: "user",
+          status: "verified",
+        })
+        if (!note) throw new Error("fixture missing")
+        yield* h.prompt(id, "datamart export schema")
+        expect(yield* h.prepare(id)).toEqual(initial)
+        expect(JSON.stringify(yield* h.sessions.context(id))).toContain("CITRUS-294")
+        yield* h.store.clear(Memory.Scope.user)
+        const refreshed = yield* h.prepare(id)
+        expect(refreshed.baselineSeq).toBeGreaterThan(initial.baselineSeq)
+        expect(refreshed.baseline).not.toContain("CITRUS-294")
+        expect(JSON.stringify(yield* h.source(id))).not.toContain("CITRUS-294")
+        const transcript = yield* h.sessions.context(id)
+        expect(transcript.some((message) => message.type === "user" && message.text === "datamart export schema")).toBe(
+          true,
+        )
+        expect(JSON.stringify(transcript)).not.toContain("CITRUS-294")
       }),
     )
     .finally(() => app.dispose())
@@ -525,6 +566,14 @@ test("task search ranks L1 and L2, labels unchecked notes, excludes other scopes
         expect(generation.baseline).not.toContain("migration source")
         expect(generation.baseline.split("\n").filter((line) => line.startsWith("- ["))).toHaveLength(3)
         expect(Buffer.byteLength(generation.baseline)).toBeLessThan(3000)
+        const pages = yield* MemoryPages.Service
+        const { id } = yield* h.sessions.create({ location: { directory: h.here.directory } })
+        yield* h.prompt(id, "sqlite migration")
+        expect((yield* h.prepare(id)).baseline).toContain("A complete migration guide.")
+        yield* pages.remove(h.scope, Memory.PageID.make("mpg_task_fixture"))
+        expect((yield* h.prepare(id)).baseline).not.toContain("A complete migration guide.")
+        expect(JSON.stringify(yield* h.source(id))).not.toContain("mpg_task_fixture")
+        expect((yield* h.store.get(note.id))?.text).toBe("sqlite migration source")
       }),
     )
     .finally(() => app.dispose())
