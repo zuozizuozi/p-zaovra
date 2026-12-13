@@ -125,7 +125,7 @@ test("memory edits wait for compaction across restarts but erasure invalidates t
         expect(newer?.baseline).not.toContain("File dependent historical memory")
         expect(yield* SessionContextEpoch.prepare(database.db, events, registry.load(), a.id)).toEqual(before)
         expect((yield* sessions.context(a.id)).some((message) => message.type === "system")).toBe(false)
-        return { id: a.id, before, note: note.id }
+        return { id: a.id, before, note: note.id, scope }
       }),
     )
     .finally(() => first.dispose())
@@ -179,6 +179,34 @@ test("memory edits wait for compaction across restarts but erasure invalidates t
         expect(compacted.baseline).not.toContain("new memory text")
         expect(compacted.baseline).toContain("No notes in this index.")
         expect(compacted.baselineSeq).toBeGreaterThan(saved.before.baselineSeq)
+
+        const prepare = () => SessionContextEpoch.prepare(database.db, events, registry.load(), saved.id)
+        const added = yield* memory.write({
+          scope: Memory.Scope.user,
+          kind: "preference",
+          text: "Use the current setting",
+          origin: "user",
+          status: "verified",
+        })
+        if (!added) throw new Error("missing preference")
+        expect(yield* memory.refreshContext(Memory.Scope.user)).toBe(false)
+        expect(yield* memory.refreshContext(other)).toBe(true)
+        expect(yield* prepare()).toEqual(compacted)
+        const original = yield* memory.boundary(saved.scope)
+        expect(yield* memory.refreshContext(saved.scope)).toBe(true)
+        const refreshed = yield* prepare()
+        expect(refreshed.baseline).toContain("Use the current setting")
+        expect(yield* prepare()).toEqual(refreshed)
+        const revision = yield* memory.boundary(saved.scope)
+        expect(revision).not.toBe(original)
+        yield* memory.edit(added.id, { text: "Use only the revised setting" })
+        expect(yield* prepare()).toEqual(refreshed)
+        expect(yield* memory.refreshContext(saved.scope)).toBe(true)
+        expect(yield* memory.boundary(saved.scope)).not.toBe(revision)
+        const edited = yield* prepare()
+        expect(edited.baseline).not.toContain("Use the current setting")
+        expect(edited.baseline).toContain("Use only the revised setting")
+        expect(edited.baselineSeq).toBe(refreshed.baselineSeq)
       }),
     )
     .finally(() => second.dispose())

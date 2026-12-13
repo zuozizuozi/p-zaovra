@@ -197,6 +197,8 @@ import type {
   MemoryRemoveOutput,
   MemoryClearInput,
   MemoryClearOutput,
+  MemoryRefreshContextInput,
+  MemoryRefreshContextOutput,
   ServerMemoryAutomaticGetAutomaticInput,
   ServerMemoryAutomaticGetAutomaticOutput,
   ServerMemoryAutomaticConfirmAutomaticInput,
@@ -1637,6 +1639,18 @@ export function make(options: ClientOptions) {
             successStatus: 204,
             declaredStatuses: [409, 401, 400],
             empty: true,
+          },
+          requestOptions,
+        ),
+      refreshContext: (input?: MemoryRefreshContextInput, requestOptions?: RequestOptions) =>
+        request<MemoryRefreshContextOutput>(
+          {
+            method: "POST",
+            path: `/api/memory/context/refresh`,
+            query: { location: input?.["location"] },
+            successStatus: 200,
+            declaredStatuses: [401, 400],
+            empty: false,
           },
           requestOptions,
         ),

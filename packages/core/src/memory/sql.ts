@@ -37,6 +37,12 @@ export const MemoryNoteTable = sqliteTable(
   ],
 )
 
+/** Only projects where the user requested new context need a row. */
+export const MemoryContextRefreshTable = sqliteTable("memory_context_refresh", {
+  scope: text().$type<Memory.Scope>().primaryKey(),
+  revision: integer().notNull(),
+})
+
 /** A directory's explicit recovery choice; old buckets remain immutable. */
 export const MemoryRecoveryTable = sqliteTable("memory_recovery", {
   scope: text().$type<Memory.Scope>().primaryKey(),

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { Config } from "@zaovra-ai/core/config"
 import { Database } from "@zaovra-ai/core/database/database"
 import { waitForReadiness } from "../location"
 import { MemoryTidyExecution } from "@zaovra-ai/core/memory/tidy-execution"
@@ -168,6 +169,17 @@ export const MemoryHandler = HttpApiBuilder.group(Api, "server.memory", (handler
           const tidy = yield* MemoryTidy.Service
           return { data: taskView(yield* tidy.cancel(ctx.params.id, ctx.query.layer).pipe(Effect.mapError(tidyError))) }
         }, Effect.provide(tidyLayer)),
+      )
+      .handle(
+        "memory.refreshContext",
+        Effect.fn(function* () {
+          const config = yield* Config.Service
+          const options = Config.latest(yield* config.entries(), "memory")
+          if (options?.enabled !== true || (options.index?.enabled === false && options.taskSearch === false))
+            return { accepted: false }
+          const store = yield* MemoryStore.Service
+          return { accepted: yield* store.refreshContext(yield* scope("project")) }
+        }),
       )
       .handle(
         "memory.recovery",

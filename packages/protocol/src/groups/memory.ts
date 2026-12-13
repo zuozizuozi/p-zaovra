@@ -313,7 +313,21 @@ export const MemoryGroup = HttpApiGroup.make("server.memory")
         OpenApi.annotations({
           identifier: "v2.memory.clear",
           summary: "Clear memory notes",
-          description: "Delete all notes of the selected layer. Pass its list version as expected to reject a changed list with 409.",
+          description:
+            "Delete all notes of the selected layer. Pass its list version as expected to reject a changed list with 409.",
+        }),
+      ),
+  )
+  .add(
+    HttpApiEndpoint.post("memory.refreshContext", "/api/memory/context/refresh", {
+      query: LocationQuery,
+      success: Schema.Struct({ accepted: Schema.Boolean }),
+    })
+      .annotateMerge(locationQueryOpenApi)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "v2.memory.refreshContext",
+          summary: "Refresh saved memory on the next turn of conversations in this project",
         }),
       ),
   )

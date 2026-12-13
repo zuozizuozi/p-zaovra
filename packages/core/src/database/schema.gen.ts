@@ -208,6 +208,12 @@ export default {
         );
       `)
       yield* tx.run(`
+        CREATE TABLE \`memory_context_refresh\` (
+          \`scope\` text PRIMARY KEY,
+          \`revision\` integer NOT NULL
+        );
+      `)
+      yield* tx.run(`
         CREATE TABLE \`memory_note\` (
           \`id\` text PRIMARY KEY,
           \`scope\` text NOT NULL,

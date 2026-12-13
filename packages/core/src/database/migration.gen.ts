@@ -81,5 +81,6 @@ export const migrations = (
     import("./migration/20261213091000_memory-assignment-reasons"),
     import("./migration/20261213101600_memory-context-revocation"),
     import("./migration/20261213102018_memory-erasure-index"),
+    import("./migration/20261213111902_memory-context-refresh"),
   ])
 ).map((module) => module.default) satisfies DatabaseMigration.Migration[]

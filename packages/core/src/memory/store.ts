@@ -14,7 +14,7 @@ import { extractedKey, spoken } from "./extracted-source"
 import { standingSetting } from "./standing-setting"
 import { MemoryRetention } from "./retention"
 import { MemoryFileEvidence } from "./file-evidence"
-import { MemoryNoteTable, MemoryRecoveryTable, MemoryRecoveryClaimTable } from "./sql"
+import { MemoryContextRefreshTable, MemoryNoteTable, MemoryRecoveryTable, MemoryRecoveryClaimTable } from "./sql"
 import { MemoryTidyRunTable } from "./tidy.sql"
 import { MemoryPageTable } from "./pages.sql"
 
@@ -102,8 +102,9 @@ export interface SearchInput {
 export interface Interface {
   /** Bind a Location directory before using its scope; no legacy content is read into context. */
   readonly scope: (place: Place) => Effect.Effect<Memory.Scope>
-  /** Changes on explicit erasure in either visible layer, never on ordinary edits. */
+  /** Changes on erasure in either visible layer or an explicit project refresh. */
   readonly boundary: (scope: Memory.Scope) => Effect.Effect<string>
+  readonly refreshContext: (scope: Memory.Scope) => Effect.Effect<boolean>
   /** Safe status for hosts, including old tidy-run lifecycle handling. */
   readonly recovery: (place: Place) => Effect.Effect<Memory.Recovery>
   readonly resolveRecovery: (place: Place, choice: Memory.RecoveryChoice) => Effect.Effect<boolean>
@@ -1219,21 +1220,40 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
 
       return Service.of({
         scope: locate,
+        refreshContext: Effect.fn("MemoryStore.refreshContext")(function* (scope: Memory.Scope) {
+          if (scope === Memory.Scope.user || (yield* frozen(scope))) return false
+          // Change only a generation number. Sessions reload at their next normal
+          // context preparation, including when the desktop has since restarted.
+          yield* db
+            .insert(MemoryContextRefreshTable)
+            .values({ scope, revision: 1 })
+            .onConflictDoUpdate({
+              target: MemoryContextRefreshTable.scope,
+              set: { revision: sql`${MemoryContextRefreshTable.revision} + 1` },
+            })
+            .run()
+            .pipe(Effect.orDie)
+          return true
+        }),
         boundary: Effect.fn("MemoryStore.boundary")(function* (scope: Memory.Scope) {
           // Erasure leaves permanent tombstones. Counting avoids clock collisions
           // on fast consecutive deletes and reads no note or page contents.
-          const deleted = yield* db
-            .get<{ notes: number; pages: number }>(
+          const state = yield* db
+            .get<{ notes: number; pages: number; revision: number | null }>(
               sql`
                 SELECT (SELECT count(*) FROM ${MemoryNoteTable}
                   WHERE scope IN (${scope}, ${Memory.Scope.user}) AND time_deleted IS NOT NULL) AS notes,
                   (SELECT count(*) FROM ${MemoryPageTable}
-                  WHERE scope IN (${scope}, ${Memory.Scope.user}) AND time_deleted IS NOT NULL) AS pages
+                  WHERE scope IN (${scope}, ${Memory.Scope.user}) AND time_deleted IS NOT NULL) AS pages,
+                  (SELECT revision FROM ${MemoryContextRefreshTable} WHERE scope = ${scope}) AS revision
               `,
             )
             .pipe(Effect.orDie)
-          if (!deleted) return yield* Effect.die("Missing memory erasure counts")
-          return Hash.sha256(JSON.stringify([scope, deleted.notes, deleted.pages]))
+          if (!state) return yield* Effect.die("Missing memory context state")
+          // Preserve the boundary of untouched projects through this upgrade.
+          const values = [scope, state.notes, state.pages]
+          if (state.revision !== null) values.push(state.revision)
+          return Hash.sha256(JSON.stringify(values))
         }),
         recovery,
         resolveRecovery,

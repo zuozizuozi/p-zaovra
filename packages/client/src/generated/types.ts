@@ -10506,6 +10506,14 @@ export type MemoryClearInput = {
 
 export type MemoryClearOutput = void
 
+export type MemoryRefreshContextInput = {
+  readonly location?: {
+    readonly location?: { readonly directory?: string | undefined; readonly workspace?: string | undefined } | undefined
+  }["location"]
+}
+
+export type MemoryRefreshContextOutput = { readonly accepted: boolean }
+
 export type ServerMemoryAutomaticGetAutomaticInput = {
   readonly location?: {
     readonly location?: { readonly directory?: string | undefined; readonly workspace?: string | undefined } | undefined

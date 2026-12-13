@@ -163,7 +163,8 @@ const layer = Layer.effectDiscard(
           boundary: yield* store.boundary(scope),
           codec: Schema.toCodecJson(Schema.Array(Schema.String)),
           // SessionContextEpoch owns the admitted snapshot. Another Session must
-          // not refresh this prefix for ordinary edits. Explicit erasure revokes it.
+          // not refresh this prefix for ordinary edits. Erasure or an explicit
+          // project refresh revokes it.
           refresh: "generation",
           load: read,
           baseline: (index) => render("User and project memory", index, limits, options?.modelTools),

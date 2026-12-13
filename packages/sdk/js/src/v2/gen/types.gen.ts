@@ -18000,6 +18000,42 @@ export type V2MemoryUpdateResponses = {
 
 export type V2MemoryUpdateResponse = V2MemoryUpdateResponses[keyof V2MemoryUpdateResponses]
 
+export type V2MemoryRefreshContextData = {
+  body?: never
+  path?: never
+  query?: {
+    location?: {
+      directory?: string
+      workspace?: string
+    }
+  }
+  url: "/api/memory/context/refresh"
+}
+
+export type V2MemoryRefreshContextErrors = {
+  /**
+   * InvalidRequestError
+   */
+  400: InvalidRequestError
+  /**
+   * UnauthorizedError
+   */
+  401: UnauthorizedError
+}
+
+export type V2MemoryRefreshContextError = V2MemoryRefreshContextErrors[keyof V2MemoryRefreshContextErrors]
+
+export type V2MemoryRefreshContextResponses = {
+  /**
+   * Success
+   */
+  200: {
+    accepted: boolean
+  }
+}
+
+export type V2MemoryRefreshContextResponse = V2MemoryRefreshContextResponses[keyof V2MemoryRefreshContextResponses]
+
 export type V2MemoryGetAutomaticData = {
   body?: never
   path?: never

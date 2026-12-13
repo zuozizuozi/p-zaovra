@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "ac757dba-842f-4c35-817e-5f8bc775d9f2",
+  "id": "c93ab73c-1bbd-427f-819d-851e52c35207",
   "prevIds": [
-    "9b1f56d7-676a-4ac8-8b44-3e0f955556d2"
+    "ac757dba-842f-4c35-817e-5f8bc775d9f2"
   ],
   "ddl": [
     {
@@ -76,6 +76,10 @@
     },
     {
       "name": "event",
+      "entityType": "tables"
+    },
+    {
+      "name": "memory_context_refresh",
       "entityType": "tables"
     },
     {
@@ -1421,6 +1425,26 @@
       "name": "data",
       "entityType": "columns",
       "table": "event"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "scope",
+      "entityType": "columns",
+      "table": "memory_context_refresh"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "revision",
+      "entityType": "columns",
+      "table": "memory_context_refresh"
     },
     {
       "type": "text",
@@ -5402,6 +5426,15 @@
       "nameExplicit": false,
       "name": "event_pk",
       "table": "event",
+      "entityType": "pks"
+    },
+    {
+      "columns": [
+        "scope"
+      ],
+      "nameExplicit": false,
+      "name": "memory_context_refresh_pk",
+      "table": "memory_context_refresh",
       "entityType": "pks"
     },
     {

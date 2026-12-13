@@ -72,6 +72,11 @@ test("individual note changes stay in the requested project and layer even with 
     const personal = await call(a, "user", "POST", undefined, "Across projects")
     expect(note.id).toBeTruthy()
     expect(personal.id).toBeTruthy()
+    const refresh = new URL("http://localhost/api/memory/context/refresh")
+    refresh.searchParams.set("location[directory]", a)
+    const result = await web.handler(new Request(refresh, { method: "POST" }))
+    expect(result.status).toBe(200)
+    expect(await result.json()).toEqual({ accepted: true })
     expect(await call(b, "project", "GET")).toEqual([])
     for (const [dir, layer, id] of [
       [b, "project", note.id],
@@ -267,6 +272,7 @@ test("production routes without memory opt-in refuse tidy and automation without
   }
   try {
     expect((await (await call("automatic")).json()).data).toBeNull()
+    expect(await (await call("context/refresh", "POST")).json()).toEqual({ accepted: false })
     for (const [endpoint, method] of [
       ["tidy", "POST"],
       ["automatic", "PUT"],

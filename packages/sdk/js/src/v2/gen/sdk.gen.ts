@@ -239,6 +239,8 @@ import type {
   V2MemoryPrepareTidyResponses,
   V2MemoryRecoveryErrors,
   V2MemoryRecoveryResponses,
+  V2MemoryRefreshContextErrors,
+  V2MemoryRefreshContextResponses,
   V2MemoryRemoveErrors,
   V2MemoryRemovePageErrors,
   V2MemoryRemovePageResponses,
@@ -6451,6 +6453,30 @@ export class Memory extends HeyApiClient {
         ...options?.headers,
         ...params.headers,
       },
+    })
+  }
+
+  /**
+   * Refresh saved memory on the next turn of conversations in this project
+   */
+  public refreshContext<ThrowOnError extends boolean = false>(
+    parameters?: {
+      location?: {
+        directory?: string
+        workspace?: string
+      }
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams([parameters], [{ args: [{ in: "query", key: "location" }] }])
+    return (options?.client ?? this.client).post<
+      V2MemoryRefreshContextResponses,
+      V2MemoryRefreshContextErrors,
+      ThrowOnError
+    >({
+      url: "/api/memory/context/refresh",
+      ...options,
+      ...params,
     })
   }
 

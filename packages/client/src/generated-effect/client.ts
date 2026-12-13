@@ -1259,6 +1259,11 @@ const Endpoint16_15 = (raw: RawClient["server.memory"]) => (input?: Endpoint16_1
     query: { location: input?.["location"], layer: input?.["layer"], expected: input?.["expected"] },
   }).pipe(Effect.mapError(mapClientError))
 
+type Endpoint16_16Request = Parameters<RawClient["server.memory"]["memory.refreshContext"]>[0]
+type Endpoint16_16Input = { readonly location?: Endpoint16_16Request["query"]["location"] }
+const Endpoint16_16 = (raw: RawClient["server.memory"]) => (input?: Endpoint16_16Input) =>
+  raw["memory.refreshContext"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError))
+
 const adaptGroup16 = (raw: RawClient["server.memory"]) => ({
   listPages: Endpoint16_0(raw),
   getPage: Endpoint16_1(raw),
@@ -1276,6 +1281,7 @@ const adaptGroup16 = (raw: RawClient["server.memory"]) => ({
   update: Endpoint16_13(raw),
   remove: Endpoint16_14(raw),
   clear: Endpoint16_15(raw),
+  refreshContext: Endpoint16_16(raw),
 })
 
 type Endpoint17_0Request = Parameters<RawClient["server.memoryAutomatic"]["memory.getAutomatic"]>[0]
