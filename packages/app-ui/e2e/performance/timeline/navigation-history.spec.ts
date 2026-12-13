@@ -8,6 +8,30 @@ import {
   stressSessionHref,
 } from "./timeline-test-helpers"
 
+test("the desktop session preview lets the pointer reach the next conversation", async ({ page }) => {
+  await mockStressTimeline(page)
+  await installTimelineSettings(page)
+  await installStressSessionTabs(page, { desktop: true })
+  await page.goto(stressSessionHref(fixture.sourceID))
+  await expectSessionTitle(page, fixture.expected.sourceTitle)
+  const sidebar = page.locator('[data-component="desktop-sidebar-v2"]')
+  if (!(await sidebar.isVisible())) await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click()
+  const tabs = sidebar.locator('[data-slot="titlebar-tab-item"]')
+  await expect(tabs).toHaveCount(2)
+  await tabs.first().click()
+  await expect(tabs.first()).toHaveAttribute("data-active", "true")
+  const destination = await tabs.last().locator("a").getAttribute("href")
+  expect(destination).toBeTruthy()
+  await tabs.first().hover()
+  const preview = page.locator('[data-component="session-tab-popover"]')
+  await expect(preview).toBeVisible()
+  await expect(preview).toHaveCSS("pointer-events", "none")
+  await tabs.last().click()
+  await expect(page).toHaveURL(destination!)
+  await page.mouse.move(600, 200)
+  await expect(preview).toBeHidden()
+})
+
 for (const entry of ["home", "sidebar", "shortcut", "legacy", "reuse"] as const) {
   for (const typed of entry === "reuse" ? [false] : [false, true]) {
     test(`history back and forward after ${entry}, typed=${typed}`, async ({ page }, info) => {
