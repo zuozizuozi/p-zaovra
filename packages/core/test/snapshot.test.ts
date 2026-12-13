@@ -270,48 +270,51 @@ describe("Snapshot", () => {
     ),
   )
 
-  testEffect(Layer.empty).live("reopens long profile snapshots and restores without touching the user's index", () =>
-    Effect.acquireUseRelease(
-      Effect.promise(() => tmpdir()),
-      (tmp) =>
-        Effect.gen(function* () {
-          const root = path.join(tmp.path, "x".repeat(Math.max(1, 180 - tmp.path.length - 1)))
-          const project = path.join(root, "目录")
-          const data = path.join(root, "data")
-          const file = path.join(project, "item.txt")
-          const index = path.join(project, ".git", "index")
-          const original = yield* Effect.promise(async () => {
-            await fs.mkdir(project, { recursive: true })
-            await fs.writeFile(file, "committed\n")
-            await $`git init`.cwd(project).quiet()
-            await $`git add .`.cwd(project).quiet()
-            await $`git -c commit.gpgsign=false -c user.name=Test -c user.email=test@zaovra.test commit -m initial`
-              .cwd(project)
-              .quiet()
-            await fs.writeFile(file, "before\n")
-            return fs.readFile(index)
-          })
-          expect(path.join(data, "snapshot", "x".repeat(40), "x".repeat(40)).length).toBeGreaterThan(260)
-          const before = yield* Effect.gen(function* () {
-            const snapshot = yield* Snapshot.Service
-            return yield* snapshot.capture()
-          }).pipe(Effect.provide(snapshotLayer(data, project)))
-          expect(before).toBeDefined()
-          if (!before) throw new Error("Cannot create long profile snapshot")
-          yield* Effect.promise(() => fs.writeFile(file, "after\n"))
-          yield* Effect.gen(function* () {
-            const snapshot = yield* Snapshot.Service
-            const after = yield* snapshot.capture()
-            if (!after) throw new Error("Cannot reopen long profile snapshot")
-            expect(yield* snapshot.files({ from: before, to: after })).toEqual([RelativePath.make("item.txt")])
-            yield* snapshot.restore({ files: new Map([[RelativePath.make("item.txt"), before]]) })
-          }).pipe(Effect.provide(snapshotLayer(data, project)))
-          expect(yield* read(file)).toBe("before\n")
-          expect(yield* Effect.promise(() => fs.readFile(index))).toEqual(original)
-        }),
-      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
-    ),
-  )
+  for (const length of [185, 218])
+    testEffect(Layer.empty).live(
+      `reopens ${length}-character profile snapshots and restores without touching the user's index`,
+      () =>
+        Effect.acquireUseRelease(
+          Effect.promise(() => tmpdir()),
+          (tmp) =>
+            Effect.gen(function* () {
+              const root = path.join(tmp.path, "x".repeat(Math.max(1, 180 - tmp.path.length - 1)))
+              const project = path.join(root, "目录")
+              const data = path.join(root, "d".repeat(Math.max(1, length - root.length - 1)))
+              const file = path.join(project, "item.txt")
+              const index = path.join(project, ".git", "index")
+              const original = yield* Effect.promise(async () => {
+                await fs.mkdir(project, { recursive: true })
+                await fs.writeFile(file, "committed\n")
+                await $`git init`.cwd(project).quiet()
+                await $`git add .`.cwd(project).quiet()
+                await $`git -c commit.gpgsign=false -c user.name=Test -c user.email=test@zaovra.test commit -m initial`
+                  .cwd(project)
+                  .quiet()
+                await fs.writeFile(file, "before\n")
+                return fs.readFile(index)
+              })
+              expect(path.join(data, "snapshot", "x".repeat(40), "x".repeat(40)).length).toBeGreaterThan(260)
+              const before = yield* Effect.gen(function* () {
+                const snapshot = yield* Snapshot.Service
+                return yield* snapshot.capture()
+              }).pipe(Effect.provide(snapshotLayer(data, project)))
+              expect(before).toBeDefined()
+              if (!before) throw new Error("Cannot create long profile snapshot")
+              yield* Effect.promise(() => fs.writeFile(file, "after\n"))
+              yield* Effect.gen(function* () {
+                const snapshot = yield* Snapshot.Service
+                const after = yield* snapshot.capture()
+                if (!after) throw new Error("Cannot reopen long profile snapshot")
+                expect(yield* snapshot.files({ from: before, to: after })).toEqual([RelativePath.make("item.txt")])
+                yield* snapshot.restore({ files: new Map([[RelativePath.make("item.txt"), before]]) })
+              }).pipe(Effect.provide(snapshotLayer(data, project)))
+              expect(yield* read(file)).toBe("before\n")
+              expect(yield* Effect.promise(() => fs.readFile(index))).toEqual(original)
+            }),
+          (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+        ),
+    )
 
   testEffect(Layer.empty).live("reports unavailable snapshots beyond Windows character limits", () =>
     Effect.acquireUseRelease(
@@ -320,7 +323,7 @@ describe("Snapshot", () => {
         Effect.gen(function* () {
           const shared = path.join(tmp.path, "x".repeat(Math.max(1, 180 - tmp.path.length - 1)))
           const project = path.join(shared, "project")
-          const data = path.join(shared, "x".repeat(40))
+          const data = path.join(shared, "x".repeat(60))
           yield* Effect.promise(async () => {
             await fs.mkdir(project, { recursive: true })
             await fs.writeFile(path.join(project, "tracked.txt"), "one\n")
@@ -341,7 +344,7 @@ describe("Snapshot", () => {
               Logger.layer([Logger.make((entry) => logs.push({ level: entry.logLevel, message: entry.message }))]),
             ),
           )
-          const gitDirectory = path.join(data, "snapshot", "w-" + "x".repeat(32))
+          const gitDirectory = path.join(data, "s", "x".repeat(26))
           expect(gitDirectory.length).toBeGreaterThan(260)
           expect(path.relative(project, gitDirectory).length).toBeLessThan(120)
           if (process.platform !== "win32") {

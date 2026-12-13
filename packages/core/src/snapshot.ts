@@ -112,14 +112,20 @@ const layer = Layer.effect(
     const original = path.join(root, location.project.id, Hash.fast(worktree))
     const gitDirectory = yield* Effect.gen(function* () {
       if (process.platform !== "win32" || !source) return AbsolutePath.make(original)
-      const short = path.join(root, "w-" + Hash.sha256(JSON.stringify([location.project.id, worktree])).slice(0, 32))
+      const key = Hash.sha256(JSON.stringify([location.project.id, worktree]))
+      const short = path.join(root, "w-" + key.slice(0, 32))
       if (original.length < 248 && !(yield* fs.existsSafe(short))) return AbsolutePath.make(original)
-      if (
-        (yield* fs.existsSafe(path.join(original, "index"))) ||
-        (yield* fs.existsSafe(path.join(original, "objects", "info", "alternates")))
-      )
-        return AbsolutePath.make(original)
-      return AbsolutePath.make(short)
+      const initialized = Effect.fnUntraced(function* (directory: string) {
+        return (
+          (yield* fs.existsSafe(path.join(directory, "index"))) ||
+          (yield* fs.existsSafe(path.join(directory, "objects", "info", "alternates")))
+        )
+      })
+      if (yield* initialized(original)) return AbsolutePath.make(original)
+      if (short.length < 248 || (yield* initialized(short))) return AbsolutePath.make(short)
+      // Deep profiles may leave only 29 characters before Git must create
+      // config.lock. Keep a stable, case-insensitive 104-bit key in this profile.
+      return AbsolutePath.make(path.join(global.data, "s", key.slice(0, 26)))
     })
 
     const scope = Effect.fnUntraced(function* () {
