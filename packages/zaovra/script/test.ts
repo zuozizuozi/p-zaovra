@@ -37,7 +37,12 @@ const scrollback = files.filter((file) => file === "test/cli/run/scrollback.surf
 // Keep test domains in separate processes and bound their lifetimes, retaining
 // every discovered file exactly once without sharing domain-global state.
 const batches = Array.from(
-  Map.groupBy(rest, (file) => path.posix.dirname(file).split("/").slice(0, 2).join("/")).values(),
+  Map.groupBy(rest, (file) => {
+    // Loading fixture plugins affects Bun's module registry. Do not share it
+    // with the Effect services used by the CLI subprocess tests.
+    if (file.startsWith("test/cli/tui/plugin-")) return "tui-plugins"
+    return path.posix.dirname(file).split("/").slice(0, 2).join("/")
+  }).values(),
 ).flatMap((files) =>
   Array.from({ length: Math.ceil(files.length / 24) }, (_, index) => files.slice(index * 24, (index + 1) * 24)),
 )

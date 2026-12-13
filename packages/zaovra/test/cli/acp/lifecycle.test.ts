@@ -12,13 +12,30 @@ import { createAcpClient, initialize, newSession, verifierConfig } from "./helpe
 
 describe("zaovra acp lifecycle subprocess", () => {
   cliIt.live(
-    "stdin EOF exits cleanly",
+    "stdin EOF before initialization exits cleanly",
     ({ zaovra }) =>
       Effect.gen(function* () {
         const acp = yield* zaovra.acp()
         acp.close()
 
-        const code = yield* Effect.promise(() => acp.exited).pipe(Effect.timeout(Duration.seconds(5)))
+        // A Windows source process can still be importing modules at EOF.
+        // Allow the same startup window as the ACP initialize request.
+        const code = yield* Effect.promise(() => acp.exited).pipe(
+          Effect.timeout(Duration.seconds(process.platform === "win32" ? 15 : 5)),
+        )
+        expect(code).toBe(0)
+      }),
+    60_000,
+  )
+
+  cliIt.live(
+    "stdin EOF exits cleanly within five seconds after initialization",
+    ({ zaovra }) =>
+      Effect.gen(function* () {
+        const acp = yield* createAcpClient({ zaovra })
+        yield* initialize(acp)
+        acp.handle.close()
+        const code = yield* Effect.promise(() => acp.handle.exited).pipe(Effect.timeout(Duration.seconds(5)))
         expect(code).toBe(0)
       }),
     60_000,

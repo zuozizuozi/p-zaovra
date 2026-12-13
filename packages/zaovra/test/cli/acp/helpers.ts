@@ -13,7 +13,8 @@ import {
 
 export function createAcpClient(input: Pick<CliFixture, "zaovra">, env?: Record<string, string>) {
   return Effect.gen(function* () {
-    return createJsonRpcAcpClient(yield* input.zaovra.acp(env ? { env } : undefined))
+    const handle = yield* input.zaovra.acp(env ? { env } : undefined)
+    return { ...createJsonRpcAcpClient(handle), handle }
   })
 }
 
