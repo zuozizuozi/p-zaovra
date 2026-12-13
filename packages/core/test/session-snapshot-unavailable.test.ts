@@ -3,7 +3,7 @@ import path from "node:path"
 import { $ } from "bun"
 import { tmpdir } from "./fixture/tmpdir"
 
-test("real Session snapshots expose Windows layout B unavailability without failing a file write", async () => {
+test("real Session retains snapshots for normal and long Windows profiles while writing files", async () => {
   await using tmp = await tmpdir()
   for (const layout of ["normal", "long"] as const) {
     const root =
@@ -90,7 +90,7 @@ test("real Session snapshots expose Windows layout B unavailability without fail
     ).toBe("after\n")
     const result = await Bun.file(path.join(project, "snapshot.json")).json()
     const step = result.messages.find((item: { type: string }) => item.type === "assistant")
-    expect(Boolean(step.snapshot?.start)).toBe(layout === "normal" || process.platform !== "win32")
+    expect(step.snapshot?.start).toBeTruthy()
     if (process.env.Y_SNAPSHOT_EVIDENCE)
       await Bun.write(path.join(process.env.Y_SNAPSHOT_EVIDENCE, `snapshot-${layout}.json`), JSON.stringify(result))
   }

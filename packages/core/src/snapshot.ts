@@ -105,7 +105,22 @@ const layer = Layer.effect(
     const worktree = source
       ? AbsolutePath.make(yield* fs.realPath(source.worktree).pipe(Effect.orDie))
       : location.project.directory
-    const gitDirectory = AbsolutePath.make(path.join(global.data, "snapshot", location.project.id, Hash.fast(worktree)))
+    // Git for Windows reads config and index.lock before core.longpaths can
+    // help. Keep existing snapshots in place, including a store with a lost
+    // index. A failed init can leave a directory and HEAD but no objects.
+    const root = path.join(global.data, "snapshot")
+    const original = path.join(root, location.project.id, Hash.fast(worktree))
+    const gitDirectory = yield* Effect.gen(function* () {
+      if (process.platform !== "win32" || !source) return AbsolutePath.make(original)
+      const short = path.join(root, "w-" + Hash.sha256(JSON.stringify([location.project.id, worktree])).slice(0, 32))
+      if (original.length < 248 && !(yield* fs.existsSafe(short))) return AbsolutePath.make(original)
+      if (
+        (yield* fs.existsSafe(path.join(original, "index"))) ||
+        (yield* fs.existsSafe(path.join(original, "objects", "info", "alternates")))
+      )
+        return AbsolutePath.make(original)
+      return AbsolutePath.make(short)
+    })
 
     const scope = Effect.fnUntraced(function* () {
       const directory = yield* fs
