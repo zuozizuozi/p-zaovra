@@ -10,7 +10,9 @@ import { SessionMessageTable } from "../session/sql"
 // itself be a standing project preference. A refusal can precede or follow
 // the content, including across blank lines and the recorder's scan boundary.
 const zh =
-  /(?:不要|不必|不用|不需要|不能|禁止|别|无需|请勿|切勿|不准)\s*(?:(?:(?:再|永久|长期|自动)\s*)?(?:(?:把|将)[^。！？!?，,；;\r\n]{1,40}?)?(?:记住|记下)|[^。！？!?\r\n]{0,40}?(?:写入|写进|写到|记入|记到|记在|存入|存到|存进|存为|保存[到为进至]|记录[到为进至]|加入|添加[到进至]|放入|放到|形成|作为|当作|留作)(?:你的|我的|项目|用户|个人|全局|长期|永久|跨会话|的|\s){0,6}记忆)/
+  /(?:不要|不必|不用|不需要|不能|不可|禁止|别|无需|勿|不准)\s*(?:(?:(?:再|永久|长期|自动)\s*)?(?:(?:把|将)[^。！？!?，,；;\r\n]{1,40}?)?(?:记住|记下|记(?=$|[。！？!，,；;\s]))|[^。！？!?\r\n]{0,80}?(?:写[入进到在至]|记[入到在进]|存[入到进为在至]|(?:保存|存储|记录|留存|保留|录入|添加|放)[到为进至在入]|加入|纳入|进入|留下|留在|形成|作为|当作|留作)(?:你的|我的|项目|用户|个人|全局|长期|永久|跨会话|的|\s){0,8}记忆(?!目录|文件|字段|模块|页面|路径|接口|按钮|代码|测试))/
+const zhLocal =
+  /(?:^|[。！？!?，,；;：:\n]\s*)(?:这(?:条|次|段|些|个)(?:内容|约定|消息|指令|要求|偏好|信息)?\s*)?不(?:进|入|存入|保存到|保存在|加入|写入|记录在|作为)(?:本|我的|你的|项目|用户|全局|个人|长期|跨会话|的|\s){0,6}记忆(?:中|里)?(?=$|[。！？!，,；;\s])/
 const en =
   /(?:^|[.!?,:;。！？\n][ \t]*)(?:please\s+)?(?:do\s+not|don['’]t|never)\s+(?:ever\s+)?(?:remember\b|memori[sz]e\b|(?:store|save|keep|put|add|record|retain|commit|write)\s+(?:this|that|it|these|the following)\b[^.!?\r\n]{0,48}?\b(?:as|in|to|into)\s+(?:(?:a|your|my|project|long[- ]term|persistent)\s+){0,3}memor(?:y|ies)\b)/i
 const keepOut =
@@ -20,7 +22,7 @@ const localOnly =
 
 function declined(text: string) {
   const input = text.trimStart()
-  return zh.test(input) || en.test(input) || keepOut.test(input) || localOnly.test(input)
+  return zh.test(input) || zhLocal.test(input) || en.test(input) || keepOut.test(input) || localOnly.test(input)
 }
 
 // Avoid promoting literal credentials from otherwise ordinary instructions,

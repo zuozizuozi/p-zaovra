@@ -10,6 +10,7 @@ import tidyHistory from "@zaovra-ai/core/database/migration/20261212205300_memor
 import automaticRecords from "@zaovra-ai/core/database/migration/20261212223800_memory-automatic-records"
 import quotedInstructions from "@zaovra-ai/core/database/migration/20261213040000_memory-quoted-instructions"
 import declinedPrompts from "@zaovra-ai/core/database/migration/20261213073600_memory-declined-prompts"
+import declinedStorage from "@zaovra-ai/core/database/migration/20261213090700_memory-retention-storage"
 import { MemoryRetention } from "@zaovra-ai/core/memory/retention"
 import { Hash } from "../src/util/hash"
 import { Effect } from "effect"
@@ -46,6 +47,21 @@ describe("agent memory migration", () => {
         ["z", quoted, "这段话不要存到记忆里。" + quoted, ""],
       ],
       retired: ["a", "b", "c", "z"],
+    },
+    {
+      name: "withdraws unattended storage refusals without rewriting user-edited or unrelated notes",
+      migration: declinedStorage,
+      source: quoted + "请勿把这个约定保存在记忆中。",
+      verification: MemoryRetention.declinedSource,
+      cases: [
+        ["b", quoted, "这条别记。\n" + quoted, ""],
+        ["c", reason, reason + "\n\n不要把这些记录在跨会话记忆里。", "reason"],
+        ["d", quoted, quoted + "以后不要把日志保存在记忆目录中。", ""],
+        ["r", quoted, "不要保存在记忆中。没有这条偏好。", ""],
+        ["s", quoted, quoted + "这条不进长期记忆。", ""],
+        ["t", quoted, quoted + "请勿把这个约定保存在记忆中。", "superseded"],
+      ],
+      retired: ["a", "b", "c", "s", "t"],
     },
   ])
     test(name, async () => {
@@ -84,6 +100,9 @@ describe("agent memory migration", () => {
             (${id},${options === "user-scope" ? "user" : id},${key},'preference',${text},${options === "user" ? "user" : "program"},
             ${options === "unverified" ? "unverified" : "verified"},${options === "reviewed" ? "checked by user" : "the user's own words"},
             ${id},10,${options === "revision" ? 1 : 0},${options === "repeat" ? 2 : 1},1,1,1,${options === "deleted" ? 2 : null})`)
+            if (options === "superseded")
+              yield* db.run(sql`UPDATE memory_note SET status='stale',file_revision=1,
+                verification='superseded by a later explicit user setting' WHERE id=${id}`)
           }
           const original = () =>
             db.all(sql`SELECT id,scope,key,text,session_id,seq,origin,hits,time_deleted FROM memory_note ORDER BY id`)
@@ -95,7 +114,7 @@ describe("agent memory migration", () => {
             yield* db.all(
               sql`SELECT id,file_revision AS rev,verification FROM memory_note WHERE status='stale' ORDER BY id`,
             ),
-          ).toEqual(retired.map((id) => ({ id, rev: 1, verification })))
+          ).toEqual(retired.map((id) => ({ id, rev: id === "t" ? 2 : 1, verification })))
           expect(yield* db.get(sql`SELECT count(*) AS n FROM migration WHERE id=${migration.id}`)).toEqual({
             n: 1,
           })
