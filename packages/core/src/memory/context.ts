@@ -108,7 +108,15 @@ export function render(
   const user = selected.some((line) => line.startsWith("- [user] "))
   const project = selected.some((line) => line.startsWith("- [project] "))
   const detail = user === project ? both : user ? missingProject : missingUser
-  return [open, rules + " " + detail, ...selected, ...suffix].join("\n")
+  const body = [open, rules + " " + detail, ...selected]
+  // Show an empty layer alongside the entries when possible. Do not evict a
+  // real note, or imply that the store itself is empty outside this index.
+  if (user !== project && body.length + suffix.length < limits.maxLines) {
+    const marker = `- [${user ? "project" : "user"}] (no entries in this index)`
+    const marked = [...body, marker, ...suffix].join("\n")
+    if (Buffer.byteLength(marked) <= limits.maxBytes) return marked
+  }
+  return [...body, ...suffix].join("\n")
 }
 
 function bounded(input: ReadonlyArray<string>, count = maxLines, bytes = maxBytes) {
