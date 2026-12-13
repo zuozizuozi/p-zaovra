@@ -4,6 +4,8 @@ import { prepareReleaseNotes } from "./release-notes"
 
 if (/-beta\.[1-9]\d*$/.test(Script.version)) await prepareReleaseNotes(Script.version)
 
+// Resolve computed preview versions once for both the embedded server and Electron.
+process.env.ZAOVRA_VERSION = Script.version
 await import("./prebuild")
 
 const pkg = await Bun.file("./package.json").json()

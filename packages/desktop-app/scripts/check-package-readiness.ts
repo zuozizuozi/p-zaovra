@@ -43,10 +43,28 @@ if (!serverChunk || !(await Bun.file(path.join(root, "out/main", serverChunk)).e
 // A bundled migration importing its own entry point leaves top-level await
 // unsettled even though all files exist. Load the exact chunk in a fresh Node
 // process without starting a listener or opening an installed desktop profile.
+const { version } = await Bun.file(path.join(root, "package.json")).json()
+if (!version || (process.env.ZAOVRA_VERSION && process.env.ZAOVRA_VERSION !== version)) {
+  throw new Error(`Desktop version ${version} does not match the requested build ${process.env.ZAOVRA_VERSION}`)
+}
+// Rollup may wrap the server namespace in a minified export. Check the public
+// health response so a stale bundle cannot report a different release version.
+const probe = `
+  import assert from "node:assert/strict"
+  const build = await import(process.argv[1])
+  const servers = [build, ...Object.values(build)].filter((mod) => typeof mod?.Server?.Default === "function")
+  assert.equal(servers.length, 1, "Expected one embedded Zaovra server")
+  const response = await servers[0].Server.Default().app.request("/global/health")
+  assert.equal(response.status, 200)
+  const state = await response.json()
+  assert.equal(state.healthy, true)
+  assert.equal(state.version, process.argv[2], "Embedded server version differs from Electron")
+  process.exit(0)
+`
 const home = mkdtempSync(path.join(os.tmpdir(), "zaovra-sidecar-"))
 try {
   const entry = pathToFileURL(path.join(root, "out/main", serverChunk)).href
-  execFileSync("node", ["--input-type=module", "--eval", "await import(process.argv[1])", entry], {
+  execFileSync("node", ["--input-type=module", "--eval", probe, entry, version], {
     cwd: home,
     env: {
       PATH: process.env.PATH,
@@ -59,6 +77,7 @@ try {
       XDG_STATE_HOME: home,
       XDG_CONFIG_HOME: home,
       XDG_CACHE_HOME: home,
+      ZAOVRA_DB: ":memory:",
       ZAOVRA_DISABLE_MODELS_FETCH: "true",
       ZAOVRA_DISABLE_AUTOUPDATE: "true",
     },
@@ -69,4 +88,4 @@ try {
   rmSync(home, { recursive: true, force: true })
 }
 
-console.log(`Desktop package inputs ready (${required.length} files checked, server chunk loaded)`)
+console.log(`Desktop package inputs ready (${required.length} files checked, embedded server healthy at ${version})`)
