@@ -2,7 +2,7 @@ export * as MemoryAutomaticStore from "./automatic-store"
 
 import { createHash } from "node:crypto"
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm"
-import { Cause, Clock, Context, Effect, Layer, Schema } from "effect"
+import { Cause, Clock, Context, Effect, Layer } from "effect"
 import { isSqlError, type SqlError } from "effect/unstable/sql/SqlError"
 import { EffectDrizzleQueryError } from "drizzle-orm/effect-core/errors"
 import type { Memory } from "@zaovra-ai/schema/memory"
@@ -10,8 +10,8 @@ import { Database } from "../database/database"
 import { makeGlobalNode } from "../effect/app-node"
 import type { ModelV2 } from "../model"
 import { ProjectV2 } from "../project"
-import { SessionMessage } from "../session/message"
 import { SessionMessageTable, SessionTable } from "../session/sql"
+import { completedAssistant } from "./completed-assistant"
 import { MemoryAutomaticRunTable, MemoryAutomaticSourceTable, MemoryAutomaticTable } from "./automatic.sql"
 import { MemoryTidyRunTable } from "./tidy.sql"
 import { MemoryTidyStore } from "./tidy-store"
@@ -218,6 +218,7 @@ const layer = Layer.effect(
                 .select({
                   sessionID: SessionTable.id,
                   id: SessionMessageTable.id,
+                  type: SessionMessageTable.type,
                   seq: SessionMessageTable.seq,
                   inputSeq: inputSequence,
                   data: SessionMessageTable.data,
@@ -243,6 +244,11 @@ const layer = Layer.effect(
                     // New consent is not a request to backfill historical conversations.
                     // Check the user turn too: a later maintenance step is not new work.
                     sql`json_extract(${SessionMessageTable.data}, '$.time.completed') > ${preference.time_confirmed}`,
+                    // Apply the completion rule before LIMIT so interrupted
+                    // conversations cannot crowd out later eligible work.
+                    sql`json_extract(${SessionMessageTable.data}, '$.finish') = 'stop'`,
+                    sql`json_extract(${SessionMessageTable.data}, '$.error') IS NULL`,
+                    sql`json_extract(${SessionMessageTable.data}, '$.termination') IS NULL`,
                     sql`exists (
                       select 1 from session_message prompt
                       where prompt.session_id = ${SessionTable.id}
@@ -256,14 +262,7 @@ const layer = Layer.effect(
                 .orderBy(asc(SessionTable.time_updated), asc(SessionTable.id))
                 .limit(20)
                 .all()
-              const sources = candidates.filter((candidate) => {
-                const assistant = Schema.decodeUnknownOption(SessionMessage.Assistant)({
-                  ...candidate.data,
-                  id: candidate.id,
-                  type: "assistant",
-                })
-                return assistant._tag === "Some" && assistant.value.time.completed !== undefined
-              })
+              const sources = candidates.filter(completedAssistant)
               if (sources.length === 0 || !(yield* idle)) return undefined
               const requestID = `auto:${createHash("sha256")
                 .update(

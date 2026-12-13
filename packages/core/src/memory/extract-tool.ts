@@ -17,6 +17,7 @@ import { Tool } from "../tool/tool"
 import { ToolRegistry } from "../tool/registry"
 import { Tools } from "../tool/tools"
 import { Hash } from "../util/hash"
+import { completedAssistant } from "./completed-assistant"
 import { MemoryStore } from "./store"
 import { MemoryRetention } from "./retention"
 import { MemoryTidyStore } from "./tidy-store"
@@ -88,16 +89,7 @@ const layer = Layer.effectDiscard(
         .orderBy(desc(SessionMessageTable.seq))
         .get()
         .pipe(Effect.orDie)
-      // Only a completed assistant tail is eligible. User-only or unfinished
-      // projections, child and tidy conversations are not post-session sources.
-      if (!last || last.type !== "assistant") return undefined
-      const assistant = Schema.decodeUnknownOption(SessionMessage.Assistant)({
-        ...last.data,
-        id: last.id,
-        type: last.type,
-      })
-      if (assistant._tag === "None" || !assistant.value.time.completed) return undefined
-      return session
+      return last && completedAssistant(last) ? session : undefined
     })
     yield* tools
       .register({

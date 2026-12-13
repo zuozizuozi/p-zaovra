@@ -82,7 +82,11 @@ const host = Effect.gen(function* () {
       })
       return id
     })
-  const turn = (sessionID: SessionSchema.ID, user = true) =>
+  const turn = (
+    sessionID: SessionSchema.ID,
+    user = true,
+    result: Pick<typeof SessionEvent.Step.Ended.data.Type, "finish" | "termination" | "error"> = { finish: "stop" },
+  ) =>
     Effect.gen(function* () {
       yield* TestClock.adjust("1 millis")
       const timestamp = yield* DateTime.now
@@ -106,7 +110,7 @@ const host = Effect.gen(function* () {
         sessionID,
         timestamp,
         assistantMessageID,
-        finish: "stop",
+        ...result,
         cost: 0,
         tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
       })
@@ -283,6 +287,46 @@ it.effect("completed new user work triggers once; titles, assistant maintenance 
     yield* h.database.db.delete(SessionTable).where(eq(SessionTable.id, source)).run().pipe(Effect.orDie)
     expect(yield* h.claim()).toBeUndefined()
     expect(yield* h.database.db.select().from(MemoryAutomaticSourceTable).all().pipe(Effect.orDie)).toHaveLength(1)
+  }),
+)
+
+it.effect("settling an unfinished step never triggers automatic work or consumes the next completed turn", () =>
+  Effect.gen(function* () {
+    const h = yield* host
+    yield* h.confirm(confirmation)
+    const source = yield* h.create()
+    for (const finish of ["interrupted", "stopped", "tool-calls", "length", "error"]) {
+      yield* h.turn(source, true, { finish })
+      expect(yield* h.claim()).toBeUndefined()
+    }
+    yield* h.turn(source, true, { finish: "stop", error: { type: "unknown", message: "Failed" } })
+    expect(yield* h.claim()).toBeUndefined()
+    yield* h.turn(source, true, {
+      finish: "stop",
+      termination: { category: "interrupted", source: "user", message: "Stopped" },
+    })
+    expect(yield* h.claim()).toBeUndefined()
+    const marks = h.database.db.select().from(MemoryAutomaticSourceTable).all().pipe(Effect.orDie)
+    expect(yield* marks).toHaveLength(0)
+    yield* h.turn(source)
+    const run = (yield* h.claim())!
+    expect(run.state).toBe("active")
+    expect((yield* marks).map((row) => row.session_id)).toEqual([source])
+    yield* h.tidy.finish(run.id, "completed")
+    expect(yield* h.claim()).toBeUndefined()
+  }),
+)
+
+it.effect("a full page of interrupted sessions cannot hide a later completed session", () =>
+  Effect.gen(function* () {
+    const h = yield* host
+    yield* h.confirm(confirmation)
+    for (let i = 0; i < 20; i++) yield* h.turn(yield* h.create(), true, { finish: "interrupted" })
+    const completed = yield* h.create()
+    yield* h.turn(completed)
+    expect((yield* h.claim())?.state).toBe("active")
+    const marks = yield* h.database.db.select().from(MemoryAutomaticSourceTable).all().pipe(Effect.orDie)
+    expect(marks.map((mark) => mark.session_id)).toEqual([completed])
   }),
 )
 

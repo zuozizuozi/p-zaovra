@@ -65,6 +65,7 @@ const setup = Effect.gen(function* () {
     sessionID: SessionV2.ID,
     text = "We use the isolated fixture because production data must remain untouched.",
     prompt = "Explain the local testing decision.",
+    finish = "stop",
   ) =>
     Effect.gen(function* () {
       const timestamp = yield* DateTime.now
@@ -89,7 +90,7 @@ const setup = Effect.gen(function* () {
         sessionID,
         assistantMessageID,
         timestamp,
-        finish: "stop",
+        finish,
         cost: 0,
         tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
       })
@@ -414,6 +415,37 @@ test("source selection excludes other directories, children, tidy, active, incom
           (item) => item.id,
         ),
       ).toEqual([original.id])
+    }),
+  ))
+
+test("interruption blocks discovery, reads and previously issued save sources until a normal completion", () =>
+  withExtraction((h) =>
+    Effect.gen(function* () {
+      const original = yield* h.create()
+      yield* h.turn(original.id)
+      const run = yield* h.grant()
+      const passage = (yield* h.read(run.session_id, original.id)).find((item) => item.role === "assistant")!
+      const list = () =>
+        h
+          .call(run.session_id, { action: "list" })
+          .pipe(Effect.map((result) => (result.output!.structured as Output).sessions!.map((item) => item.id)))
+      const save = {
+        action: "save",
+        source: passage.source,
+        quote: passage.text,
+        kind: "decision",
+        text: "Use isolated fixtures for tests.",
+      }
+      for (const finish of ["interrupted", "stopped", "tool-calls", "length", "error"]) {
+        yield* h.turn(original.id, "Pending", "Wait for review", finish)
+        expect(yield* list()).toEqual([])
+        expect((yield* h.call(run.session_id, { action: "read", sessionID: original.id })).result.type).toBe("error")
+        expect((yield* h.call(run.session_id, save)).result.type).toBe("error")
+      }
+      expect(yield* h.store.list(h.project)).toEqual([])
+      yield* h.turn(original.id, "Review complete")
+      expect(yield* list()).toEqual([original.id])
+      expect(yield* h.read(run.session_id, original.id)).toContainEqual(passage)
     }),
   ))
 
