@@ -1842,7 +1842,7 @@ export default function Page() {
 
   // Persistence preserves a draft, never permission to submit it on the next launch.
   // Each press of Send authorizes just one admission in this window.
-  const freshFollowups = new Set<string>()
+  const [delivery, setDelivery] = createStore<Record<string, "new" | "sending" | undefined>>({})
 
   createEffect(() => {
     const id = params.id
@@ -1989,7 +1989,7 @@ export default function Page() {
   const queueFollowup = (draft: FollowupDraft) => {
     const id = Identifier.ascending("message")
     const prepared = prepareFollowupDraft({ draft, sync: sync() })
-    freshFollowups.add(id)
+    setDelivery(id, "new")
     batch(() => {
       setFollowup("items", draft.sessionID, (items) => [...(items ?? []), { id, ...prepared }])
       setFollowup("paused", draft.sessionID, undefined)
@@ -1999,9 +1999,7 @@ export default function Page() {
   const followupDock = createMemo(() => {
     const local = queuedFollowups().filter((item) => !item.admitted)
     const first = local[0]
-    if (!first || freshFollowups.has(first.id)) return []
-    if (followupMutation.isPending && followupMutation.variables?.id === first.id && !followupMutation.variables.manual)
-      return []
+    if (!first || delivery[first.id]) return []
     return local.map((item) => ({ id: item.id, text: followupText(item), steer: !!item.cancelID }))
   })
 
@@ -2010,15 +2008,19 @@ export default function Page() {
     const item = queuedFollowups().find((entry) => !entry.admitted)
     if (!item || item.id !== id) return Promise.resolve()
     if (followupBusy(sessionID)) return Promise.resolve()
-    if (!opts?.manual && !freshFollowups.delete(id)) return Promise.resolve()
-    return followupMutation.mutateAsync({ sessionID, id, manual: opts?.manual })
+    if (opts?.manual) return followupMutation.mutateAsync({ sessionID, id, manual: true })
+    if (delivery[id] !== "new") return Promise.resolve()
+    setDelivery(id, "sending")
+    return followupMutation.mutateAsync({ sessionID, id }).finally(() => setDelivery(id, undefined))
   }
 
   const pauseFollowups = () => {
     const id = params.id
     if (!id) return
-    for (const item of followup.items[id] ?? []) freshFollowups.delete(item.id)
     setFollowup("paused", id, true)
+    for (const item of followup.items[id] ?? []) {
+      if (delivery[item.id] === "new") setDelivery(item.id, undefined)
+    }
   }
 
   const removeFollowup = async (id: string) => {
@@ -2034,6 +2036,8 @@ export default function Page() {
     const currentSync = sync()
     setUi("followupRemoving", { sessionID, id })
     const cancelled = await (async () => {
+      // Nothing reached the server for a draft still waiting behind a failed admission.
+      if (delivery[id] === "new") return true
       await cancelFollowupDraft({
         client,
         serverSync: target,
@@ -2050,7 +2054,7 @@ export default function Page() {
     })
     batch(() => {
       if (cancelled) {
-        freshFollowups.delete(id)
+        setDelivery(id, undefined)
         target.session.set("pending_input", sessionID, (items = []) => items.filter((input) => input.id !== id))
         setFollowup("items", sessionID, (items) => (items ?? []).filter((entry) => entry.id !== id))
         setFollowup("failed", sessionID, (value) => (value === id ? undefined : value))
