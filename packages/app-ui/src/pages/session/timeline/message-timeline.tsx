@@ -57,7 +57,7 @@ import { DialogFooter, DialogHeader, DialogTitleGroup, DialogV2 } from "@zaovra-
 import { InlineInput } from "@zaovra-ai/ui/inline-input"
 import { ButtonV2 } from "@zaovra-ai/ui/v2/button-v2"
 import { SessionRetry } from "@zaovra-ai/session-ui/session-retry"
-import { pendingTurnLabel } from "@zaovra-ai/session-ui/turn-ownership"
+import { pendingTurnLabel, turnDuration } from "@zaovra-ai/session-ui/turn-ownership"
 import { isScrollKeyTarget, scrollKey, scrollKeyOwner, ScrollView } from "@zaovra-ai/ui/scroll-view"
 import { StickyAccordionHeader } from "@zaovra-ai/ui/sticky-accordion-header"
 import { TextField } from "@zaovra-ai/ui/text-field"
@@ -1202,22 +1202,8 @@ export function MessageTimeline(props: {
   const waitingToJoin = (userMessageID: string) =>
     pendingTurnLabel(pendingDelivery(userMessageID), activeMessageID(), userMessageID)
 
-  const turnDurationMs = (userMessageID: string) => {
-    const message = messageByID().get(userMessageID)
-    if (!message || message.role !== "user") return
-    const end = (assistantMessagesByParent().get(userMessageID) ?? emptyAssistantMessages).reduce<number | undefined>(
-      (max, item) => {
-        const completed = item.time.completed
-        if (typeof completed !== "number") return max
-        if (max === undefined) return completed
-        return Math.max(max, completed)
-      },
-      undefined,
-    )
-    if (typeof end !== "number") return
-    if (end < message.time.created) return
-    return end - message.time.created
-  }
+  const turnDurationMs = (userMessageID: string) =>
+    turnDuration(assistantMessagesByTurn().get(displayTurn(userMessageID)) ?? emptyAssistantMessages)
 
   const assistantCopyPartID = (userMessageID: string) => {
     if (workingTurn(userMessageID)) return null
@@ -1533,11 +1519,8 @@ export function MessageTimeline(props: {
         const headingRow = row as Accessor<TimelineRowByTag<"AssistantHeading">>
         const folded = () => turns[headingRow().userMessageID] ?? true
         const elapsed = createMemo(() => {
-          const start = messageByID().get(headingRow().userMessageID)?.time.created
-          const ends = (assistantMessagesByTurn().get(headingRow().userMessageID) ?? emptyAssistantMessages).flatMap(
-            (message) => (message.time.completed === undefined ? [] : [message.time.completed]),
-          )
-          return start && ends.length ? Math.max(0, Math.round((Math.max(...ends) - start) / 1000)) : undefined
+          const duration = turnDurationMs(headingRow().userMessageID)
+          return duration === undefined ? undefined : Math.round(duration / 1000)
         })
         const parts = createMemo(() =>
           (assistantMessagesByTurn().get(displayTurn(headingRow().userMessageID)) ?? emptyAssistantMessages).flatMap(

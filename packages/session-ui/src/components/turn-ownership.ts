@@ -1,4 +1,17 @@
-import type { Message, Part, SessionStatus } from "@zaovra-ai/sdk/v2"
+import type { AssistantMessage, Message, Part, SessionStatus } from "@zaovra-ai/sdk/v2"
+
+// The user message can predate promotion by hours. Measure the displayed
+// work from the first assistant step through the last, including tool gaps.
+export function turnDuration(messages: readonly Pick<AssistantMessage, "time">[]) {
+  let start = Infinity
+  let end = -Infinity
+  for (const { time } of messages) {
+    if (time.completed === undefined || time.completed < time.created) continue
+    start = Math.min(start, time.created)
+    end = Math.max(end, time.completed)
+  }
+  if (Number.isFinite(end - start)) return end - start
+}
 
 // A queued prompt keeps its admission time when promoted, even after a
 // later steer. Imported rows can have negative sequences. Pending bubbles

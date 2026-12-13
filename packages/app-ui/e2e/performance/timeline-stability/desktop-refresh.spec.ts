@@ -98,6 +98,27 @@ test("completion arriving after idle settles without a success mascot", async ({
   await expect(success).toHaveCount(0)
 })
 
+test("completed work excludes queued time and includes all steps of the displayed turn", async ({ page }) => {
+  await setupTimeline(page, {
+    messages: [
+      userMessage(undefined, { created: 1700000000000 - 8 * 60 * 60 * 1000 }),
+      assistantMessage([shell("prt_read", "completed", "checked", "npm test")], { created: 1700000000000 }),
+      userMessage([{ type: "text", id: "prt_follow", text: "Finish the check", synthetic: true }], {
+        id: "msg_1002_follow",
+        created: 1700000001000,
+      }),
+      assistantMessage([textPart("prt_complete", "Verification complete")], {
+        id: "msg_1003_result",
+        parentID: "msg_1002_follow",
+        created: 1700000004000,
+      }),
+    ],
+  })
+  await expect(page.getByText("Verification complete", { exact: true })).toBeVisible()
+  await expect(page.locator('[data-component="turn-process-summary"]')).toContainText("Took 5s")
+  await expect(page.locator('[data-slot="text-part-meta"]').last()).toContainText("· 5s")
+})
+
 test("synthetic continuations share one disclosure and preserve final text", async ({ page }) => {
   await setupTimeline(page, {
     settings: { newLayoutDesigns: true },

@@ -14,6 +14,7 @@ import { createEffect, createMemo, createSignal, For, on, ParentProps, Show } fr
 import { createStore } from "solid-js/store"
 import { Dynamic } from "solid-js/web"
 import { AssistantParts, Message, MessageDivider, PART_MAPPING, type UserActions } from "./message-part"
+import { turnDuration } from "./turn-ownership"
 import { Card } from "@zaovra-ai/ui/card"
 import { Accordion } from "@zaovra-ai/ui/accordion"
 import { StickyAccordionHeader } from "@zaovra-ai/ui/sticky-accordion-header"
@@ -336,21 +337,7 @@ export function SessionTurn(
     if (working()) return null
     return showAssistantCopyPartID() ?? null
   })
-  const turnDurationMs = createMemo(() => {
-    const start = message()?.time.created
-    if (typeof start !== "number") return undefined
-
-    const end = assistantMessages().reduce<number | undefined>((max, item) => {
-      const completed = item.time.completed
-      if (typeof completed !== "number") return max
-      if (max === undefined) return completed
-      return Math.max(max, completed)
-    }, undefined)
-
-    if (typeof end !== "number") return undefined
-    if (end < start) return undefined
-    return end - start
-  })
+  const turnDurationMs = createMemo(() => turnDuration(assistantMessages()))
   const assistantDerived = createMemo(() => {
     let visible = 0
     let reason: string | undefined

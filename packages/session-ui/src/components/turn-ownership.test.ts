@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import type { AssistantMessage, Message, Part, UserMessage } from "@zaovra-ai/sdk/v2"
-import { activeTurnMessage, displayTurnOwners } from "./turn-ownership"
+import { activeTurnMessage, displayTurnOwners, turnDuration } from "./turn-ownership"
 
 const user = (id: string, created: number): UserMessage => ({
   id,
@@ -28,6 +28,22 @@ const answer = (id: string, parentID: string, created: number) =>
     role: "assistant",
     time: { created, completed: created + 1 },
   }) as AssistantMessage
+
+test("execution time spans the first assistant step to the final result, including tools between steps", () => {
+  const start = 8 * 60 * 60 * 1000
+  const first = answer("step", "queued", start)
+  const last = answer("report", "synthetic", start + 4900)
+  expect(turnDuration([last, first])).toBe(4901)
+  expect(turnDuration([first, last])).toBe(4901)
+})
+
+test("incomplete and invalid assistant timings cannot fabricate a duration", () => {
+  const pending = { time: { created: 1 } }
+  const reversed = { time: { created: 6, completed: 5 } }
+  expect(turnDuration([])).toBeUndefined()
+  expect(turnDuration([pending, reversed])).toBeUndefined()
+  expect(turnDuration([pending, reversed, { time: { created: 20, completed: 20 } }])).toBe(0)
+})
 
 test("the sanitized two-round shell fixture uses creation order, never shell ID order", () => {
   const messages = [
