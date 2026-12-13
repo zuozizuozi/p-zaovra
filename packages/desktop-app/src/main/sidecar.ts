@@ -1,5 +1,6 @@
 import * as http from "node:http"
 import * as tls from "node:tls"
+import type { Listener } from "virtual:zaovra-server"
 import { sidecarFailure, type SidecarMessage, type SidecarStage } from "./sidecar-start"
 
 type NodeHttpWithEnvProxy = typeof http & {
@@ -27,11 +28,6 @@ type ParentPort = {
   on(event: "message", listener: (event: { data: unknown }) => void): void
 }
 
-type Listener = {
-  port: number
-  stop(close?: boolean): void | Promise<void>
-}
-
 const parentPort = getParentPort()
 let listener: Listener | undefined
 
@@ -48,6 +44,7 @@ parentPort.on("message", (event) => {
 async function start(command: StartCommand) {
   let stage: SidecarStage = "prepare"
   try {
+    // The server reads credentials from its environment when the module loads.
     prepareSidecarEnv(command.password, command.userDataPath)
     ensureLoopbackNoProxy()
     useSystemCertificates()
@@ -60,8 +57,6 @@ async function start(command: StartCommand) {
       port: command.port,
       ephemeralPort: true,
       hostname: command.hostname,
-      username: "zaovra",
-      password: command.password,
       cors: ["oc://renderer"],
     })
     parentPort.postMessage({ type: "ready", port: listener.port })

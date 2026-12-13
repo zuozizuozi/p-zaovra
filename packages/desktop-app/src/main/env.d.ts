@@ -7,13 +7,8 @@ interface ImportMeta {
 }
 
 declare module "virtual:zaovra-server" {
-  export namespace Server {
-    export const listen: typeof import("../../../zaovra/dist/types/src/node").Server.listen
-    export type Listener = import("../../../zaovra/dist/types/src/node").Server.Listener
+  export type Listener = import("../../../zaovra/src/server/listener").Listener
+  export const Server: {
+    listen(options: import("../../../zaovra/src/server/listener").BindOptions): Promise<Listener>
   }
-  export namespace Config {
-    export const get: typeof import("../../../zaovra/dist/types/src/node").Config.get
-    export type Info = import("../../../zaovra/dist/types/src/node").Config.Info
-  }
-  export const bootstrap: typeof import("../../../zaovra/dist/types/src/node").bootstrap
 }
