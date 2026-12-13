@@ -19,8 +19,9 @@ test("routes prompt shortcuts to the current page through repeated draft transit
   const sessionLink = page.locator(`a[href$="/session/${sessionID}"]`).last()
   for (let index = 0; index < 3; index++) {
     await page.getByRole("button", { name: "New session", exact: true }).click()
-    await expect(page.getByRole("heading", { name: "Start a new task", exact: true })).toBeVisible()
-    await page.getByRole("heading", { name: "Start a new task", exact: true }).click()
+    const draft = page.locator('[data-slot="new-session-task"]')
+    await expect(draft).toBeVisible()
+    await draft.click({ position: { x: 1, y: 1 } })
     await page.keyboard.press("Control+l")
     await expect(page.getByRole("textbox", { name: "Prompt", exact: true })).toBeFocused()
     await page.keyboard.press("Control+k")
@@ -31,7 +32,7 @@ test("routes prompt shortcuts to the current page through repeated draft transit
     // DialogProvider retains its shortcut lock for a 100ms close transition.
     await page.waitForTimeout(120)
     await sessionLink.click()
-    await expect(page.getByRole("heading", { name: "Start a new task", exact: true })).toHaveCount(0)
+    await expect(draft).toHaveCount(0)
     await expect(page.getByText("Done", { exact: true })).toBeVisible()
     await page.getByText("Done", { exact: true }).click()
     await page.keyboard.press("Control+k")

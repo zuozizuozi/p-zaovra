@@ -374,7 +374,14 @@ function adaptSessionMessage(
         sessionID: session.id,
         messageID: item.id,
         type: "text",
-        text: item.type === "shell" ? `$ ${item.command}\n\n${item.output}` : item.text,
+        // Keep the synthetic parent and its verdict, but never render the host's
+        // private instructions as job output. Older receipts lacked a host field.
+        text:
+          item.type === "shell"
+            ? `$ ${item.command}\n\n${item.output}`
+            : !item.completion && (item.host !== undefined || item.text.startsWith("Delivery contract review: "))
+              ? ""
+              : item.text,
         synthetic: true,
         metadata: {
           // The user message this record was produced for, as the kernel recorded it.

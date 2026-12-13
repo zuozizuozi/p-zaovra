@@ -495,18 +495,29 @@ test("an earlier failed check stays with its answer after a queued task complete
     messages: [
       userMessage(),
       { ...first, info: { ...first.info, finish: "stop" } },
-      userMessage(
-        [
-          userText("Private delivery receipt", {
-            id: "prt_receipt",
-            synthetic: true,
-            metadata: { zaovraTurn: userID, zaovraFailedCheck: true },
-          }),
-        ],
-        { id: "msg_1002_notice", created: 1700000003000 },
-      ),
       userMessage([userText("Next request", { id: "prt_next" })], { id: "msg_1003_next", created: 1700000004000 }),
       { ...next, info: { ...next.info, finish: "stop" } },
+    ],
+    notices: [
+      {
+        id: "msg_1002_notice",
+        type: "synthetic",
+        time: { created: 1700000003000 },
+        sessionID,
+        turn: userID,
+        text: "Private delivery receipt",
+        host: {
+          version: 1,
+          kind: "delivery",
+          receipt: {
+            request: userID,
+            started: 1700000000000,
+            tokens: 512,
+            decision: "unverified",
+            missing: ["failed: test (call)"],
+          },
+        },
+      },
     ],
   })
   const failure = page.locator('[data-component="recorded-check-failure"]')

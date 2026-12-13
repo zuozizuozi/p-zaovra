@@ -15,6 +15,37 @@ const session: SessionV2Info = {
   location: { directory: "/repo" },
 }
 
+test("the timeline keeps host bookkeeping out of process details without dropping its place in the turn", () => {
+  const item = {
+    type: "synthetic",
+    sessionID: session.id,
+    time: { created: 2 },
+    turn: "request",
+    text: "Delivery contract review: private clause",
+  } as const
+  const messages = adaptSessionMessages(session, [
+    { ...item, type: "user", id: "request", time: { created: 1 } },
+    { ...item, id: "legacy" },
+    { ...item, id: "checkpoint", host: { version: 1, kind: "budget-checkpoint" }, text: "internal marker" },
+    { ...item, id: "future", host: { version: 2, kind: "delivery" }, text: "unknown host payload" },
+    { ...item, id: "job", text: "ordinary background result" },
+  ])
+  const output = Object.fromEntries(
+    messages.map((entry) => {
+      const part = entry.parts[0]
+      return [entry.message.id, part.type === "text" && part.text]
+    }),
+  )
+  expect(output).toEqual({
+    request: item.text,
+    legacy: "",
+    checkpoint: "",
+    future: "",
+    job: "ordinary background result",
+  })
+  expect(messages.slice(1).every((entry) => entry.message.turn === "request")).toBe(true)
+})
+
 test("only a terminal host check failure belongs to the historical answer", () => {
   const receipt = {
     request: "original",
@@ -38,6 +69,7 @@ test("only a terminal host check failure belongs to the historical answer", () =
       },
     ])[0].parts[0]
     if (item.type !== "text") throw new Error("expected the projected notice")
+    expect(item.text).toBe("")
     return item.metadata
   }
   expect(project(host, "continuation")).toEqual({ zaovraTurn: "continuation", zaovraFailedCheck: true })

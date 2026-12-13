@@ -8,6 +8,7 @@ import type {
   Message,
   Part,
   Session,
+  SessionMessageSynthetic,
   SessionStatus,
   ToolPart,
   ToolState,
@@ -92,6 +93,7 @@ export async function setupTimeline(
   page: Page,
   input: {
     messages?: TimelineMessage[]
+    notices?: SessionMessageSynthetic[]
     settings?: Record<string, boolean>
     sessions?: Session[]
     cpuRate?: number
@@ -129,7 +131,11 @@ export async function setupTimeline(
     sessionStatus,
     activeSessions,
     pageMessages: () => ({
-      items: messages,
+      items: input.notices
+        ? [...messages, ...input.notices].sort(
+            (a, b) => ("info" in a ? a.info : a).time.created - ("info" in b ? b.info : b).time.created,
+          )
+        : messages,
     }),
   })
   await page.addInitScript((settings) => {
