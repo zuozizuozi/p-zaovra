@@ -953,7 +953,7 @@ const layer = Layer.effect(
           cost: 0,
           tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
         })
-        return { needsContinuation: false, step: currentStep }
+        return { needsContinuation: false, step: currentStep, pauseDrain: true }
       }
       const recovery = SessionOutcome.shellRecovery(durableHistory)
       const failures = recovery.failures

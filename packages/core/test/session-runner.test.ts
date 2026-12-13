@@ -2726,6 +2726,62 @@ describe("S2 fixed recovery matrix", () => {
       }),
     )
 
+  it.effect("a blocked tool recovery cannot start queued work in this drain or a later wake", () =>
+    Effect.gen(function* () {
+      yield* setup
+      verificationEnabled = false
+      deliveryEnabled = false
+      const session = yield* SessionV2.Service
+      const runner = yield* SessionRunner.Service
+      const events = yield* EventV2.Service
+      const { db } = yield* Database.Service
+      const original = yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Post once" }), resume: false })
+      yield* SessionInput.promoteSteers(db, events, sessionID, Number.MAX_SAFE_INTEGER)
+      const enqueue = (text: string) =>
+        session.prompt({ sessionID, prompt: Prompt.make({ text }), delivery: "queue", resume: false })
+      const first = yield* enqueue("Check the next order")
+      yield* SessionProgress.record(events, sessionID, "cache", {
+        phase: "attempt",
+        requestID: "before-exit",
+        attempt: { id: "lost-call", phase: "start" },
+      })
+      yield* SessionProgress.record(events, sessionID, "operation", {
+        operationID: "write",
+        status: "dispatched",
+        effects: "uncertain",
+        sourceMessageID: original.id,
+        localKey: "post",
+      })
+      const prior = yield* session.outcome(sessionID)
+      expect(prior.state).toBe("interrupted")
+      responses = [repairStop("review"), repairStop("first"), repairStop("second")]
+      yield* session.recover({ sessionID, messageID: prior.messageID!, action: "continue" })
+      yield* session.wait(sessionID)
+      expect(requests).toHaveLength(0)
+      expect((yield* session.outcome(sessionID)).state).toBe("stopped")
+      expect((yield* session.pendingInputs(sessionID)).map((item) => item.id)).toEqual([first.id])
+
+      const second = yield* enqueue("Check the last order")
+      yield* runner.run({ sessionID, force: false })
+      yield* runner.run({ sessionID, force: true })
+      yield* runner.run({ sessionID, force: false })
+      expect(requests).toHaveLength(0)
+      expect((yield* session.pendingInputs(sessionID)).map((item) => item.id)).toEqual([first.id, second.id])
+      expect((yield* SessionUsageQuery.read(sessionID)).total).toMatchObject({ calls: 1, unreported: 1 })
+
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Read status only" }), resume: false })
+      yield* runner.run({ sessionID, force: false })
+      expect(requests).toHaveLength(3)
+      expect(userTexts(requests[0]!)).toContain("Read status only")
+      expect(userTexts(requests[0]!)).not.toContain("Check the next order")
+      expect(userTexts(requests[1]!)).toContain("Check the next order")
+      expect(userTexts(requests[1]!)).not.toContain("Check the last order")
+      expect(userTexts(requests[2]!)).toContain("Check the last order")
+      expect(yield* session.pendingInputs(sessionID)).toEqual([])
+      expect((yield* SessionUsageQuery.read(sessionID)).total).toMatchObject({ calls: 4, unreported: 1 })
+    }),
+  )
+
   it.effect("explicit recovery after a lost response cannot reissue a successful local mutation", () =>
     Effect.gen(function* () {
       yield* setup

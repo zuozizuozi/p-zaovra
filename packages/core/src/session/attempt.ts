@@ -200,7 +200,7 @@ export const interrupted = Effect.fn("SessionAttempt.interrupted")(function* (
 
 // A wake can outlive the drain that received it. Old inputs and job
 // completions cannot authorize another request after a lost response or
-// a paused automatic summary or delivery repair.
+// a paused summary, delivery repair or recovery with uncertain tool effects.
 export const resumeBarrier = Effect.fn("SessionAttempt.resumeBarrier")(function* (
   db: Database.Interface["db"],
   session: string,
@@ -211,6 +211,9 @@ export const resumeBarrier = Effect.fn("SessionAttempt.resumeBarrier")(function*
       seq: EventTable.seq,
       type: EventTable.type,
       outcome: sql<string | null>`json_extract(${EventTable.data}, '$.error.metadata.requestOutcome')`,
+      // Recognize existing recovery stops without matching their localized message.
+      blocked: sql<number | null>`json_extract(${EventTable.data}, '$.requestPerformed') = 0
+        and json_extract(${EventTable.data}, '$.termination.category') = 'provider_output'`,
       phase: sql<string | null>`json_extract(${EventTable.data}, '$.termination.phase')`,
       messageID: sql<string | null>`json_extract(${EventTable.data}, '$.messageID')`,
     })
@@ -234,7 +237,7 @@ export const resumeBarrier = Effect.fn("SessionAttempt.resumeBarrier")(function*
     .get()
     .pipe(Effect.orDie)
   if (last?.type === failed && last.outcome === "unknown") return { seq: last.seq, steerOnly: false }
-  if (last?.type === ended && (last.phase === "compaction" || last.phase === "delivery"))
+  if (last?.type === ended && (last.blocked || last.phase === "compaction" || last.phase === "delivery"))
     return { seq: last.seq, steerOnly: true }
   // A clock can expire between provider turns, without a new Step.Ended.
   // The runner checks that the host receipt belongs to the active request.
