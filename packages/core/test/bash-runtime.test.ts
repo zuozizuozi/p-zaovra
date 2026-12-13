@@ -548,61 +548,75 @@ it.effect("S1 completion admission failure retains a safe diagnostic and permits
   }),
 )
 
-it.live(
-  "S1 hard deadline kills the same process after soft yield and preserves timeout evidence",
-  () =>
-    withRuntime((directory, sessions, registry, jobs) =>
-      Effect.gen(function* () {
-        const session = yield* sessions.create({ location: { directory: AbsolutePath.make(directory) } })
-        const script = path.join(directory, "hard.cjs")
-        const marker = path.join(directory, "late.txt")
-        yield* Effect.promise(() =>
-          Bun.write(
-            script,
-            "require('fs').writeFileSync('pid.txt', String(process.pid)); setTimeout(() => require('fs').writeFileSync('late.txt','escaped'), 2500)",
-          ),
-        )
-        const result = yield* settleToolApproved(registry, {
-          sessionID: session.id,
-          ...toolIdentity,
-          call: {
-            type: "tool-call",
-            id: "hard",
-            name: "bash",
-            input: {
-              command: `${process.platform === "win32" ? "& " : ""}"${process.execPath}" "${script}"`,
-              timeout: 200,
-              hard_timeout_ms: 1500,
-              verification: "test",
-              verification_targets: [script],
-              verification_requirements: ["does not finish beyond hard deadline"],
+for (const delayed of [false, true])
+  it.live(
+    delayed
+      ? "S1 hard deadline stops a command before its delayed work even without a ready signal"
+      : "S1 hard deadline kills the same process after soft yield and preserves timeout evidence",
+    () =>
+      withRuntime((directory, sessions, registry, jobs) =>
+        Effect.gen(function* () {
+          const session = yield* sessions.create({ location: { directory: AbsolutePath.make(directory) } })
+          const script = path.join(directory, "hard.cjs")
+          // PowerShell startup can itself consume the 1.5s deadline on a busy Windows runner.
+          // Exercise both branches while requiring a real child PID in the live-process case.
+          const deadline = process.platform === "win32" && !delayed ? 4_000 : 1_500
+          const marker = path.join(directory, "late.txt")
+          const pid = path.join(directory, "pid.txt")
+          yield* Effect.promise(() =>
+            Bun.write(
+              script,
+              `const fs = require("fs")
+             const ready = () => fs.writeFileSync("pid.txt", String(process.pid))
+             ${delayed ? "setTimeout(ready, 2200)" : "ready()"}
+             setTimeout(() => fs.writeFileSync("late.txt", "escaped"), ${deadline + 1_000})`,
+            ),
+          )
+          const result = yield* settleToolApproved(registry, {
+            sessionID: session.id,
+            ...toolIdentity,
+            call: {
+              type: "tool-call",
+              id: "hard",
+              name: "bash",
+              input: {
+                command: `${process.platform === "win32" ? "& " : ""}"${process.execPath}" "${script}"`,
+                timeout: 200,
+                hard_timeout_ms: deadline,
+                verification: "test",
+                verification_targets: [script],
+                verification_requirements: ["does not finish beyond hard deadline"],
+              },
             },
-          },
-        })
-        const id = (result.output?.structured as { job_id: string }).job_id
-        expect(id).toBeString()
-        const done = yield* jobs.wait({ id, timeout: 5000 })
-        expect(done.info).toMatchObject({ id, status: "error" })
-        const observed = yield* settleToolApproved(registry, {
-          sessionID: session.id,
-          ...toolIdentity,
-          call: { type: "tool-call", id: "hard-get", name: "bash_job", input: { job_id: id, action: "get" } },
-        })
-        expect(observed.output?.structured).toMatchObject({
-          verification: {
-            execution: "timeout",
-            exit: -1,
-            executionContext: { timeout: { observed: { value: "1500" } } },
-          },
-        })
-        const pid = Number(yield* Effect.promise(() => Bun.file(path.join(directory, "pid.txt")).text()))
-        yield* Effect.sleep("1500 millis")
-        expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false)
-        expect(() => process.kill(pid, 0)).toThrow()
-      }),
-    ),
-  15000,
-)
+          })
+          const id = (result.output?.structured as { job_id: string }).job_id
+          expect(id).toBeString()
+          const done = yield* jobs.wait({ id, timeout: deadline + 5_000 })
+          expect(done.info).toMatchObject({ id, status: "error" })
+          const observed = yield* settleToolApproved(registry, {
+            sessionID: session.id,
+            ...toolIdentity,
+            call: { type: "tool-call", id: "hard-get", name: "bash_job", input: { job_id: id, action: "get" } },
+          })
+          expect(observed.output?.structured).toMatchObject({
+            verification: {
+              execution: "timeout",
+              exit: -1,
+              executionContext: { timeout: { observed: { value: String(deadline) } } },
+            },
+          })
+          if (!delayed) {
+            const child = Number(yield* Effect.promise(() => Bun.file(pid).text()))
+            expect(child).toBeGreaterThan(0)
+            expect(() => process.kill(child, 0)).toThrow()
+          }
+          yield* Effect.sleep("1500 millis")
+          if (delayed) expect(yield* Effect.promise(() => Bun.file(pid).exists())).toBe(false)
+          expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false)
+        }),
+      ),
+    20000,
+  )
 const withRuntime = <A, E, R>(
   body: (
     directory: string,
