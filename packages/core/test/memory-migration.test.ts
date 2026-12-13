@@ -11,6 +11,7 @@ import automaticRecords from "@zaovra-ai/core/database/migration/20261212223800_
 import quotedInstructions from "@zaovra-ai/core/database/migration/20261213040000_memory-quoted-instructions"
 import declinedPrompts from "@zaovra-ai/core/database/migration/20261213073600_memory-declined-prompts"
 import declinedStorage from "@zaovra-ai/core/database/migration/20261213090700_memory-retention-storage"
+import assignmentReasons from "@zaovra-ai/core/database/migration/20261213091000_memory-assignment-reasons"
 import { MemoryRetention } from "@zaovra-ai/core/memory/retention"
 import { Hash } from "../src/util/hash"
 import { Effect } from "effect"
@@ -121,6 +122,63 @@ describe("agent memory migration", () => {
         }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:", disableWAL: true })), Effect.scoped),
       )
     })
+
+  test("orders old automatic settings with proven reasons while preserving ties and unrelated notes", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const db = yield* EffectDrizzleSqlite.makeWithDefaults()
+        yield* DatabaseMigration.applyOnly(db, [memoryMigration, fileMigration])
+        for (const [id, scope, time, suffix, flag] of [
+          ["a", "A", 10, "", ""],
+          ["b", "A", 20, "原因是有新要求。", ""],
+          ["c", "A", 20, "原因是有新要求。", ""],
+          ["d", "A", 30, "原因是有新要求。", "user"],
+          ["e", "A", 40, "原因是有新要求。", "reviewed"],
+          ["f", "A", 50, "原因是有新要求。", "deleted"],
+          ["g", "A", 60, "原因是有新要求。", "whole"],
+          ["h", "A", 70, "原因是有新要求。", "withdrawn"],
+          ["i", "A", 80, "原因是需要额外检查；如果未通过，则延期。", ""],
+          ["j", "user", 10, "", ""],
+          ["k", "user", 20, "原因是有新要求。", ""],
+          ["l", "B", 15, "", ""],
+          ["m", "C", 15, "", ""],
+          ["n", "C", 10, "原因是有新要求。", ""],
+          ["o", "D", 12, " This is because exports changed.", "english"],
+          ["p", "D", 14, "", "english"],
+        ] as const) {
+          const rule =
+            flag === "english"
+              ? "From now on, set the report code to " + id + "."
+              : "以后本项目的报表标记固定为 " + id + "。"
+          const text = rule + suffix
+          const key = "said:" + Hash.fast((flag === "whole" ? text : rule).toLowerCase())
+          yield* db.run(sql`INSERT INTO memory_note
+            (id,scope,key,kind,text,origin,status,verification,time_observed,time_created,time_updated,time_deleted)
+            VALUES (${id},${scope},${key},'preference',${text},${flag === "user" ? "user" : "program"},
+             ${flag === "withdrawn" ? "stale" : "verified"},
+             ${flag === "reviewed" ? "checked" : "the user's own words"},${time},1,1,${flag === "deleted" ? 61 : null})`)
+        }
+        const history = () =>
+          db.all(sql`SELECT id,scope,key,text,origin,hits,time_observed,time_deleted FROM memory_note ORDER BY id`)
+        const before = yield* history()
+        yield* DatabaseMigration.applyOnly(db, [assignmentReasons])
+        yield* DatabaseMigration.applyOnly(db, [assignmentReasons])
+        expect(yield* history()).toEqual(before)
+        expect(
+          yield* db.all(
+            sql`SELECT id,status,file_revision AS rev,verification FROM memory_note WHERE file_revision>0 ORDER BY id`,
+          ),
+        ).toEqual(
+          ["a", "n", "o"].map((id) => ({
+            id,
+            status: "stale",
+            rev: 1,
+            verification: "superseded by a later explicit user setting",
+          })),
+        )
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:", disableWAL: true })), Effect.scoped),
+    )
+  })
 
   test("upgrades existing data once and preserves notes on a second startup", async () => {
     await Effect.runPromise(
