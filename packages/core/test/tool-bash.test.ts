@@ -8,6 +8,10 @@ import { SessionOutcome } from "@zaovra-ai/schema/session-outcome"
 import { derive } from "@zaovra-ai/core/session/outcome"
 import { toLLMMessages } from "@zaovra-ai/core/session/runner/to-llm-message"
 import { SessionMessage } from "@zaovra-ai/core/session/message"
+import { Database } from "@zaovra-ai/core/database/database"
+import { Project } from "@zaovra-ai/core/project"
+import { ProjectTable } from "@zaovra-ai/core/project/sql"
+import { SessionMessageTable, SessionTable } from "@zaovra-ai/core/session/sql"
 import { ModelV2 } from "@zaovra-ai/core/model"
 import { ProviderV2 } from "@zaovra-ai/core/provider"
 import { Model } from "@zaovra-ai/llm"
@@ -131,7 +135,13 @@ const withTool = <A, E, R>(
   }).pipe(
     Effect.provide(
       AppNodeBuilder.build(
-        LayerNode.group([ToolRegistry.node, ToolRegistry.toolsNode, LocationMutation.node, BashTool.node]),
+        LayerNode.group([
+          ToolRegistry.node,
+          ToolRegistry.toolsNode,
+          LocationMutation.node,
+          BashTool.node,
+          Database.node,
+        ]),
         [
           [Location.node, activeLocation],
           [PermissionV2.node, permission],
@@ -727,6 +737,93 @@ describe("BashTool", () => {
             }),
           )
         }),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    ),
+  )
+
+  it.live("discovered assertions under tests do not hide task edits for a direct rerun", () =>
+    Effect.acquireUseRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) =>
+        withTool(tmp.path, (registry) =>
+          Effect.gen(function* () {
+            reset()
+            const source = path.join(tmp.path, "source.cjs")
+            const script = path.join(tmp.path, "tests", "package.test.cjs")
+            yield* Effect.promise(() => Bun.write(source, "module.exports = 7"))
+            yield* Effect.promise(() => Bun.write(script, "require('node:assert').equal(require('../source.cjs'),7)"))
+            const { db } = yield* Database.Service
+            const session = SessionV2.ID.make("ses_nested_" + Date.now())
+            yield* db
+              .insert(ProjectTable)
+              .values({ id: Project.ID.global, worktree: AbsolutePath.make(tmp.path), sandboxes: [] })
+              .onConflictDoNothing()
+              .run()
+              .pipe(Effect.orDie)
+            yield* db
+              .insert(SessionTable)
+              .values({
+                id: session,
+                project_id: Project.ID.global,
+                slug: session,
+                directory: tmp.path,
+                title: "nested",
+                version: "test",
+                agent: "build",
+              })
+              .run()
+              .pipe(Effect.orDie)
+            const time = { created: DateTime.makeUnsafe(1), completed: DateTime.makeUnsafe(2) }
+            const message = SessionMessage.Assistant.make({
+              id: SessionMessage.ID.make("msg_" + session),
+              type: "assistant",
+              agent: "build",
+              model: { id: ModelV2.ID.make("offline"), providerID: ProviderV2.ID.make("offline") },
+              time,
+              finish: "stop",
+              content: [
+                {
+                  type: "tool",
+                  id: "edit",
+                  name: "edit",
+                  time,
+                  state: {
+                    status: "completed",
+                    input: { path: "source.cjs" },
+                    content: [],
+                    structured: { files: [{ file: "source.cjs", status: "modified" }] },
+                  },
+                },
+              ],
+            })
+            yield* db
+              .insert(SessionMessageTable)
+              .values({
+                id: message.id,
+                type: "assistant",
+                data: Schema.encodeSync(SessionMessage.Message)(message),
+                seq: 1,
+                session_id: session,
+              })
+              .run()
+              .pipe(Effect.orDie)
+            for (const assertions of [undefined, ["tests/package.test.cjs"]]) {
+              const response = yield* settleTool(registry, {
+                ...call({ command: "node --test tests/package.test.cjs", verification_assertions: assertions }),
+                sessionID: session,
+              })
+              const check = Schema.decodeUnknownSync(Schema.Struct({ verification: SessionOutcome.Check }))(
+                response.output?.structured,
+              ).verification
+              expect(check.assertions?.map((file) => file.path)).toEqual([realpathSync(script)])
+              expect(check.targets?.map((file) => file.path).sort()).toEqual(
+                [realpathSync(source), realpathSync(script)].sort(),
+              )
+              expect(check.targets?.every((file) => file.digest.length === 64)).toBe(true)
+              expect(check.requirements).toBeUndefined()
+            }
+          }),
+        ),
       (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
     ),
   )

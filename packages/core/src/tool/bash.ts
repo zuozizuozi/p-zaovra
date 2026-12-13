@@ -525,9 +525,12 @@ const layer = Layer.effectDiscard(
               const started = yield* Deferred.make<void, ToolFailure>()
               const run = Effect.gen(function* () {
                 const before = verification ? yield* snapshots.capture() : undefined
-                const inferred = test && !declared.length
+                // A discovered fixture or a named assertion does not declare
+                // the implementation under test. Only explicit targets do.
+                const inferred = !!test && !input.verification_targets?.length
                 const files = new Set(declared)
                 if (test) files.add(test)
+                const fixed = files.size
                 // Without a repository snapshot, include current task edits as
                 // freshness guards. They never grant requirement coverage.
                 let complete = true
@@ -542,7 +545,7 @@ const layer = Layer.effectDiscard(
                   }
                   for (const file of edits) {
                     if (files.has(file)) continue
-                    if (files.size >= DeliveryAudit.budget.files) {
+                    if (files.size - (declared.length ? fixed : 0) >= DeliveryAudit.budget.files) {
                       complete = false
                       break
                     }
@@ -555,8 +558,18 @@ const layer = Layer.effectDiscard(
                   }
                 }
                 const paths = [...files]
-                const budget = inferred ? DeliveryAudit.budget : undefined
-                const filesBefore = yield* fingerprint(fs, paths, budget)
+                // Preserve the existing assertion scope. A large tests folder
+                // cannot consume the separate budget for inferred edits.
+                const inspect = () => {
+                  if (!inferred) return fingerprint(fs, paths)
+                  if (!declared.length) return fingerprint(fs, paths, DeliveryAudit.budget)
+                  return Effect.gen(function* () {
+                    const assertions = yield* fingerprint(fs, paths.slice(0, fixed))
+                    const edits = yield* fingerprint(fs, paths.slice(fixed), DeliveryAudit.budget)
+                    return [...assertions, ...edits]
+                  })
+                }
+                const filesBefore = yield* inspect()
                 const assertions = filesBefore.filter(
                   (file) =>
                     assertionPath(file.path, location.directory) ||
@@ -566,7 +579,7 @@ const layer = Layer.effectDiscard(
                 // worktree snapshot or discard an observed nonzero exit.
                 const valid = complete && filesBefore.every((file) => !!file.digest)
                 const targets = inferred && (before || !valid) ? [] : paths
-                const targetsValid = !!inferred || valid
+                const targetsValid = inferred || valid
                 if (inferred && !valid)
                   warnings.push(
                     "Could not bind all task edits. Rerun with explicit verification_targets for freshness checks.",
@@ -743,7 +756,7 @@ const layer = Layer.effectDiscard(
                     `This environment is missing ${missing ?? "a command required by this invocation"} (exit 127). Install it if appropriate, or use another available tool. Check the actual shell and PATH; do not repeat the same command unchanged.`,
                   )
                 }
-                const filesAfter = yield* fingerprint(fs, paths, budget)
+                const filesAfter = yield* inspect()
                 if (verification && capture)
                   yield* capture.append(
                     new TextEncoder().encode(
