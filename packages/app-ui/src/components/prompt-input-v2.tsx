@@ -108,7 +108,7 @@ export function PromptInputV2Composer(props: PromptInputV2ComposerProps) {
         </div>
       </Show>
       <PromptInputV2
-        disabled={tabs.composerPending()}
+        disabled={tabs.composerPending() || sdk().serverExited}
         attachLabel={language.t("prompt.addFiles")}
         suggestionLabels={{
           empty: language.t("prompt.popover.emptyResults"),
@@ -134,7 +134,7 @@ export function PromptInputV2Composer(props: PromptInputV2ComposerProps) {
               mode={permission.mode(sdk().directory, params.id)}
               onChange={(mode) => permission.setMode(sdk().directory, mode)}
             />
-            <FollowupChip working={!!params.id && sync().data.session_working(params.id)} />
+            <FollowupChip working={!sdk().serverExited && !!params.id && sync().data.session_working(params.id)} />
             <div data-slot="prompt-model-control" class="min-w-0 max-w-full flex-1 basis-24">
               <PromptInputV2ModelControl
                 loading={props.controller.model.loading}
@@ -259,7 +259,7 @@ export function usePromptInputV2Controller(props: PromptInputV2ControllerProps):
     }, [])
   })
   const info = createMemo(() => (props.controls.session.id ? sync().session.get(props.controls.session.id) : undefined))
-  const working = createMemo(() => sync().data.session_working(props.controls.session.id ?? ""))
+  const working = createMemo(() => !sdk().serverExited && sync().data.session_working(props.controls.session.id ?? ""))
   const attachments = createMemo(() =>
     prompt.current().filter((part): part is ImageAttachmentPart => part.type === "image"),
   )

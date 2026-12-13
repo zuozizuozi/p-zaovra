@@ -5,6 +5,7 @@ import { Tooltip } from "@zaovra-ai/ui/tooltip"
 
 export function PromptActions(props: {
   working: boolean
+  disabled?: boolean
   blank: boolean
   shell: boolean
   tabIndex?: number
@@ -51,7 +52,7 @@ export function PromptActions(props: {
           <IconButton
             data-action="prompt-submit"
             type="submit"
-            disabled={props.blank}
+            disabled={props.blank || props.disabled}
             tabIndex={props.tabIndex}
             icon={props.shell ? "arrow-undo-down" : "arrow-up"}
             variant="primary"

@@ -145,6 +145,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const platform = usePlatform()
   const tabs = () => props.controls.session.tabs
   const navigation = useTabs()
+  const readOnly = () => navigation.composerPending() || sdk().serverExited
   let editorRef!: HTMLDivElement
   let fileInputRef: HTMLInputElement | undefined
   let scrollRef!: HTMLDivElement
@@ -269,7 +270,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     return paths
   })
   const info = createMemo(() => (props.controls.session.id ? sync().session.get(props.controls.session.id) : undefined))
-  const working = createMemo(() => sync().data.session_working(props.controls.session.id ?? ""))
+  const working = createMemo(() => !sdk().serverExited && sync().data.session_working(props.controls.session.id ?? ""))
   const imageAttachments = createMemo(() =>
     prompt.current().filter((part): part is ImageAttachmentPart => part.type === "image"),
   )
@@ -1515,8 +1516,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               aria-multiline="true"
               aria-label={placeholder()}
               aria-busy={navigation.composerPending() || undefined}
-              aria-readonly={navigation.composerPending() || undefined}
-              contenteditable={!navigation.composerPending()}
+              aria-readonly={readOnly() || undefined}
+              contenteditable={!readOnly()}
               autocapitalize={store.mode === "normal" ? "sentences" : "off"}
               autocorrect={store.mode === "normal" ? "on" : "off"}
               spellcheck={store.mode === "normal"}
@@ -1524,10 +1525,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               // @ts-expect-error
               autocomplete="off"
               onInput={() => {
-                if (!navigation.composerPending()) handleInput()
+                if (!readOnly()) handleInput()
               }}
               onPaste={(event) => {
-                if (navigation.composerPending()) return event.preventDefault()
+                if (readOnly()) return event.preventDefault()
                 void handlePaste(event)
               }}
               onCompositionStart={handleCompositionStart}
@@ -1535,7 +1536,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               onFocus={handleFocus}
               onBlur={handleBlur}
               onKeyDown={(event) => {
-                if (!navigation.composerPending()) handleKeyDown(event)
+                if (!readOnly()) handleKeyDown(event)
               }}
               classList={{
                 "select-text": true,
@@ -1582,6 +1583,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             <div class="flex items-center gap-1 pointer-events-auto">
               <PromptActions
                 working={working()}
+                disabled={sdk().serverExited}
                 blank={blank()}
                 shell={store.mode === "shell"}
                 tabIndex={store.mode === "normal" ? undefined : -1}

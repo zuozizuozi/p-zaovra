@@ -2,7 +2,7 @@ export const dict = {
   "desktop.starting": "Starting…",
   "desktop.onboarding.choose": "Your default project could not be created. Choose a folder.",
   "desktop.server.exited":
-    "The local service stopped (code {{code}}). Task status cannot be confirmed. Close and reopen Zaovra to reconnect, then inspect the task before continuing. Commands will not be replayed automatically.",
+    "The local service stopped (code {{code}}). Task status may be out of date. Sending is unavailable. Close and reopen Zaovra, then check the task before continuing. Commands will not run again automatically.",
   "desktop.menu.checkForUpdates": "Check for Updates...",
   "desktop.menu.installCli": "Install CLI...",
   "desktop.menu.reloadWebview": "Reload Webview",

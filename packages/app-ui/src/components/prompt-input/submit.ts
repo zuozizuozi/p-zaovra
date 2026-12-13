@@ -372,7 +372,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
   const abort = async () => {
     const sessionID = params.id
-    if (!sessionID) return Promise.resolve()
+    if (!sessionID || sdk().serverExited) return Promise.resolve()
 
     const key = pendingKey(sessionID)
     const stopping = interruptions.get(key)
@@ -443,7 +443,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
   const handleSubmit = async (event: Event) => {
     event.preventDefault()
-    if (tabs.composerPending()) return
+    if (tabs.composerPending() || sdk().serverExited) return
     const draftID = search.draftId
     const key = params.id
       ? JSON.stringify([sdk().scope, sdk().directory, "session", params.id])
@@ -676,6 +676,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return true
     }
 
+    // Command resolution and session creation can outlive the local service.
+    if (sdk().serverExited) return
     if (!isNewSession && mode === "normal" && input.shouldQueue?.()) {
       input.onQueue?.(draft)
       clearContext(submission.target())

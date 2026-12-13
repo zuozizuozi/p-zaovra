@@ -292,6 +292,9 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
   return {
     server,
     scope,
+    get serverExited() {
+      return platform.localServerExited?.() === true && ServerConnection.builtin(server)
+    },
     transportConnected,
     url: server.http.url,
     client: sdk,
@@ -363,6 +366,9 @@ function createDirSdkContext(directory: string, serverSDK: ServerSDKBase) {
 
   return {
     scope: serverSDK.scope,
+    get serverExited() {
+      return serverSDK.serverExited
+    },
     directory,
     client,
     event: emitter,

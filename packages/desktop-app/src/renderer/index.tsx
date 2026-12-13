@@ -86,7 +86,7 @@ const listenForDeepLinks = () => {
   return window.api.onDeepLink((urls) => emitDeepLinks(urls))
 }
 
-const createPlatform = (windowState: DesktopWindowState): Platform => {
+const createPlatform = (windowState: DesktopWindowState, localServerExited: () => boolean): Platform => {
   const attachmentPaths = new WeakMap<File, string>()
   let attachmentQueue = Promise.resolve()
   const os = (() => {
@@ -144,6 +144,7 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
 
   return {
     platform: "desktop",
+    localServerExited,
     remoteServers: import.meta.env.VITE_ZAOVRA_CHANNEL === "dev",
     os,
     version: pkg.version,
@@ -361,7 +362,8 @@ function LoadingSplash() {
 }
 
 function DesktopRoot(props: { windowState: DesktopWindowState }) {
-  const platform = createPlatform(props.windowState)
+  const [serverExit, setServerExit] = createSignal<number | null>(null)
+  const platform = createPlatform(props.windowState, () => serverExit() !== null)
   const loadLocale = async () => {
     const current = await platform.storage?.("zaovra.global.dat").getItem("language")
     const legacy = current ? undefined : await platform.storage?.().getItem("language.v1")
@@ -378,7 +380,6 @@ function DesktopRoot(props: { windowState: DesktopWindowState }) {
 
   // Credentials are published only after the local server passes its health check.
   const [sidecar] = createResource(() => window.api.awaitInitialization())
-  const [serverExit, setServerExit] = createSignal<number | null>(null)
   onMount(() => {
     const dispose = window.api.onLocalServerExit(setServerExit)
     let active = true
@@ -476,7 +477,7 @@ function DesktopRoot(props: { windowState: DesktopWindowState }) {
               <Show when={serverExit() !== null}>
                 <div
                   role="alert"
-                  class="fixed bottom-3 left-3 right-3 z-50 rounded-lg border border-border-base bg-background-base p-4 text-text-base shadow-lg"
+                  class="fixed top-14 left-3 right-3 z-50 rounded-lg border border-border-base bg-background-base p-4 text-text-base shadow-lg"
                 >
                   <p>{t("desktop.server.exited", { code: serverExit() ?? 0 })}</p>
                 </div>

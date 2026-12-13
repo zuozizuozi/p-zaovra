@@ -33,6 +33,7 @@ let selected = "/repo/worktree-a"
 let variant: string | undefined
 let modelType: "chat" | "asr" = "chat"
 let composerPending = false
+let serverExited = false
 let permissionServer = "server-a"
 let createSessionGate: Promise<void> | undefined
 let sendGate: Promise<void> | undefined
@@ -226,6 +227,9 @@ beforeAll(async () => {
     useSDK: () => {
       const sdk = {
         scope: "local",
+        get serverExited() {
+          return serverExited
+        },
         directory: "/repo/main",
         client: rootClient,
         url: "http://localhost:4096",
@@ -425,6 +429,7 @@ beforeEach(() => {
   variant = undefined
   modelType = "chat"
   composerPending = false
+  serverExited = false
   permissionServer = "server-a"
   createSessionGate = undefined
   sendGate = undefined
@@ -491,11 +496,13 @@ describe("prompt submit worktree selection", () => {
     expect(createdSessions).toHaveLength(0)
   })
   for (const mode of ["normal", "shell"] as const) {
-    const make = () => {
+    const make = (queue?: () => void) => {
       const id = params.id
       return createPromptSubmit({
         prompt,
         info: () => (id ? { id } : undefined),
+        shouldQueue: () => !!queue,
+        onQueue: queue,
         imageAttachments: () => [],
         commentCount: () => 0,
         autoAccept: () => false,
@@ -510,6 +517,21 @@ describe("prompt submit worktree selection", () => {
         setPopover: () => undefined,
       })
     }
+    test(`keeps the ${mode} draft out of the outbox after local service exit`, async () => {
+      params = { id: "working" }
+      let queued = 0
+      const submitting = make()
+      const queuing = make(() => queued++)
+      serverExited = true
+      const event = new Event("submit", { cancelable: true })
+      await queuing.handleSubmit(event)
+      expect(event.defaultPrevented).toBe(true)
+      expect(queued).toBe(0)
+      await submitting.handleSubmit(new Event("submit"))
+      expect([...sentPrompts, ...sentShell]).toEqual([])
+      expect(optimistic).toEqual([])
+      expect(prompt.current()).toEqual(promptValue)
+    })
     test(`does not submit to the previous target during tab navigation in ${mode} mode`, async () => {
       composerPending = true
       params = { id: "previous" }
