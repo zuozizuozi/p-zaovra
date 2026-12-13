@@ -81,7 +81,7 @@ test("offsetToPosition converts Zed offsets to 1-based editor positions", () => 
 test("resolveZedDbPath skips candidates that cannot be stated", async () => {
   await using tmp = await tmpdir()
   const loop = path.join(tmp.path, "loop")
-  await symlink(loop, loop)
+  await symlink(loop, loop, process.platform === "win32" ? "junction" : "dir")
   const home = spyOn(os, "homedir").mockImplementation(() => tmp.path)
   const previous = process.env.ZAOVRA_ZED_DB
   process.env.ZAOVRA_ZED_DB = loop
