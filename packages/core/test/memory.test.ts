@@ -967,6 +967,41 @@ describe("memory recorder", () => {
 })
 
 describe("memory index", () => {
+  test("identifies equal-worded user and project preferences even without memory tools", () => {
+    const note = (scope: Memory.Scope, value: string, observed: number): Memory.Note => ({
+      id: Memory.ID.create(),
+      scope,
+      kind: "preference",
+      text: "默认导出标记设为 " + value + "。",
+      origin: "user",
+      status: "verified",
+      hits: 1,
+      time: { created: 1, updated: observed, observed },
+    })
+    const project = Memory.Scope.make("project-A")
+    const user = note(Memory.Scope.user, "CLOUD-824", 1)
+    const local = note(project, "CLIFF-515", 2)
+    for (const tools of [true, false]) {
+      const limits = { maxLines: 8, maxBytes: 1024 }
+      for (const newer of [user, note(Memory.Scope.user, "CLOUD-824", 3)]) {
+        const index = MemoryContext.index([newer, local], [], limits, tools)
+        const rendered = MemoryContext.render("User and project memory", index, limits, tools)
+        expect(rendered).toContain("- [user] [the user asked] 默认导出标记设为 CLOUD-824。")
+        expect(rendered).toContain("- [project] [the user asked] 默认导出标记设为 CLIFF-515。")
+        expect(rendered.includes("memory_search")).toBe(tools)
+        expect(Buffer.byteLength(rendered)).toBeLessThanOrEqual(limits.maxBytes)
+        expect(rendered.split("\n").length).toBeLessThanOrEqual(limits.maxLines)
+      }
+      const empty = MemoryContext.render("User and project memory", [], limits, tools)
+      expect(empty).toContain("No notes in this index.")
+      expect(empty).toContain("unknown")
+      expect(empty.includes("memory_search")).toBe(tools)
+      const full = MemoryContext.render("User and project memory", ["中".repeat(360)], limits, tools)
+      expect(full).toContain("No notes in this index.")
+      expect(Buffer.byteLength(full)).toBeLessThanOrEqual(limits.maxBytes)
+    }
+  })
+
   test("holds only checked notes, the user's words first, within the size cap", () => {
     const note = (index: number, extra: object) => ({
       id: `mem_${index}` as never,
@@ -990,6 +1025,6 @@ describe("memory index", () => {
     expect(lines.join("\n")).not.toContain("stale")
     expect(lines.length).toBeLessThanOrEqual(MemoryContext.maxLines)
     expect(Buffer.byteLength(lines.join("\n"))).toBeLessThanOrEqual(MemoryContext.maxBytes)
-    expect(MemoryContext.render("Project memory", [])).toContain("No notes yet.")
+    expect(MemoryContext.render("Project memory", [])).toContain("No notes in this index.")
   })
 })

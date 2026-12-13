@@ -350,6 +350,11 @@ it.live("the startup index keeps user words, uses only current pages and caps th
     const h = yield* setup
     const page = yield* h.pages.publish(h.authority, h.input)
     const lines = MemoryContext.index([h.note], [page])
+    const layer = page.scope === Memory.Scope.user ? "user" : "project"
+    expect(lines.join("\n")).toContain(`- [${layer}] [topic]`)
+    const readOnly = MemoryContext.index([h.note], [page], undefined, false).join("\n")
+    expect(readOnly).toContain(`- [${layer}] [topic]`)
+    expect(readOnly).not.toContain("memory_page read")
     expect(lines.join("\n")).toContain(h.note.text)
     expect(lines.join("\n")).toContain(page.summary)
     expect(lines.join("\n")).not.toContain(page.body)

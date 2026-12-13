@@ -149,7 +149,7 @@ test("memory index stays local to an admitted epoch across another session and r
         const compacted = yield* SessionContextEpoch.prepare(database.db, events, registry.load(), saved.id)
         expect(compacted.baseline).not.toContain("original memory text")
         expect(compacted.baseline).not.toContain("new memory text")
-        expect(compacted.baseline).toContain("No notes yet.")
+        expect(compacted.baseline).toContain("No notes in this index.")
         expect(compacted.baselineSeq).toBeGreaterThan(saved.before.baselineSeq)
       }),
     )
