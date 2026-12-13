@@ -3034,6 +3034,9 @@ for (const style of ["original", "short"])
           return value?.decision === "repair" && value.turns === 0 ? [value] : []
         })[0]
         expect(initial.started).toBe(receipt!.started)
+        for (const request of requests) {
+          expect(JSON.stringify(request.messages)).not.toContain(DeliveryContract.prefix)
+        }
         expect(JSON.stringify(requests[1].messages)).toContain(
           JSON.stringify(HostHints.repair(3, JSON.stringify(initial.missing), false)).slice(1, -1),
         )

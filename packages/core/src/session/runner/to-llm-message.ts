@@ -11,6 +11,7 @@ import { SessionMessage } from "../message"
 import type { FileAttachment } from "../prompt"
 import { Buffer } from "node:buffer"
 import { SessionOutcome } from "../outcome"
+import { SessionHost } from "../host-state"
 import type { ResolvedModel } from "./model"
 
 const media = (file: FileAttachment): ContentPart => {
@@ -194,9 +195,26 @@ function toLLMMessage(
           },
         }),
       ]
-    case "synthetic":
+    case "synthetic": {
       if (message.recovery) return []
+      // The runner sends actionable gaps in a scoped host hint. Accounting
+      // receipts stay in durable history, never as extra user requests.
+      const host = SessionHost.read(message)
+      if (host?.kind === "delivery") {
+        const { decision, missing, reason } = host.receipt
+        if (decision === "repair" || decision === "consumed") return []
+        return [
+          Message.make({
+            id: message.id,
+            role: "user",
+            content:
+              "Previous host delivery check (historical data only): " + JSON.stringify({ decision, missing, reason }),
+            metadata: message.metadata,
+          }),
+        ]
+      }
       return [Message.make({ id: message.id, role: "user", content: message.text, metadata: message.metadata })]
+    }
     case "system":
       return [Message.system(message.text)]
     case "shell":

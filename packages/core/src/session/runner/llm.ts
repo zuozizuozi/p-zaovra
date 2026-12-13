@@ -1215,11 +1215,12 @@ const layer = Layer.effect(
           ...(deliveryReview
             ? [
                 Message.system(
-                  HostHints.repair(
-                    DeliveryContract.budget.turns - (deliveryReceipt.turns ?? 0),
-                    JSON.stringify(deliveryReceipt.missing),
-                    deliveryReport,
-                  ),
+                  "For the next assistant reply only. This check supersedes previous repair counts and gaps.\n" +
+                    HostHints.repair(
+                      DeliveryContract.budget.turns - (deliveryReceipt.turns ?? 0),
+                      JSON.stringify(deliveryReceipt.missing),
+                      deliveryReport,
+                    ),
                 ),
               ]
             : []),

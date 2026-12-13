@@ -102,9 +102,15 @@ for (const kernelExperiment of experiments)
         expect(requests).toHaveLength(disabled ? 1 : 4)
         // Initial inspection plus three admission receipts and three settlement receipts.
         expect(repair.length).toBe(disabled ? 0 : 7)
+        for (const request of requests) expect(request).not.toContain("Delivery contract review:")
         expect(requests[0]).not.toContain("One bounded delivery repair cycle;")
         if (!disabled) {
           expect(requests[1]).toContain("One bounded delivery repair cycle; 3 provider turns remain")
+          for (const [index, request] of requests.slice(1).entries()) {
+            const reminder = JSON.parse(request).messages.at(-1).content
+            expect(reminder).toContain(`${3 - index} provider turns remain`)
+            expect(reminder).toContain("result.json")
+          }
           expect(repair.at(-1)!.data).toContain('"decision":"unverified"')
           expect(repair.at(-1)!.data).toContain('"turns":3')
           const receipt = JSON.parse(repair.at(-1)!.data).host.receipt

@@ -1,9 +1,12 @@
 import { expect, test } from "bun:test"
+import { Model } from "@zaovra-ai/llm"
+import { route } from "@zaovra-ai/llm/protocols/openai-chat"
 import path from "node:path"
 import { DateTime, Effect, Exit, ManagedRuntime, Schema } from "effect"
 import { eq, asc } from "drizzle-orm"
 import { SessionHostState } from "@zaovra-ai/schema/session-host-state"
 import { SessionHost } from "../src/session/host-state"
+import { toLLMMessages } from "../src/session/runner/to-llm-message"
 import { DeliveryContract } from "../src/session/delivery-contract"
 import { ClosingReview } from "../src/session/closing-review"
 import { SessionProgress } from "../src/session/progress"
@@ -50,6 +53,37 @@ test("typed receipt is authoritative across mixed history and request boundaries
   ).toBe("unverified")
   expect(SessionHost.invalid({ host: { version: 9, kind: "delivery", receipt } })).toBe(true)
   expect(SessionHost.invalid({})).toBe(false)
+})
+
+test("provider history keeps terminal gaps and withholds typed repair accounting", () => {
+  const model = Model.make({ id: "fake-model", provider: "fake", route })
+  const state = {
+    ...receipt,
+    missing: ["missing result.json"],
+    model: "private-model-fingerprint",
+    spent: 0.015,
+    allowance: 0.03,
+  }
+  const history = (["repair", "consumed", "unverified"] as const).map((decision) =>
+    synthetic("internal diagnostic", { version: 1, kind: "delivery", receipt: { ...state, decision } }),
+  )
+  const messages = toLLMMessages(history, model)
+  expect(messages).toHaveLength(1)
+  expect(messages[0].id).toBe(history[2].id)
+  const wire = JSON.stringify(messages)
+  expect(wire).toContain("unverified")
+  expect(wire).toContain("missing result.json")
+  expect(wire).not.toContain("private-model-fingerprint")
+  expect(wire).not.toContain("internal diagnostic")
+  expect(DeliveryContract.receipt(history, state.request)).toMatchObject({ ...state, decision: "unverified" })
+
+  // Legacy or unrecognized history must not be suppressed by matching display text.
+  const text = DeliveryContract.prefix + "legacy observation"
+  const legacy = synthetic(text)
+  const unknown = synthetic(text, { version: 9, kind: "delivery", receipt })
+  for (const item of [legacy, unknown]) {
+    expect(toLLMMessages([item], model)[0]?.content[0]).toMatchObject({ type: "text", text })
+  }
 })
 
 test("budget and verification state do not infer authority from new display text", () => {
