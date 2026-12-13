@@ -59,14 +59,15 @@ function forkStderrDrain(stream: ReadableStream<Uint8Array>, into: string[]) {
   )
 }
 
-function isolatedEnv(home: string, configJson: string): Record<string, string> {
+function isolatedEnv(project: string, home: string, configJson: string): Record<string, string> {
   return {
     // Bun scripts can inherit the parent package PWD even with a different cwd.
     // CLI run uses PWD to resolve its project; pin both to the fixture.
-    PWD: home,
+    PWD: project,
     GIT_ALLOW_PROTOCOL: "file",
     ZAOVRA_TEST_HOME: home,
     HOME: home,
+    USERPROFILE: home,
     XDG_CONFIG_HOME: path.join(home, ".config"),
     XDG_DATA_HOME: path.join(home, ".local/share"),
     XDG_STATE_HOME: path.join(home, ".local/state"),
@@ -182,7 +183,9 @@ export type ZaovraCli = {
 
 export type CliFixture = {
   readonly llm: TestLLMServer["Service"]
+  // Existing callers use home as the project working directory.
   readonly home: string
+  readonly profile: string
   readonly zaovra: ZaovraCli
 }
 
@@ -198,12 +201,19 @@ export function withCliFixture<A, E>(
     const fs = yield* FSUtil.Service
     const appProc = yield* AppProcess.Service
 
-    const home = yield* fs.makeTempDirectory({ prefix: "oc-cli-" })
+    const root = yield* fs.makeTempDirectory({ prefix: "oc-cli-" })
     yield* Effect.addFinalizer(() =>
       fs
-        .remove(home, { recursive: true })
+        .remove(root, { recursive: true })
         .pipe(Effect.retry(Schedule.spaced("50 millis").pipe(Schedule.both(Schedule.recurs(20)))), Effect.ignore),
     )
+
+    // Keep the database, Git snapshot store and Bun cache outside the files
+    // that the model can see and the project change detector will inspect.
+    const home = path.join(root, "project")
+    const profile = path.join(root, "profile")
+    yield* fs.makeDirectory(home)
+    yield* fs.makeDirectory(profile)
 
     // Native Location config walks project ancestors even when the legacy
     // ZAOVRA_DISABLE_PROJECT_CONFIG flag is set. Give it a fixture project
@@ -214,7 +224,7 @@ export function withCliFixture<A, E>(
     if (initialized.exitCode !== 0) return yield* Effect.die(new Error("Could not isolate CLI fixture project"))
 
     const configJson = JSON.stringify(testProviderConfig(llm.url))
-    const env = isolatedEnv(home, configJson)
+    const env = isolatedEnv(home, profile, configJson)
 
     const spawn = Effect.fn("zaovra.spawn")(function* (args: string[], opts?: SpawnOpts) {
       const start = Date.now()
@@ -479,7 +489,7 @@ export function withCliFixture<A, E>(
 
     const zaovra: ZaovraCli = { run, startRun, serve, acp, spawn, expectExit, parseJsonEvents }
 
-    return yield* fn({ llm, home, zaovra })
+    return yield* fn({ llm, home, profile, zaovra })
     // FetchHttpClient is provided so test bodies can `yield* HttpClient.HttpClient`
     // and hit endpoints on `zaovra.serve()` without rolling their own fetch.
   }).pipe(

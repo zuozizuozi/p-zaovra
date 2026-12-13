@@ -6,7 +6,7 @@ import { cliIt } from "../lib/cli-process"
 describe("zaovra mcp add (non-interactive subprocess)", () => {
   cliIt.concurrent(
     "adds a remote server with HTTP headers",
-    ({ home, zaovra }) =>
+    ({ profile, zaovra }) =>
       Effect.gen(function* () {
         const result = yield* zaovra.spawn([
           "mcp",
@@ -21,7 +21,9 @@ describe("zaovra mcp add (non-interactive subprocess)", () => {
         ])
         zaovra.expectExit(result, 0)
 
-        const config = yield* Effect.promise(() => Bun.file(path.join(home, ".config", "zaovra", "zaovra.json")).json())
+        const config = yield* Effect.promise(() =>
+          Bun.file(path.join(profile, ".config", "zaovra", "zaovra.json")).json(),
+        )
         expect(config.mcp.servers.github).toEqual({
           type: "remote",
           url: "https://example.com/mcp",
@@ -36,7 +38,7 @@ describe("zaovra mcp add (non-interactive subprocess)", () => {
 
   cliIt.concurrent(
     "adds a local server while preserving argv and environment values",
-    ({ home, zaovra }) =>
+    ({ profile, zaovra }) =>
       Effect.gen(function* () {
         const result = yield* zaovra.spawn([
           "mcp",
@@ -55,7 +57,9 @@ describe("zaovra mcp add (non-interactive subprocess)", () => {
         ])
         zaovra.expectExit(result, 0)
 
-        const config = yield* Effect.promise(() => Bun.file(path.join(home, ".config", "zaovra", "zaovra.json")).json())
+        const config = yield* Effect.promise(() =>
+          Bun.file(path.join(profile, ".config", "zaovra", "zaovra.json")).json(),
+        )
         expect(config.mcp.servers.local).toEqual({
           type: "local",
           command: ["npx", "-y", "@example/server", "--label", "two words"],
