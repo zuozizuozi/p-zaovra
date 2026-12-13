@@ -553,6 +553,8 @@ export const dict = {
     "Automatic repair timed out. The result is unverified and the last request may have incurred a charge. Check your files and activity before continuing.",
   "session.recovery.compactionStopped":
     "Automatic compaction did not finish. Your conversation is intact. No follow-up request was sent. Check the model service and usage before continuing.",
+  "session.recovery.toolUnconfirmed":
+    "Zaovra could not confirm the last tool's result, so recovery stopped. Check your files and logs. Before starting a new task, remove any queued messages you no longer want to send.",
   "session.recovery.failed": "This run failed. You can continue from the retained conversation.",
   "session.recovery.checkFailed": "Verification failed",
   "session.recovery.recordedFailure": "At least one check was still failing when this turn ended.",

@@ -45,6 +45,7 @@ export function toolFailureMessage(input: {
   const uncertain =
     input.metadata?.reason === "output-unconfirmed" ||
     input.metadata?.reason === "unconfirmed-operation" ||
+    /^(?:Error:\s*)?Tool execution interrupted[.!]?$/i.test(input.error.trim()) ||
     /\bOutcome may have occurred\b|\bpartial\b|\btimeout\b|\btimed out\b/i.test(input.error)
   if (input.metadata?.reason === "reported-operation")
     return { key: "ui.toolErrorCard.reportedAction", target, critical: false }

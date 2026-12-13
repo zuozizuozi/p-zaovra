@@ -28,6 +28,7 @@ async function stopped(
   options: {
     failed?: boolean
     compaction?: boolean
+    unconfirmed?: boolean
     delivery?: "interrupted" | "stopped"
     budgetFailure?: boolean
     locale?: string
@@ -60,7 +61,9 @@ async function stopped(
             ? { category: "request", phase: "compaction", message: "Private details" }
             : options.delivery
               ? { category: "budget", phase: "delivery", message: "Private repair details" }
-              : { category: options.failed ? "network" : "budget", message: "Fixture stop" },
+              : options.unconfirmed
+                ? { category: "provider_output", message: "Private operation details" }
+                : { category: options.failed ? "network" : "budget", message: "Fixture stop" },
           outcomeUnknown: false,
           checks: [],
           missing: [],
@@ -216,6 +219,21 @@ test("failed run offers explicit continue without changing any budget", async ({
   await expect.poll(() => calls.length).toBe(1)
   expect(calls[0]).toEqual({ method: "recover", body: { messageID: assistantID, action: "continue" } })
 })
+
+for (const [locale, reason, action] of [
+  ["en", "could not confirm", "new task"],
+  ["zh", "无法确认上次工具操作的结果", "新任务"],
+] as const)
+  test(`unconfirmed tool effects require a new task without blind retry (${locale})`, async ({ page }) => {
+    const { calls, card } = await stopped(page, { unconfirmed: true, locale })
+    const recovery = page.locator('[data-component="session-recovery"]')
+    await expect(recovery.getByRole("alert")).toContainText(reason)
+    await expect(recovery.getByRole("alert")).toContainText(action)
+    await expect(recovery.getByRole("button")).toHaveCount(0)
+    await expect(card).toHaveCount(0)
+    await expect(page.getByText("Private operation details")).toHaveCount(0)
+    expect(calls).toEqual([])
+  })
 
 test("a failed automatic summary explains the pause and requires explicit continuation", async ({ page }) => {
   const { calls, card } = await stopped(page, { compaction: true })

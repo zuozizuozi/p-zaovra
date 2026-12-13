@@ -119,6 +119,7 @@ export function SessionRecovery(props: {
   const repairTimeout = () => terminal()?.termination?.phase === "delivery"
   const budgetStop = () => terminal()?.termination?.category === "budget" && !repairTimeout()
   const compactionStop = () => terminal()?.state === "stopped" && terminal()?.termination?.phase === "compaction"
+  const toolStop = () => terminal()?.state === "stopped" && terminal()?.termination?.category === "provider_output"
   const interrupted = () => {
     const current = terminal()
     if (current?.state !== "interrupted") return false
@@ -248,6 +249,7 @@ export function SessionRecovery(props: {
         budgetStop() ||
         repairTimeout() ||
         compactionStop() ||
+        toolStop() ||
         failed() ||
         interrupted() ||
         coverageGap() ||
@@ -278,6 +280,11 @@ export function SessionRecovery(props: {
           <Match when={repairTimeout()}>
             <p role="alert" class="text-text-strong">
               {language.t("session.recovery.repairTimeout")}
+            </p>
+          </Match>
+          <Match when={toolStop()}>
+            <p role="alert" class="text-text-strong">
+              {language.t("session.recovery.toolUnconfirmed")}
             </p>
           </Match>
           <Match when={compactionStop()}>
@@ -345,7 +352,7 @@ export function SessionRecovery(props: {
             </p>
           </Match>
         </Switch>
-        <Show when={props.targetID && terminal() && !outcome.isError}>
+        <Show when={props.targetID && terminal() && !toolStop() && !outcome.isError}>
           <Show
             when={budgetStop()}
             fallback={

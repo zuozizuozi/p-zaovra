@@ -10,6 +10,14 @@ import { DialogProvider } from "@zaovra-ai/ui/context/dialog"
 import { FileComponentProvider } from "@zaovra-ai/ui/context/file"
 import { dict } from "../../../ui/src/i18n/en"
 
+test("an interrupted command has an unknown outcome, even without tool metadata", () => {
+  const tool = "bash"
+  for (const error of ["Tool execution interrupted", "Error: Tool execution interrupted."]) {
+    expect(toolFailureMessage({ tool, error }).key).toBe("ui.toolErrorCard.uncertainAction")
+  }
+  expect(toolFailureMessage({ tool, error: "process exited with status 2" }).key).toBe("ui.toolErrorCard.commandAction")
+})
+
 test("a rejected write input with a file path is not described as a read failure", () => {
   const input = {
     tool: "write",

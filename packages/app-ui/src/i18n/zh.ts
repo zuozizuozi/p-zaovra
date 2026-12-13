@@ -514,6 +514,8 @@ export const dict = {
     "自动修复已超时，交付结果尚未确认。上次请求可能已计费，请先核对文件和运行记录，再决定是否继续。",
   "session.recovery.compactionStopped":
     "自动压缩未完成，任务已暂停。原对话已保留，未发送后续执行请求。请核对模型服务和用量，再选择继续。",
+  "session.recovery.toolUnconfirmed":
+    "无法确认上次工具操作的结果，已停止恢复。请先核对文件和日志，删除不再需要的排队消息，再输入具体的新任务。",
   "session.recovery.failed": "这次执行失败，可从保留的对话继续。",
   "session.recovery.checkFailed": "验证未通过",
   "session.recovery.recordedFailure": "这轮任务结束时，仍有检查未通过。",
