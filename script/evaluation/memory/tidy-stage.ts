@@ -22,7 +22,7 @@ async function inspectTidyMemory(
   scope: { location: { directory: string }; layer: "project" },
   signal: AbortSignal,
 ) {
-  const notes = await client.memory.list(scope, { signal })
+  const { data: notes } = await client.memory.list(scope, { signal })
   const pages = await client.memory.listPages(scope, { signal })
   const sources = new Map<string, { id: string; seq?: number; hash: string }[]>()
   for (const sessionID of new Set(notes.flatMap((note) => (note.sessionID ? [note.sessionID] : [])))) {
