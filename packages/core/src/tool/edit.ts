@@ -119,19 +119,37 @@ function preview(before: string, after: string) {
 }
 
 function candidateLines(content: string, search: string) {
-  const anchor = search
-    .split("\n", 32)
-    .find((line) => line.trim())
-    ?.trim()
-    .replace(/\s+/gu, " ")
+  const expected = normalizeLineEndings(search.slice(0, 64 * 1024)).split("\n", 256)
+  const head = expected.slice(0, 32).findIndex((line) => line.trim())
+  const anchor = expected[head]?.trim().replace(/\s+/gu, " ")
   if (!anchor || anchor.length > 256) return ""
-  const candidates = content
-    .slice(0, 256 * 1024)
-    .split("\n", 10_000)
-    .flatMap((line, index) =>
-      line.slice(0, 1024).trim().replace(/\s+/gu, " ") === anchor ? [`Line ${index + 1}: ${line.slice(0, 160)}`] : [],
+  const preview = content.slice(0, 256 * 1024)
+  const lines = normalizeLineEndings(preview).split("\n", 10_000)
+  if (content.length > preview.length) lines.pop()
+  const candidates: string[] = []
+  for (const [index, line] of lines.entries()) {
+    if (line.slice(0, 1024).trim().replace(/\s+/gu, " ") !== anchor) continue
+    const candidate = `Line ${index + 1}: ${line.slice(0, 160)}`
+    // Point to the difference without exposing more file content. An
+    // oldString can start or end in the middle of a line.
+    const start = index - head
+    const mismatch =
+      start < 0 || expected.length === 1
+        ? -1
+        : expected.findIndex((value, offset) => {
+            const actual = lines[start + offset]
+            if (actual === undefined) return false
+            if (offset === 0) return !actual.endsWith(value)
+            if (offset === expected.length - 1) return !actual.startsWith(value)
+            return value !== actual
+          })
+    candidates.push(
+      mismatch < 0
+        ? candidate
+        : `${candidate}\n  First difference at file line ${start + mismatch + 1} (oldString line ${mismatch + 1}).`,
     )
-    .slice(0, 5)
+    if (candidates.length >= 5) break
+  }
   return candidates.length === 0
     ? ""
     : `\nCandidate lines (bounded hints only; no fuzzy replacement was performed). Read the file and retry with exact text:\n${candidates.join("\n")}`

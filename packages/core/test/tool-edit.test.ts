@@ -118,6 +118,41 @@ const call = (input: typeof EditTool.Input.Type, id = "call-edit") => ({
 
 const it = testEffect(Layer.empty)
 
+it.live("locates a multiline edit mismatch without echoing other source lines or guessing a replacement", () =>
+  Effect.acquireUseRelease(
+    Effect.promise(() => tmpdir()),
+    (tmp) =>
+      Effect.gen(function* () {
+        reset()
+        const file = path.join(tmp.path, "handler.txt")
+        const before =
+          "// previous\r\n\r\nfunction result() {\r\n  const values = collect()\r\n  return privateValue\r\n}\r\n"
+        yield* Effect.promise(() => fs.writeFile(file, before))
+        yield* withTool(tmp.path, (registry) =>
+          Effect.gen(function* () {
+            const result = yield* settleTool(
+              registry,
+              call({
+                path: "handler.txt",
+                oldString: "\nfunction result() {\n  const values = collect()\n  return result.values\n}",
+                newString: "function result() { return [] }",
+              }),
+            )
+            if (result.result.type !== "error" || typeof result.result.value !== "string")
+              throw Error("expected a diagnostic")
+            expect(result.result.value).toContain("Line 3: function result()")
+            expect(result.result.value).toContain("file line 5 (oldString line 4)")
+            expect(result.result.value).not.toContain("privateValue")
+            expect(result.result.value).not.toContain("result.values")
+            expect(projectWrites()).toHaveLength(0)
+            expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe(before)
+          }),
+        )
+      }),
+    (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+  ),
+)
+
 it.live("K50 gives bounded candidate lines after an exact-match failure without writing", () =>
   Effect.acquireUseRelease(
     Effect.promise(() => tmpdir()),
@@ -140,6 +175,19 @@ it.live("K50 gives bounded candidate lines after an exact-match failure without 
             expect(result.result.value).toContain("Line 5:")
             expect(result.result.value).not.toContain("Line 6:")
             expect(Buffer.byteLength(result.result.value)).toBeLessThan(3000)
+            const repeated = yield* settleTool(
+              registry,
+              call(
+                { path: "candidate.txt", oldString: "return value;\n    different", newString: "value" },
+                "call-multi",
+              ),
+            )
+            if (repeated.result.type !== "error" || typeof repeated.result.value !== "string")
+              throw Error("expected a diagnostic")
+            expect(repeated.result.value.match(/First difference/g)).toHaveLength(5)
+            expect(repeated.result.value).toContain("file line 6 (oldString line 2)")
+            expect(repeated.result.value).not.toContain("Line 6:")
+            expect(Buffer.byteLength(repeated.result.value)).toBeLessThan(3000)
             expect(projectWrites()).toHaveLength(0)
             expect(yield* Effect.promise(() => fs.readFile(path.join(tmp.path, "candidate.txt"), "utf8"))).toBe(before)
           }),
