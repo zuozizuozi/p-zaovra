@@ -686,6 +686,51 @@ describe("BashTool", () => {
       ),
   )
 
+  it.live("binds the literal project test even if assertion metadata or source targets are omitted", () =>
+    Effect.acquireUseRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) =>
+        Effect.gen(function* () {
+          reset()
+          const script = path.join(tmp.path, "数值 检查.test.cjs")
+          const source = path.join(tmp.path, "source.cjs")
+          yield* Effect.promise(() => Bun.write(source, "module.exports = 3"))
+          yield* Effect.promise(() => Bun.write(script, "require('node:assert').equal(require('./source.cjs'),7)"))
+          const command = 'node --test "数值 检查.test.cjs"'
+          const decode = Schema.decodeUnknownSync(Schema.Struct({ verification: SessionOutcome.Check }))
+          yield* withTool(tmp.path, (registry) =>
+            Effect.gen(function* () {
+              for (const declared of [false, true]) {
+                const input = {
+                  command,
+                  verification_requirements: ["only an explicitly scoped check can assert this"],
+                  ...(declared ? { verification: "test" as const, verification_targets: ["source.cjs"] } : {}),
+                }
+                const response = yield* settleTool(registry, call(input))
+                const check = decode(response.output?.structured).verification
+                expect(check.assertions?.map((file) => file.path)).toEqual([realpathSync(script)])
+                expect(check.assertions?.[0].digest).toHaveLength(64)
+                expect(check.targets).toContainEqual(check.assertions?.[0])
+                expect(check.requirements).toEqual(declared ? input.verification_requirements : undefined)
+              }
+              for (const other of [
+                'node --test "数值 检查.test.cjs" source.cjs',
+                'node --test "数值 检查.test.cjs" --test-only',
+                'node --test "*.test.cjs"',
+                "node --test source.cjs",
+                "node --test missing.test.cjs",
+              ]) {
+                const response = yield* settleTool(registry, call({ command: other }))
+                expect(response.output?.structured).toHaveProperty("verification")
+                expect(decode(response.output?.structured).verification).not.toHaveProperty("assertions")
+              }
+            }),
+          )
+        }),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    ),
+  )
+
   it.live("recognizes the Node test runner without certifying help output or a command example", () =>
     Effect.acquireUseRelease(
       Effect.promise(() => tmpdir()),

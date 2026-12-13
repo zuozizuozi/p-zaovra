@@ -122,7 +122,9 @@ export const layer = Layer.effectDiscard(
               )
               const targets = yield* fingerprint(
                 fs,
-                checks.flatMap((check) => (check.targets ?? []).map((target) => target.path)),
+                checks.flatMap((check) =>
+                  [...(check.targets ?? []), ...(check.assertions ?? [])].map((target) => target.path),
+                ),
               )
               const snapshot = checks.some((check) => !check.targets?.length) ? yield* snapshots.capture() : undefined
               const retained = derive(messages, false, snapshot, targets, [], undefined, location.directory).checks

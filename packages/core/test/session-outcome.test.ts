@@ -512,6 +512,68 @@ test("historical checks retain their source without affecting the current verdic
   ).toEqual([])
 })
 
+for (const mode of ["snapshot", "targets"] as const) {
+  test(`a fresh direct rerun supersedes its failure only while the original assertion and ${mode} stay current`, () => {
+    const cwd = path.resolve("project")
+    const command = "node --test suite.test.cjs"
+    const source = { path: path.join(cwd, "source.cjs"), digest: "fixed" }
+    const test = { path: path.join(cwd, "suite.test.cjs"), digest: "original" }
+    const check = (id: string, exit: number, digest = test.digest): SessionMessage.AssistantTool => {
+      const sequence = exit ? 1 : 2
+      const assertion = { ...test, digest }
+      const targets = mode === "snapshot" ? [] : [assertion, { ...source, digest: exit ? "broken" : source.digest }]
+      return {
+        id,
+        type: "tool",
+        name: "bash",
+        time: assistant.time,
+        state: {
+          status: "completed",
+          input: { command },
+          content: [],
+          structured: {
+            verification: {
+              callID: id,
+              command,
+              cwd,
+              exit,
+              kind: "test",
+              assertions: [assertion],
+              ...(targets.length ? { targets } : { snapshot: exit ? "broken" : "fixed" }),
+              executionRecord: {
+                id,
+                sequence,
+                originCallID: id,
+                started: 10 * sequence,
+                completed: 10 * sequence + 1,
+                exit,
+                scope: { cwd, command, kind: "test", targets: targets.map((item) => item.path) },
+              },
+            },
+          },
+        },
+      }
+    }
+    const inspect = (version = "fixed", assertion = test.digest, observed = test.digest) =>
+      SessionOutcome.derive(
+        [{ ...assistant, content: [check("red", 1), check("green", 0, assertion)] }],
+        false,
+        mode === "snapshot" ? version : undefined,
+        [
+          { ...source, digest: version },
+          { ...test, digest: observed },
+        ],
+        [],
+      )
+    const fixed = inspect()
+    expect(fixed.checks.find((item) => item.callID === "red")?.supersededBy).toBe("green")
+    expect(fixed.verification).toBe("verified")
+    expect(inspect("later").verification).toBe("failed")
+    expect(inspect("fixed", "weaker", "weaker").verification).toBe("failed")
+    expect(inspect("fixed", test.digest, "later").verification).toBe("failed")
+  })
+}
+
 test("same-command fresh target supersets replace failures without hiding different, stale or narrowed checks", () => {
   const source = { path: path.resolve("product.js"), digest: "fixed" }
   const extra = { path: path.resolve("favicon.svg"), digest: "added" }

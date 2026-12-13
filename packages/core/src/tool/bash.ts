@@ -5,7 +5,15 @@ import { ToolFailure } from "@zaovra-ai/llm"
 import { Clock, DateTime, Deferred, Duration, Effect, Exit, Layer, Schema, Option } from "effect"
 import { Snapshot } from "../snapshot"
 import { SessionOutcome } from "@zaovra-ai/schema/session-outcome"
-import { fingerprint, assertionPath, singleCommand } from "../session/outcome"
+import {
+  fingerprint,
+  assertionPath,
+  singleCommand,
+  deliveryFacts,
+  history,
+  latestExecutionSequence,
+} from "../session/outcome"
+import { DeliveryAudit } from "../session/delivery-audit"
 import { inferredCheck } from "../check-command"
 import { ToolOutputStore } from "../tool-output-store"
 import { Config } from "../config"
@@ -29,7 +37,6 @@ import { BashJob } from "./bash-job"
 import { ExecutionContext } from "../session/execution-context"
 import { Database } from "../database/database"
 import { SessionBudget } from "../session/budget"
-import { history, latestExecutionSequence } from "../session/outcome"
 import { createHash, randomUUID } from "node:crypto"
 
 let executionSequence = 0
@@ -177,6 +184,38 @@ const commandPreflight = Effect.fn("BashTool.commandPreflight")(function* (
     }),
   )
   return { syntax, targets }
+})
+
+// An explicitly named test is part of the evidence even if the caller only
+// declared implementation files. Use the already approved, rechecked operand.
+const literalTest = Effect.fn("BashTool.literalTest")(function* (
+  fs: FSUtil.Interface,
+  command: string,
+  cwd: string,
+  syntax: Awaited<ReturnType<typeof analyzeShellCommand>>,
+  targets: readonly LocationMutation.Target[],
+) {
+  if (syntax.uncertain || syntax.externalRisk) return
+  const match = /^(node(?:\.exe)?\s+--test|bun\s+test)\s+(.+)$/.exec(command.trim())
+  if (!match) return
+  const bun = match[1].startsWith("bun")
+  const file = syntax.paths.at(-1)
+  const target = targets.at(-1)
+  if (
+    !file ||
+    !target ||
+    target.externalDirectory ||
+    (bun
+      ? syntax.paths.length !== 2 || syntax.paths[0] !== "test" || !file.startsWith("./")
+      : syntax.paths.length !== 1) ||
+    ![file, '"' + file + '"', "'" + file + "'"].includes(match[2]) ||
+    !/\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(file) ||
+    /[?*\[\]{}$`%]/.test(file) ||
+    path.resolve(cwd, file) !== target.canonical
+  )
+    return
+  const info = yield* fs.stat(target.canonical).pipe(Effect.option)
+  if (Option.isSome(info) && info.value.type === "File") return target.canonical
 })
 
 const layer = Layer.effectDiscard(
@@ -451,7 +490,7 @@ const layer = Layer.effectDiscard(
                       include: "file",
                     })
                   : []
-              const targets = verification
+              const declared = verification
                 ? yield* Effect.forEach(
                     [
                       ...new Set([
@@ -477,18 +516,61 @@ const layer = Layer.effectDiscard(
                       }),
                   )
                 : []
+              const test =
+                verification === "test" && !external && !input.verification_report
+                  ? yield* literalTest(fs, input.command, target.canonical, rechecked.syntax, rechecked.targets)
+                  : undefined
               let lastOutput = Number((yield* Clock.currentTimeNanos) / 1_000_000n)
               let partial = ""
               const started = yield* Deferred.make<void, ToolFailure>()
               const run = Effect.gen(function* () {
                 const before = verification ? yield* snapshots.capture() : undefined
-                const filesBefore = yield* fingerprint(fs, targets)
+                const inferred = test && !declared.length
+                const files = new Set(declared)
+                if (test) files.add(test)
+                // Without a repository snapshot, include current task edits as
+                // freshness guards. They never grant requirement coverage.
+                let complete = true
+                if (inferred && !before) {
+                  const edits = new Set<string>()
+                  for (const change of deliveryFacts(previousExecutions).changes) {
+                    if (change.source !== "tool") continue
+                    const file = path.resolve(location.directory, change.path)
+                    if (!FSUtil.contains(location.directory, file)) continue
+                    if (change.status === "deleted") edits.delete(file)
+                    if (change.status === "added" || change.status === "modified") edits.add(file)
+                  }
+                  for (const file of edits) {
+                    if (files.has(file)) continue
+                    if (files.size >= DeliveryAudit.budget.files) {
+                      complete = false
+                      break
+                    }
+                    const current = yield* mutation.resolve({ path: file, kind: "file" }).pipe(Effect.option)
+                    if (Option.isNone(current) || current.value.externalDirectory || current.value.canonical !== file) {
+                      complete = false
+                      break
+                    }
+                    files.add(file)
+                  }
+                }
+                const paths = [...files]
+                const budget = inferred ? DeliveryAudit.budget : undefined
+                const filesBefore = yield* fingerprint(fs, paths, budget)
                 const assertions = filesBefore.filter(
                   (file) =>
                     assertionPath(file.path, location.directory) ||
                     input.verification_assertions?.some((value) => path.resolve(target.canonical, value) === file.path),
                 )
-                const targetsValid = filesBefore.every((file) => !!file.digest)
+                // A file list inferred by the host must not replace a stronger
+                // worktree snapshot or discard an observed nonzero exit.
+                const valid = complete && filesBefore.every((file) => !!file.digest)
+                const targets = inferred && (before || !valid) ? [] : paths
+                const targetsValid = !!inferred || valid
+                if (inferred && !valid)
+                  warnings.push(
+                    "Could not bind all task edits. Rerun with explicit verification_targets for freshness checks.",
+                  )
                 if (verification && !targetsValid)
                   warnings.push(
                     "Verification metadata ignored: a target is missing or unreadable. No check was certified; command execution is unchanged.",
@@ -661,7 +743,7 @@ const layer = Layer.effectDiscard(
                     `This environment is missing ${missing ?? "a command required by this invocation"} (exit 127). Install it if appropriate, or use another available tool. Check the actual shell and PATH; do not repeat the same command unchanged.`,
                   )
                 }
-                const filesAfter = yield* fingerprint(fs, targets)
+                const filesAfter = yield* fingerprint(fs, paths, budget)
                 if (verification && capture)
                   yield* capture.append(
                     new TextEncoder().encode(
@@ -716,7 +798,17 @@ const layer = Layer.effectDiscard(
                               })),
                             }
                           : {}),
-                        snapshot: !external && before && before === (yield* snapshots.capture()) ? before : undefined,
+                        snapshot:
+                          !external &&
+                          before &&
+                          (!inferred ||
+                            (valid &&
+                              assertions.every((file) =>
+                                filesAfter.some((after) => after.path === file.path && after.digest === file.digest),
+                              ))) &&
+                          before === (yield* snapshots.capture())
+                            ? before
+                            : undefined,
                       }
                     : undefined
                 if (input.verification_report && record) {

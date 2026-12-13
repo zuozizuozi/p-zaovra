@@ -425,7 +425,7 @@ export function checkFreshness(
   snapshot?: string,
   executionContext?: SessionOutcome.ExecutionContext,
 ) {
-  const changedTargets = (check.targets ?? [])
+  const changedTargets = (check.targets?.length ? check.targets : (check.assertions ?? []))
     .filter(
       (target) =>
         !target.digest || !targets.some((current) => current.path === target.path && current.digest === target.digest),
@@ -441,7 +441,8 @@ export function checkFreshness(
   return {
     fresh:
       !contextProblems.length &&
-      (check.targets?.length ? changedTargets.length === 0 : !!snapshot && check.snapshot === snapshot),
+      changedTargets.length === 0 &&
+      (!!check.targets?.length || (!!snapshot && check.snapshot === snapshot)),
     changedTargets: [...changedTargets, ...contextProblems],
     snapshotBased: !check.targets?.length,
   }
@@ -452,7 +453,7 @@ export function checkFreshness(
 function historicalFreshness(check: SessionOutcome.Check, contract: ReturnType<typeof ExecutionContext.approved>) {
   return checkFreshness(
     check,
-    check.targets ?? [],
+    check.targets?.length ? check.targets : (check.assertions ?? []),
     check.snapshot,
     ExecutionContext.current(check.executionContext, contract),
   ).fresh
@@ -688,14 +689,16 @@ export function derive(
               (original.check.command === check.command ||
                 (Array.isArray(part.state.input.verification_replaces) &&
                   part.state.input.verification_replaces.includes(original.check.callID))) &&
-              original.check.targets?.every((target) =>
-                check.targets?.some((current) => current.path === target.path && !!current.digest),
-              ) &&
+              (snapshotRerun(check, original.check) ||
+                original.check.targets?.every((target) =>
+                  check.targets?.some((current) => current.path === target.path && !!current.digest),
+                )) &&
               check.assertions?.some(
                 (assertion) =>
                   assertion.path === file &&
                   !!assertion.digest &&
-                  check.targets?.some((target) => target.path === file && target.digest === assertion.digest) &&
+                  (snapshotRerun(check, original.check) ||
+                    check.targets?.some((target) => target.path === file && target.digest === assertion.digest)) &&
                   (assertion.digest === original.digest || (created.has(path.resolve(file)) && fresh(check))),
               )
             )
@@ -706,13 +709,24 @@ export function derive(
         for (const [key, previous] of checks) {
           if (
             (previous.exit !== 0 || ExecutionContext.problems(previous.executionContext).length > 0) &&
-            previous.targets?.length &&
+            (previous.targets?.length || snapshotRerun(check, previous)) &&
             revalidatesCheck(check, previous, part, created, historicalFreshness(check, contract))
           )
             checks.set(key, { ...previous, supersededBy: check.callID })
         }
         const key = checkKey(check, part.state.input)
         const previous = checks.get(key)
+        // Preserve the failure for same-scope reruns too. If the successful
+        // endpoint goes stale, the final freshness pass must restore it.
+        if (
+          previous?.executionRecord &&
+          !previous.execution &&
+          previous.exit !== 0 &&
+          previous.supersededBy === check.callID
+        ) {
+          checks.delete(key)
+          checks.set(key + ":" + previous.executionRecord.id, previous)
+        }
         // Preserve explicit replacement chains when the replacing command is rerun.
         // A weaker, stale or failed rerun must not inherit the previous success.
         if (
@@ -1195,6 +1209,20 @@ export function reviewContinuityProblems(
 // Shared by execution failure replacement and semantic review continuity.
 // A renamed command must explicitly replace the original without weakening its
 // scope, sample or protected assertions; prose in a review grants no replacement.
+// A snapshot-only check can be linked to its rerun only with an independent
+// assertion fingerprint. A passing command by itself is insufficient.
+function snapshotRerun(check: SessionOutcome.Check, previous: SessionOutcome.Check) {
+  return (
+    !!previous.executionRecord &&
+    !!check.executionRecord &&
+    !previous.targets?.length &&
+    !check.targets?.length &&
+    !!previous.assertions?.length &&
+    !!check.snapshot &&
+    previous.command === check.command
+  )
+}
+
 function revalidatesCheck(
   check: SessionOutcome.Check,
   previous: SessionOutcome.Check,
