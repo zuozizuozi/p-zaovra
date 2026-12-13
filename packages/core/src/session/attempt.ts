@@ -22,6 +22,7 @@ const types = [
 ].map((item) => Event.versionedType(item.type, item.durable?.version ?? 1))
 const [progress, started, prompted, ended, failed] = types
 const terminals = types.slice(3)
+const synthetic = Event.versionedType(SessionEvent.Synthetic.type, SessionEvent.Synthetic.durable?.version ?? 1)
 
 export const trace = and(
   eq(EventTable.type, progress),
@@ -199,10 +200,11 @@ export const interrupted = Effect.fn("SessionAttempt.interrupted")(function* (
 
 // A wake can outlive the drain that received it. Old inputs and job
 // completions cannot authorize another request after a lost response or
-// a paused automatic summary.
+// a paused automatic summary or delivery repair.
 export const resumeBarrier = Effect.fn("SessionAttempt.resumeBarrier")(function* (
   db: Database.Interface["db"],
   session: string,
+  timeoutReason: string,
 ) {
   const last = yield* db
     .select({
@@ -210,13 +212,31 @@ export const resumeBarrier = Effect.fn("SessionAttempt.resumeBarrier")(function*
       type: EventTable.type,
       outcome: sql<string | null>`json_extract(${EventTable.data}, '$.error.metadata.requestOutcome')`,
       phase: sql<string | null>`json_extract(${EventTable.data}, '$.termination.phase')`,
+      messageID: sql<string | null>`json_extract(${EventTable.data}, '$.messageID')`,
     })
     .from(EventTable)
-    .where(and(eq(EventTable.aggregate_id, session), inArray(EventTable.type, [prompted, ended, failed])))
+    .where(
+      and(
+        eq(EventTable.aggregate_id, session),
+        or(
+          inArray(EventTable.type, [prompted, ended, failed]),
+          and(
+            eq(EventTable.type, synthetic),
+            sql`json_extract(${EventTable.data}, '$.host.kind') = 'delivery'`,
+            sql`json_extract(${EventTable.data}, '$.host.receipt.decision') = 'unverified'`,
+            sql`json_extract(${EventTable.data}, '$.host.receipt.reason') = ${timeoutReason}`,
+          ),
+        ),
+      ),
+    )
     .orderBy(desc(EventTable.seq))
     .limit(1)
     .get()
     .pipe(Effect.orDie)
-  if (last?.type === failed && last.outcome === "unknown") return { seq: last.seq, compaction: false }
-  if (last?.type === ended && last.phase === "compaction") return { seq: last.seq, compaction: true }
+  if (last?.type === failed && last.outcome === "unknown") return { seq: last.seq, steerOnly: false }
+  if (last?.type === ended && (last.phase === "compaction" || last.phase === "delivery"))
+    return { seq: last.seq, steerOnly: true }
+  // A clock can expire between provider turns, without a new Step.Ended.
+  // The runner checks that the host receipt belongs to the active request.
+  if (last?.type === synthetic && last.messageID) return { seq: last.seq, steerOnly: true, review: last.messageID }
 })

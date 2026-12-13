@@ -52,6 +52,7 @@ import { SessionInput } from "@zaovra-ai/core/session/input"
 import { SessionMessage } from "@zaovra-ai/core/session/message"
 import { SessionOutcome } from "@zaovra-ai/core/session/outcome"
 import { DeliveryContract } from "@zaovra-ai/core/session/delivery-contract"
+import { SessionHost } from "@zaovra-ai/core/session/host-state"
 import { SessionOutputRecovery } from "@zaovra-ai/core/session/output-recovery"
 import { TextRecovery } from "@zaovra-ai/core/session/runner/text-recovery"
 import { toLLMMessages } from "@zaovra-ai/core/session/runner/to-llm-message"
@@ -1475,8 +1476,60 @@ it.effect("367 expired lightweight receipt reports its budget gap without a prov
     expect(receipt?.decision).toBe("unverified")
     expect(receipt?.missing.join(" ")).toContain("wall-clock budget exhausted")
     expect((yield* session.outcome(sessionID)).verification).not.toBe("verified")
+    const runner = yield* SessionRunner.Service
+    const waiting = "WAIT_FOR_VERIFIED_FILE"
+    yield* session.prompt({ sessionID, prompt: Prompt.make({ text: waiting }), delivery: "queue", resume: false })
+    yield* runner.run({ sessionID, force: false })
+    expect(requests).toHaveLength(0)
+    expect(yield* session.pendingInputs(sessionID)).toHaveLength(1)
+    responses = [
+      fragmentFixture("text", "continued", ["Checked the earlier task"]).completeEvents,
+      fragmentFixture("text", "queued", ["Next task"]).completeEvents,
+    ]
+    yield* session.resume(sessionID)
+    expect(requests).toHaveLength(2)
+    expect(userTexts(requests[0])).not.toContain(waiting)
+    expect(userTexts(requests[1])).toContain(waiting)
+    expect(yield* session.pendingInputs(sessionID)).toHaveLength(0)
   }),
 )
+
+for (const kind of ["unverified", "stale", "text"] as const)
+  it.effect(`continues the queue after a ${kind} receipt without a current host timeout`, () =>
+    Effect.gen(function* () {
+      yield* setup
+      verificationEnabled = false
+      deliveryEnabled = false
+      const session = yield* SessionV2.Service
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Initial question" }), resume: false })
+      response = fragmentFixture("text", "initial", ["Initial answer"]).completeEvents
+      yield* session.resume(sessionID)
+      const request = SessionOutcome.requested(yield* session.context(sessionID)).sourceMessageID!
+      const receipt = SessionHost.delivery({
+        request: kind === "stale" ? "older-request" : request,
+        started: yield* Clock.currentTimeMillis,
+        tokens: 1,
+        decision: "unverified",
+        reason: kind === "unverified" ? "missing evidence" : DeliveryContract.timeoutReason,
+        missing: ["not verified"],
+      })
+      const events = yield* EventV2.Service
+      yield* events.publish(SessionEvent.Synthetic, {
+        sessionID,
+        timestamp: yield* DateTime.now,
+        messageID: SessionMessage.ID.create(),
+        ...(kind === "text" ? { text: receipt.text } : receipt),
+      })
+      const waiting = "NEXT_AFTER_REVIEW"
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: waiting }), delivery: "queue", resume: false })
+      const runner = yield* SessionRunner.Service
+      response = fragmentFixture("text", "queued", ["Next task"]).completeEvents
+      yield* runner.run({ sessionID, force: false })
+      expect(requests).toHaveLength(2)
+      expect(userTexts(requests[1]!)).toContain(waiting)
+      expect(yield* session.pendingInputs(sessionID)).toHaveLength(0)
+    }),
+  )
 
 it.effect("367 review wall budget expires even while provider progress continues", () =>
   Effect.gen(function* () {
@@ -1516,9 +1569,13 @@ it.effect("367 review wall budget expires even while provider progress continues
     requests.length = 0
     const reviewing = yield* session.resume(sessionID).pipe(Effect.exit, Effect.forkChild)
     yield* Deferred.await(started)
+    const waiting = "QUEUE_DURING_REVIEW"
+    yield* session.prompt({ sessionID, prompt: Prompt.make({ text: waiting }), delivery: "queue", resume: false })
     yield* adjust(DeliveryContract.budget.durationMs + 1000)
     expect(reviewing.pollUnsafe()).toBeDefined()
     yield* Fiber.join(reviewing)
+    expect(requests).toHaveLength(1)
+    expect(yield* session.pendingInputs(sessionID)).toHaveLength(1)
     const saved = yield* session.context(sessionID)
     expect(DeliveryContract.receipt(saved, SessionOutcome.requested(saved).userMessageID)?.missing.join(" ")).toContain(
       "wall-clock budget exhausted",
@@ -1531,7 +1588,28 @@ it.effect("367 review wall budget expires even while provider progress continues
       state: "interrupted",
       termination: { category: "budget", phase: "delivery" },
     })
+    const runner = yield* SessionRunner.Service
+    yield* runner.run({ sessionID, force: false })
+    const later = "QUEUE_AFTER_TIMEOUT"
+    yield* session.prompt({ sessionID, prompt: Prompt.make({ text: later }), delivery: "queue", resume: false })
+    yield* runner.run({ sessionID, force: false })
     expect(requests).toHaveLength(1)
+    expect(yield* session.pendingInputs(sessionID)).toHaveLength(2)
+    responses = [
+      fragmentFixture("text", "continued", ["Reviewed earlier work"]).completeEvents,
+      fragmentFixture("text", "queued", ["First queued"]).completeEvents,
+      fragmentFixture("text", "later", ["Second queued"]).completeEvents,
+    ]
+    const paused = yield* session.outcome(sessionID)
+    yield* session.recover({ sessionID, messageID: paused.messageID!, action: "continue" })
+    const execution = yield* SessionExecution.Service
+    yield* execution.wait!(sessionID)
+    expect(requests).toHaveLength(4)
+    expect(userTexts(requests[1])).not.toContain(waiting)
+    expect(userTexts(requests[2])).toContain(waiting)
+    expect(userTexts(requests[2])).not.toContain(later)
+    expect(userTexts(requests[3])).toContain(later)
+    expect(yield* session.pendingInputs(sessionID)).toHaveLength(0)
   }),
 )
 

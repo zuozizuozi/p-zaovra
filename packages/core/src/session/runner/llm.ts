@@ -1027,7 +1027,7 @@ const layer = Layer.effect(
             missing: [...deliveryReceipt!.missing, "unverified: repair wall-clock budget exhausted"],
           }),
         })
-        return { needsContinuation: false, step: currentStep }
+        return { needsContinuation: false, step: currentStep, pauseDrain: true }
       }
       const tidyAllowed = yield* tidyTools.allowed(session.id)
       const excludedMemory = tidyAllowed
@@ -2951,7 +2951,7 @@ const layer = Layer.effect(
               Math.max(1, DeliveryContract.budget.durationMs - ((yield* Clock.currentTimeMillis) - receipt.started)),
             )
             budgetStop.repairExpired = true
-            return { needsContinuation: false, step }
+            return { needsContinuation: false, step, pauseDrain: true }
           }),
         ).pipe(
           Effect.tap(() =>
@@ -3001,6 +3001,14 @@ const layer = Layer.effect(
       },
     )
 
+    const resumeBarrier = Effect.fn("SessionRunner.resumeBarrier")(function* (sessionID: SessionSchema.ID) {
+      const barrier = yield* SessionAttempt.resumeBarrier(db, sessionID, DeliveryContract.timeoutReason)
+      if (!barrier?.review) return barrier
+      const messages = yield* SessionOutcome.history(db, sessionID)
+      const receipt = DeliveryContract.receipt(messages, SessionOutcome.requested(messages).sourceMessageID)
+      if (receipt?.id === barrier.review && receipt.reason === DeliveryContract.timeoutReason) return barrier
+    })
+
     const run = Effect.fn("SessionRunner.run")(function* (input: {
       readonly sessionID: SessionSchema.ID
       readonly force: boolean
@@ -3010,18 +3018,18 @@ const layer = Layer.effect(
       const hasSteer = yield* SessionInput.hasPending(db, input.sessionID, "steer")
       const hasQueue = hasSteer ? false : yield* SessionInput.hasPending(db, input.sessionID, "queue")
       if (!input.force && !hasSteer && !hasQueue) return
-      const barrier = !input.force || hasQueue ? yield* SessionAttempt.resumeBarrier(db, input.sessionID) : undefined
+      const barrier = !input.force || hasQueue ? yield* resumeBarrier(input.sessionID) : undefined
       // A queued request can arrive from a different window after the old process
       // died, even when that process never published Step.Started or Step.Failed.
       // Its admission cannot stand in for consent to resume the interrupted task.
-      const deferQueue = hasQueue && (barrier?.compaction || (yield* SessionAttempt.interrupted(db, input.sessionID)))
+      const deferQueue = hasQueue && (barrier?.steerOnly || (yield* SessionAttempt.interrupted(db, input.sessionID)))
       if (deferQueue && !input.force) return
       if (!input.force && barrier) {
         const pending = yield* SessionInput.pending(db, input.sessionID)
         if (
           !pending.some(
             (item) =>
-              !item.completion && item.admittedSeq > barrier.seq && (!barrier.compaction || item.delivery === "steer"),
+              !item.completion && item.admittedSeq > barrier.seq && (!barrier.steerOnly || item.delivery === "steer"),
           )
         )
           return
