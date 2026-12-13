@@ -17,6 +17,10 @@
       "description": "在设置的“记忆”页开启跨对话笔记后，可以查看、修改和删除记忆。清空笔记会保留知识页。新配置默认关闭，升级会保留你已有的选择。"
     },
     {
+      "title": "让已有对话读取最新记忆",
+      "description": "修改笔记后，在记忆设置里选择“刷新记忆”。本项目的已有对话会在下次请求时重新读取记忆。刷新本身不调用模型，也不会改写聊天记录。"
+    },
+    {
       "title": "按项目选择是否自动整理",
       "description": "整理记忆会调用模型，可能产生费用。启用项目自动整理前，需确认当前模型和预算并验证输入计数。预算不足时任务会暂停，续做时会重新核对输入。"
     }
@@ -37,6 +41,10 @@
     {
       "title": "Manage personal preferences and project rules separately",
       "description": "Enable notes across conversations in Memory settings to review, edit or delete them. Clearing notes keeps knowledge pages. Memory starts off for new profiles and upgrades preserve your existing choice."
+    },
+    {
+      "title": "Refresh memory for existing conversations",
+      "description": "After editing notes, select Refresh memory in Memory settings. Existing conversations in this project will reload memory on their next request. Refreshing makes no model calls and leaves chat history intact."
     },
     {
       "title": "Choose automatic organization per project",
