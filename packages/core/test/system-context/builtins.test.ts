@@ -1,3 +1,4 @@
+import path from "node:path"
 import { ShellIdentity } from "@zaovra-ai/core/shell-identity"
 import { describe, expect } from "bun:test"
 import { Effect, Layer } from "effect"
@@ -106,10 +107,13 @@ describe("SystemContextBuiltIns", () => {
 
       expect(location.project.id).toBe(Project.ID.global)
       expect(location.vcs).toBeUndefined()
-      expect(location.project.directory).not.toBe(location.directory)
+      const storageRoot = path.parse(location.directory).root
+      expect(location.directory).not.toBe(storageRoot)
+      expect(location.project.directory).toBe(location.directory)
       expect(initialized.baseline).toContain(`Working directory: ${location.directory}`)
       expect(initialized.baseline).toContain(`Project root: ${location.directory}`)
-      expect(initialized.baseline).not.toContain(`Project root: ${location.project.directory}\n`)
+      expect(initialized.baseline.split("\n")).not.toContain(`Project root: ${storageRoot}`)
+      expect(initialized.baseline).not.toContain("Repository root:")
     }),
   )
 
