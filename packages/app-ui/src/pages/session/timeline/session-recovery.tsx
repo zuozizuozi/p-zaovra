@@ -117,6 +117,7 @@ export function SessionRecovery(props: {
       : undefined
   }
   const budgetStop = () => terminal()?.termination?.category === "budget"
+  const compactionStop = () => terminal()?.state === "stopped" && terminal()?.termination?.phase === "compaction"
   const interrupted = () => {
     const current = terminal()
     if (current?.state !== "interrupted") return false
@@ -244,6 +245,7 @@ export function SessionRecovery(props: {
         recordedFailure() ||
         checkIssue() ||
         budgetStop() ||
+        compactionStop() ||
         failed() ||
         interrupted() ||
         coverageGap() ||
@@ -270,6 +272,11 @@ export function SessionRecovery(props: {
             <Button size="small" onClick={() => void outcome.refetch()}>
               {language.t("common.retry")}
             </Button>
+          </Match>
+          <Match when={compactionStop()}>
+            <p role="alert" class="text-text-strong">
+              {language.t("session.recovery.compactionStopped")}
+            </p>
           </Match>
           <Match when={checkIssue()}>
             {(check) => (

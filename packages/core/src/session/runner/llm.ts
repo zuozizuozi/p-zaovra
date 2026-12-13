@@ -1359,7 +1359,7 @@ const layer = Layer.effect(
           budget: budgetStop?.expired || budgetStop?.closing || budgetStop?.repairExpired,
         })
       const windowEpoch = `${system.baselineSeq}/${entries.findLast((entry) => entry.message.type === "compaction")?.seq ?? 0}`
-      if (
+      const compacted =
         !deliveryReview &&
         allowCompaction &&
         (yield* compaction
@@ -1371,11 +1371,28 @@ const layer = Layer.effect(
             contextTokens: contextWindow.estimate(request, windowEpoch).tokens,
           })
           .pipe(Effect.onInterrupt(() => interruptedSummary())))
-      )
-        return yield* Effect.die(continueAfterCompaction(currentStep))
+      if (compacted === true) return yield* Effect.die(continueAfterCompaction(currentStep))
       // A failed compaction can still consume tokens before falling back to the original request.
       if (allowCompaction && (yield* checkBudget(session, model)))
         return { needsContinuation: false, step: currentStep }
+      if (compacted === "unavailable") {
+        // The summary has its own settlement. This stop represents no execution request.
+        yield* events.publish(SessionEvent.Step.Ended, {
+          sessionID: session.id,
+          assistantMessageID: yield* makePublisher().startAssistant(),
+          timestamp: yield* DateTime.now,
+          finish: "stopped",
+          termination: {
+            category: "request",
+            phase: "compaction",
+            message: "自动压缩请求未完成，任务已暂停。原对话已保留，未发送后续执行请求。请核对模型服务和用量后继续。",
+          },
+          requestPerformed: false,
+          cost: 0,
+          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        })
+        return { needsContinuation: false, step: currentStep }
+      }
       // Consume each turn before dispatch. A cancellation leaves consumed state,
       // never a resumable repair receipt or a renewed original allowance.
       if (deliveryReview)

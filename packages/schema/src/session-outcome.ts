@@ -189,6 +189,7 @@ export const Termination = Schema.Struct({
   message: Schema.String,
   statusCode: Schema.Number.pipe(optional),
   provider: Schema.String.pipe(optional),
+  phase: Schema.Literal("compaction").pipe(optional),
   source: Schema.Literals(["user", "permission", "process-exit", "placement-change"]).pipe(optional),
 }).annotate({ identifier: "SessionOutcome.Termination" })
 export interface Termination extends Schema.Schema.Type<typeof Termination> {}

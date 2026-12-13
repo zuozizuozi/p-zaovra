@@ -329,7 +329,7 @@ const prepareSummary = (input: Input, tokens: number, budget: number, reducedOnl
 export const make = <E = never>(dependencies: Dependencies<E>) => {
   const config = settings(dependencies.config)
   const failedSources = new Map<SessionSchema.ID, number>()
-  const compactAfterOverflow = Effect.fn("SessionCompaction.compactAfterOverflow")(function* (input: Input) {
+  const compact = Effect.fn("SessionCompaction.compact")(function* (input: Input) {
     const context = input.model.route.defaults.limits?.context
     const knownContext = context !== undefined && Number.isFinite(context) && context > 0
     const output = input.request.generation?.maxTokens ?? input.model.route.defaults.limits?.output ?? 0
@@ -516,6 +516,9 @@ export const make = <E = never>(dependencies: Dependencies<E>) => {
         Effect.onInterrupt(() => reject("Compaction interrupted")),
       )
       const summary = chunks.join("")
+      // A completed but unusable handoff can fall back to intact history. A
+      // failed provider request must not trigger a second, larger request.
+      const fallback = preparedRequest && (failure || (!finished && !toolCall)) ? ("unavailable" as const) : false
       if (toolCall) failure = "Compaction attempted a tool call; no tool was executed"
       failure ??= invalidSummary(summary)
       if (!summarized || failure || !finished || !summary.trim()) {
@@ -524,12 +527,12 @@ export const make = <E = never>(dependencies: Dependencies<E>) => {
           failure ?? (finished ? "Compaction returned an empty summary" : "Compaction did not finish normally"),
         )
         if (toolCall || responseStarted || retryAfter === undefined || attempt === 2 || !dependencies.canRetry)
-          return false
-        if (!(yield* dependencies.canRetry(input))) return false
+          return fallback
+        if (!(yield* dependencies.canRetry(input))) return fallback
         const delay = Math.max(5_000 * (attempt + 1), retryAfter)
-        if (!Number.isFinite(delay) || delay >= deadline - (yield* Clock.currentTimeMillis)) return false
+        if (!Number.isFinite(delay) || delay >= deadline - (yield* Clock.currentTimeMillis)) return fallback
         yield* Effect.sleep(delay)
-        if (!(yield* dependencies.canRetry(input))) return false
+        if (!(yield* dependencies.canRetry(input))) return fallback
         continue
       }
       yield* dependencies.events.publish(SessionEvent.Compaction.Ended, {
@@ -557,10 +560,11 @@ export const make = <E = never>(dependencies: Dependencies<E>) => {
       context - Math.max(output, config.buffer)
     )
       return false
-    return yield* compactAfterOverflow(input)
+    return yield* compact(input)
   })
   return {
     compactIfNeeded,
-    compactAfterOverflow,
+    // Manual and overflow callers already own the terminal outcome.
+    compactAfterOverflow: (input: Input) => compact(input).pipe(Effect.map((result) => result === true)),
   }
 }

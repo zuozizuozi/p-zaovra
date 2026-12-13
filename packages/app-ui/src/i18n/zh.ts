@@ -510,6 +510,8 @@ export const dict = {
   "work.duration.hint": "从目标创建起累计，规划、执行和审查共用；到限停止，不表示任务成功。",
   "session.budget.tokens": "总 token 上限",
   "session.recovery.budgetStopped": "已达到会话预算，任务已停止。",
+  "session.recovery.compactionStopped":
+    "自动压缩未完成，任务已暂停。原对话已保留，未发送后续执行请求。请核对模型服务和用量，再选择继续。",
   "session.recovery.failed": "这次执行失败，可从保留的对话继续。",
   "session.recovery.checkFailed": "验证未通过",
   "session.recovery.recordedFailure": "这轮任务结束时，仍有检查未通过。",

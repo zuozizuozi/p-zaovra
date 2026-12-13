@@ -1715,6 +1715,7 @@ export type SessionsContextOutput = {
           readonly message: string
           readonly statusCode?: number | "Infinity" | "-Infinity" | "NaN"
           readonly provider?: string
+          readonly phase?: "compaction"
           readonly source?: "user" | "permission" | "process-exit" | "placement-change"
         }
         readonly cost?: number
@@ -2611,6 +2612,7 @@ export type SessionsHistoryOutput = {
             readonly message: string
             readonly statusCode?: number | "Infinity" | "-Infinity" | "NaN"
             readonly provider?: string
+            readonly phase?: "compaction"
             readonly source?: "user" | "permission" | "process-exit" | "placement-change"
           }
           readonly error?: {
@@ -2665,6 +2667,7 @@ export type SessionsHistoryOutput = {
             readonly message: string
             readonly statusCode?: number | "Infinity" | "-Infinity" | "NaN"
             readonly provider?: string
+            readonly phase?: "compaction"
             readonly source?: "user" | "permission" | "process-exit" | "placement-change"
           }
         }
@@ -3877,6 +3880,7 @@ export type SessionsEventsOutput =
           readonly message: string
           readonly statusCode?: number
           readonly provider?: string
+          readonly phase?: "compaction"
           readonly source?: "user" | "permission" | "process-exit" | "placement-change"
         }
         readonly error?: {
@@ -3931,6 +3935,7 @@ export type SessionsEventsOutput =
           readonly message: string
           readonly statusCode?: number
           readonly provider?: string
+          readonly phase?: "compaction"
           readonly source?: "user" | "permission" | "process-exit" | "placement-change"
         }
       }
@@ -4311,6 +4316,7 @@ export type SessionsRecoverOutput = {
       readonly message: string
       readonly statusCode?: number | "Infinity" | "-Infinity" | "NaN"
       readonly provider?: string
+      readonly phase?: "compaction"
       readonly source?: "user" | "permission" | "process-exit" | "placement-change"
     }
     readonly runtime?: "idle" | "running" | "completed" | "stopped" | "interrupted" | "failed"
@@ -4677,6 +4683,7 @@ export type SessionsOutcomeOutput = {
       readonly message: string
       readonly statusCode?: number | "Infinity" | "-Infinity" | "NaN"
       readonly provider?: string
+      readonly phase?: "compaction"
       readonly source?: "user" | "permission" | "process-exit" | "placement-change"
     }
     readonly runtime?: "idle" | "running" | "completed" | "stopped" | "interrupted" | "failed"
@@ -5647,6 +5654,7 @@ export type SessionsMessageOutput = {
           readonly message: string
           readonly statusCode?: number | "Infinity" | "-Infinity" | "NaN"
           readonly provider?: string
+          readonly phase?: "compaction"
           readonly source?: "user" | "permission" | "process-exit" | "placement-change"
         }
         readonly cost?: number
@@ -8920,6 +8928,7 @@ export type MessagesListOutput = {
           readonly message: string
           readonly statusCode?: number | "Infinity" | "-Infinity" | "NaN"
           readonly provider?: string
+          readonly phase?: "compaction"
           readonly source?: "user" | "permission" | "process-exit" | "placement-change"
         }
         readonly cost?: number

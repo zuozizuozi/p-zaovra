@@ -5780,6 +5780,62 @@ describe("SessionRunnerLLM", () => {
     }),
   )
 
+  for (const [label, failure] of [
+    [
+      "lost connection",
+      new LLMError({
+        module: "fixed",
+        method: "stream",
+        reason: new TransportReason({ message: "connection lost", kind: "StreamReadError" }),
+      }),
+    ],
+    [
+      "partial output",
+      [
+        LLMEvent.stepStart({ index: 0 }),
+        LLMEvent.textStart({ id: "summary" }),
+        LLMEvent.textDelta({ id: "summary", text: "## Objective\n- Partial" }),
+        LLMEvent.providerError({ message: "stream terminated" }),
+      ],
+    ],
+  ] as const)
+    it.effect(`pauses after an unavailable automatic summary without sending the original request (${label})`, () =>
+      Effect.gen(function* () {
+        yield* setup
+        const session = yield* SessionV2.Service
+        response = fragmentFixture("text", "first", ["Earlier answer"]).completeEvents
+        yield* session.prompt({
+          sessionID,
+          prompt: Prompt.make({ text: "Earlier question ".repeat(180) }),
+          resume: false,
+        })
+        yield* session.resume(sessionID)
+        const prior = yield* SessionUsageQuery.readTotal(sessionID)
+        currentModel = compactModel
+        requests.length = 0
+        responses = [
+          failure instanceof LLMError ? failure : [...failure],
+          fragmentFixture("text", "extra", ["Unexpected fallback"]).completeEvents,
+        ]
+        const prompt = "Recent exact request ".repeat(180)
+        yield* session.prompt({ sessionID, prompt: Prompt.make({ text: prompt }), resume: false })
+        yield* session.resume(sessionID)
+        expect(requests).toHaveLength(1)
+        expect(JSON.stringify(requests[0].system)).toContain("conversation summarizer")
+        const history = yield* session.context(sessionID)
+        expect(history.some((message) => message.type === "compaction")).toBe(false)
+        expect(history.some((message) => message.type === "user" && message.text === prompt)).toBe(true)
+        expect(yield* session.outcome(sessionID)).toMatchObject({
+          state: "stopped",
+          termination: { category: "request", phase: "compaction" },
+        })
+        const usage = yield* SessionUsageQuery.readTotal(sessionID)
+        expect(usage.calls).toBe(prior.calls + 1)
+        expect(usage.unreported).toBe(prior.unreported + 1)
+        expect(usage.total).toBe(prior.total)
+      }),
+    )
+
   it.effect("cancelling an automatic summary settles only that call and records an explicit stop", () =>
     Effect.gen(function* () {
       yield* setup

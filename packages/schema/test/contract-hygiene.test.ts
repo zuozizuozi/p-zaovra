@@ -60,6 +60,17 @@ describe("contract hygiene", () => {
       Schema.decodeUnknownSync(SessionMessage.HostCompletion)({ ...completion, sourceMessageID: "invalid" }),
     ).toThrow()
   })
+  test("the compaction phase round trips without changing old terminations", () => {
+    const stop = { category: "request", message: "paused" } as const
+    const decode = Schema.decodeUnknownSync(SessionOutcome.Termination)
+    const encode = Schema.encodeSync(SessionOutcome.Termination)
+    expect(encode(decode(stop))).toEqual(stop)
+    expect(encode({ ...stop, phase: undefined })).not.toHaveProperty("phase")
+    const summary = { ...stop, phase: "compaction" } as const
+    expect(encode(decode(summary))).toEqual(summary)
+    expect(() => decode({ ...stop, phase: "other" })).toThrow()
+  })
+
   test("optional properties preserve transformations and omit undefined while encoding", () => {
     const Value = Schema.Struct({ value: optional(Schema.FiniteFromString) })
     expect(Schema.decodeUnknownSync(Value)({ value: "1" })).toEqual({ value: 1 })

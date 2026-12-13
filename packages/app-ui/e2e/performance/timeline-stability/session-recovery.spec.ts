@@ -27,6 +27,7 @@ async function stopped(
   page: Page,
   options: {
     failed?: boolean
+    compaction?: boolean
     budgetFailure?: boolean
     locale?: string
     seedHistory?: boolean
@@ -54,7 +55,9 @@ async function stopped(
         data: {
           state: options.failed ? "failed" : "stopped",
           messageID: assistantID,
-          termination: { category: options.failed ? "network" : "budget", message: "Fixture stop" },
+          termination: options.compaction
+            ? { category: "request", phase: "compaction", message: "Private details" }
+            : { category: options.failed ? "network" : "budget", message: "Fixture stop" },
           outcomeUnknown: false,
           checks: [],
           missing: [],
@@ -209,6 +212,17 @@ test("failed run offers explicit continue without changing any budget", async ({
     .click()
   await expect.poll(() => calls.length).toBe(1)
   expect(calls[0]).toEqual({ method: "recover", body: { messageID: assistantID, action: "continue" } })
+})
+
+test("a failed automatic summary explains the pause and requires explicit continuation", async ({ page }) => {
+  const { calls, card } = await stopped(page, { compaction: true })
+  await expect(card).toHaveCount(0)
+  const recovery = page.locator('[data-component="session-recovery"]')
+  await expect(recovery.getByRole("alert")).toContainText("No follow-up request was sent")
+  await expect(page.getByText("Private details")).toHaveCount(0)
+  expect(calls).toEqual([])
+  await recovery.getByRole("button", { name: "Continue", exact: true }).click()
+  await expect.poll(() => calls).toEqual([{ method: "recover", body: { messageID: assistantID, action: "continue" } }])
 })
 
 test("a passing claim cannot hide a failed check, and continuing the repair is explicit", async ({ page }) => {

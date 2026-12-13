@@ -3900,6 +3900,7 @@ export type SessionOutcomeTermination = {
   message: string
   statusCode?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
   provider?: string
+  phase?: "compaction"
   source?: "user" | "permission" | "process-exit" | "placement-change"
 }
 
@@ -7216,6 +7217,7 @@ export type SessionOutcomeTermination3 = {
   message: string
   statusCode?: number | "NaN" | "Infinity" | "-Infinity"
   provider?: string
+  phase?: "compaction"
   source?: "user" | "permission" | "process-exit" | "placement-change"
 }
 
@@ -7238,6 +7240,7 @@ export type SessionOutcomeTermination4 = {
   message: string
   statusCode?: number | "NaN" | "Infinity" | "-Infinity"
   provider?: string
+  phase?: "compaction"
   source?: "user" | "permission" | "process-exit" | "placement-change"
 }
 
@@ -10221,6 +10224,7 @@ export type SessionOutcomeTermination6 = {
   message: string
   statusCode?: number | "NaN" | "Infinity" | "-Infinity"
   provider?: string
+  phase?: "compaction"
   source?: "user" | "permission" | "process-exit" | "placement-change"
 }
 
@@ -10271,6 +10275,7 @@ export type SessionOutcomeTermination7 = {
   message: string
   statusCode?: number | "NaN" | "Infinity" | "-Infinity"
   provider?: string
+  phase?: "compaction"
   source?: "user" | "permission" | "process-exit" | "placement-change"
 }
 
