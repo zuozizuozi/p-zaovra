@@ -468,6 +468,54 @@ describe("memory recorder", () => {
     }),
   )
 
+  it.live("an adjacent reason preserves assignment identity across corrections and returns", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const store = yield* MemoryStore.Service
+      for (const [template, reason, revision] of [
+        ["以后本项目的报表标记固定为 %。", "原因是需要与该客户的新版导出规范保持一致。", "这是因为已有新格式。"],
+        [
+          "From now on, set the report code to %.",
+          " This is because exports changed.",
+          " The reason is compatibility.",
+        ],
+      ]) {
+        const scope = Memory.Scope.make("setting-reason-" + Hash.fast(template))
+        const record = (value: string, suffix = "", from = first) => {
+          const instruction = template.replace("%", value)
+          const text = instruction + suffix
+          expect(MemoryRecorder.standingInstructions(text)).toEqual([{ instruction, text }])
+          return store.observe({
+            kind: "preference",
+            scope,
+            text,
+            key: "said:" + Hash.fast(instruction.toLowerCase().replace(/\s+/g, " ")),
+            ...(suffix && { sourceText: instruction }),
+            verification: MemoryStore.said,
+            settled: true,
+            sessionID: from,
+          })
+        }
+        const old = (yield* record("CLOUD-824"))!
+        const current = (yield* record("PINE-623", reason, second))!
+        expect((yield* store.get(old.id))?.status).toBe("stale")
+        expect(current.text).toContain(reason)
+        const next = (yield* record("CORAL-142"))!
+        expect((yield* store.get(current.id))?.status).toBe("stale")
+        expect(yield* record("PINE-623", revision, second)).toMatchObject({
+          id: current.id,
+          status: "verified",
+          text: template.replace("%", "PINE-623") + revision,
+        })
+        expect((yield* store.get(next.id))?.status).toBe("stale")
+        yield* store.edit(current.id, { status: "stale" })
+        expect((yield* record("PINE-623", reason))?.status).toBe("stale")
+        yield* store.remove(current.id)
+        expect(yield* record("PINE-623", reason)).toBeUndefined()
+      }
+    }),
+  )
+
   it.live("a stale or edited setting is not silently reactivated and cannot supersede a newer one", () =>
     Effect.gen(function* () {
       yield* setup

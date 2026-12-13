@@ -709,7 +709,7 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
         setting: string,
       ) {
         const candidates = yield* db
-          .select({ id: MemoryNoteTable.id, text: MemoryNoteTable.text })
+          .select({ id: MemoryNoteTable.id, text: MemoryNoteTable.text, key: MemoryNoteTable.key })
           .from(MemoryNoteTable)
           .where(
             and(
@@ -726,7 +726,7 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
           .all()
           .pipe(Effect.orDie)
         for (const row of candidates) {
-          if (standingSetting(row.text) !== setting) continue
+          if (standingSetting(row) !== setting) continue
           yield* db
             .update(MemoryNoteTable)
             .set({ status: "stale", verification: replaced, file_revision: sql`${MemoryNoteTable.file_revision} + 1` })
@@ -782,7 +782,7 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
                 input.settled &&
                 input.verification === said &&
                 input.key.startsWith("said:")
-              const setting = instruction && !input.sourceText ? standingSetting(input.text) : undefined
+              const setting = instruction ? standingSetting(input) : undefined
               // Replaying the same source, or observing a note again after
               // its owner chose to keep it stale, cannot release it.
               const declined = existing?.verification === MemoryRetention.declinedSource
@@ -817,7 +817,7 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
                 existing.kind === "preference" &&
                 ((existing.status === "stale" && (existing.verification === quoted || declined)) ||
                   (setting &&
-                    standingSetting(existing.text) === setting &&
+                    standingSetting(existing) === setting &&
                     ((existing.verification === said && existing.status === "verified") ||
                       (existing.verification === replaced && existing.status === "stale"))))
               ) {

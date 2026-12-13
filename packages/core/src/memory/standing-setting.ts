@@ -1,10 +1,29 @@
+import { Hash } from "../util/hash"
+
 /**
  * Match only a complete, explicit single-value assignment. The subject and
  * operation must match literally: a default, a limit and a fixed value can
  * coexist. Never split a compound instruction or infer a semantic opposite.
  */
-export function standingSetting(text: string) {
-  if (text.length > 200 || /[\r\n]/.test(text)) return
+export function standingSetting(note: { key: string; text: string; sourceText?: string }) {
+  if (note.text.length > 200 || /[\r\n]/.test(note.text)) return
+  // The recorder stores an adjacent explanation under the instruction's key.
+  // Never derive an assignment from an arbitrary prefix of a compound note.
+  const reason =
+    /(?<=[。.!！])\s*(?:原因(?:是|在于)|这是因为|the reason (?:is\b|for this is\b)|this is because\b)[^。.!！?？;；]+[。.!！]?$/i.exec(
+      note.text,
+    )
+  const text = reason ? note.text.slice(0, reason.index) : note.text
+  if (note.sourceText !== undefined && text !== note.sourceText) return
+  if (reason) {
+    if (note.key !== "said:" + Hash.fast(text.toLowerCase().replace(/\s+/g, " "))) return
+    if (
+      /(?:如果|除非|仅当|暂时|仅限|以后|今后|固定为|默认为|\b(?:if|unless|only|temporarily|from now on)\b)/i.test(
+        reason[0],
+      )
+    )
+      return
+  }
   const sentence = text
     .trim()
     .replace(/[。.!！]$/, "")
