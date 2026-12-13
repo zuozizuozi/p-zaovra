@@ -591,6 +591,9 @@ export const dict = {
   "session.followupDock.keepDraft": "Finish the current draft or clear its attachments first.",
   "session.followupDock.retrySteer": "Retry follow-up",
   "session.followupDock.remove": "Remove queued message",
+  "session.followupDock.unknown": "Withdrawal unconfirmed",
+  "session.followupDock.check":
+    "Check the queue. If the message is still pending, it may run when the current task ends.",
   "session.followupDock.conflict":
     "Could not withdraw the message. It may have started running. Check the conversation.",
   "session.permission.rememberScope": "What does Always allow remember?",

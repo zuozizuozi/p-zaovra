@@ -28,6 +28,7 @@ function script() {
     events,
     admit: (id: string, delivery = "steer") =>
       add("prompt.admitted", { messageID: id, prompt: { text: id, files: [], agents: [] }, delivery }),
+    cancel: (id: string) => add("prompt.cancelled", { messageID: id }),
     prompt: (id: string) =>
       add("prompted", { messageID: id, prompt: { text: id, files: [], agents: [] }, delivery: "steer" }),
     step: (id: string) => add("step.started", { assistantMessageID: id, agent: "build", model }),
@@ -168,6 +169,17 @@ describe("durable events", () => {
     ])
     feed.durable(log.prompt("msg_u1"))
     expect(feed.pending().map((input) => input.id)).toEqual(["msg_u2"])
+    expect(feed.inputCancelled("msg_u1")).toBe(false)
+    expect(feed.inputCancelled("msg_u2")).toBe(false)
+    const previous = log.admit("msg_u3", "queue")
+    feed.durable(log.cancel("msg_u2"))
+    expect(feed.inputCancelled("msg_u2")).toBe(false)
+    feed.durable(previous)
+    expect(feed.inputCancelled("msg_u2")).toBe(true)
+    expect(feed.inputCancelled("msg_u3")).toBe(false)
+    expect(feed.pending().map((input) => input.id)).toEqual(["msg_u3"])
+    feed.open({ data: [], watermark: 4 })
+    expect(feed.inputCancelled("msg_u2")).toBe(false)
   })
 })
 

@@ -242,6 +242,16 @@ export function createSessionFeed(
     pending() {
       return [...pending.values()]
     },
+    // A lost HTTP response can be settled by an applied event. Absence from
+    // the pending list alone could also mean the input started executing.
+    inputCancelled(id: string) {
+      return current.tail.some((event) => {
+        const definition = DurableEventManifest.SessionDurable.definitions.get(event.type)
+        if (definition?.type !== SessionEvent.PromptCancelled.type) return false
+        const item = Schema.decodeUnknownOption(SessionEvent.PromptCancelled.data)(event.data)
+        return Option.isSome(item) && item.value.sessionID === sessionID && item.value.messageID === id
+      })
+    },
     /** Whether the oldest held message starts a turn, so nothing held is waiting for its user message. */
     rooted() {
       const type = state.messages[0]?.type

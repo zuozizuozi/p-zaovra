@@ -2050,8 +2050,23 @@ export default function Page() {
         cancelID: item.cancelID,
       })
       return true
-    })().catch((error) => {
-      fail(isInputConflictError(error, id) ? language.t("session.followupDock.conflict") : error)
+    })().catch(async (error) => {
+      const conflict = isInputConflictError(error, id)
+      if (item.admitted) {
+        // Catch up once without retrying the cancellation or sending the prompt.
+        const confirmed = () => target.session.inputCancelled(sessionID, id)
+        if (!confirmed()) await target.session.sync(sessionID, { force: true }).catch(() => undefined)
+        if (!conflict && confirmed()) return true
+        if (!conflict) {
+          showToast({
+            variant: "error",
+            title: language.t("session.followupDock.unknown"),
+            description: language.t("session.followupDock.check"),
+          })
+          return false
+        }
+      }
+      fail(conflict ? language.t("session.followupDock.conflict") : error)
       return false
     })
     batch(() => {
@@ -2066,11 +2081,7 @@ export default function Page() {
       // Remove the draft before unblocking automatic queue admission.
       setUi("followupRemoving", undefined)
     })
-    if (!cancelled) {
-      // A promotion can win the race. Keep the message and refresh ownership.
-      if (item.admitted) await target.session.sync(sessionID, { force: true }).catch(fail)
-      return
-    }
+    if (!cancelled) return
     return { sessionID, item }
   }
 

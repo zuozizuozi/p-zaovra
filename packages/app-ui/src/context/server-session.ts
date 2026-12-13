@@ -2311,6 +2311,7 @@ export function createServerSession(
     sync,
     watchExecution,
     pendingDelivery,
+    inputCancelled: (sessionID: string, messageID: string) => feeds.get(sessionID)?.inputCancelled(messageID) === true,
     prefetch,
     shouldPrefetch(sessionID: string, limit: number) {
       if (capable) return !feeds.get(sessionID)?.ready
