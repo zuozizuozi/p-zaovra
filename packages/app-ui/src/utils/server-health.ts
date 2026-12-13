@@ -118,6 +118,7 @@ export function useCheckServerHealth() {
 
 export const useServerHealth = (servers: Accessor<ServerConnection.Any[]>, enabled: Accessor<boolean>) => {
   const checkServerHealth = useCheckServerHealth()
+  const platform = usePlatform()
   const [status, setStatus] = createStore({} as Record<ServerConnection.Key, ServerHealth | undefined>)
 
   createEffect(() => {
@@ -126,6 +127,7 @@ export const useServerHealth = (servers: Accessor<ServerConnection.Any[]>, enabl
       return
     }
     const list = servers()
+    const exited = platform.localServerExited?.()
     let dead = false
 
     const refresh = async () => {
@@ -133,7 +135,8 @@ export const useServerHealth = (servers: Accessor<ServerConnection.Any[]>, enabl
       await Promise.all(
         list.map(async (conn) => {
           const key = ServerConnection.key(conn)
-          const result = await checkServerHealth(conn.http)
+          const result =
+            exited && ServerConnection.builtin(conn) ? { healthy: false } : await checkServerHealth(conn.http)
           results[key] = result
           if (!dead) setStatus(key, result)
         }),

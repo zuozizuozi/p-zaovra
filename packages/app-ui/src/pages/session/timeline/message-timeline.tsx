@@ -332,7 +332,7 @@ export function MessageTimeline(props: {
   const sessionID = createMemo(() => params.id)
   const sessionStatus = createMemo(() => {
     const id = sessionID()
-    if (!id) return idle
+    if (!id || sdk().serverExited) return idle
     return sync().data.session_status[id] ?? idle
   })
   const sessionMessages = createMemo(() => (sessionID() ? (sync().data.message[sessionID()!] ?? []) : []))
@@ -421,6 +421,7 @@ export function MessageTimeline(props: {
           .get(mascot.user ?? "")
           ?.at(-1)
         const terminal: MascotState | undefined =
+          sdk().serverExited ||
           latest?.error?.name === "MessageAbortedError" ||
           latest?.finish === "interrupted" ||
           latest?.finish === "stopped"
@@ -484,6 +485,7 @@ export function MessageTimeline(props: {
   }
   // Only the live delta stream can say text is being written, and only while that text is the turn's newest part.
   const streamingText = (user: string) => {
+    if (sdk().serverExited) return false
     const latest = (assistantMessagesByTurn().get(displayTurn(user)) ?? emptyAssistantMessages).at(-1)
     const part = latest && getMsgParts(latest.id).at(-1)
     return !!part && serverSync().session.data.streaming_text[sessionID() ?? ""] === part.id

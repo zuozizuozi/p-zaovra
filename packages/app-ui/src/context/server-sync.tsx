@@ -223,9 +223,9 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     bootstrapInstance,
   })
 
-  const session = createServerSession(serverSDK.client)
+  const session = createServerSession(serverSDK.client, { serverExited: () => serverSDK.serverExited })
   const sessionRefresh = setInterval(() => {
-    if (document.visibilityState === "hidden") return
+    if (document.visibilityState === "hidden" || serverSDK.serverExited) return
     void session.resyncSilent().catch(() => {})
   }, 1_000)
   onCleanup(() => clearInterval(sessionRefresh))

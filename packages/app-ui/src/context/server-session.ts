@@ -157,7 +157,10 @@ function reconcileFetched<T extends { id: string }>(
   return options.sourceOrder ? items : items.sort((a, b) => cmp(a.id, b.id))
 }
 
-export function createServerSession(client: ZaovraClient, options?: { retry?: typeof retry }) {
+export function createServerSession(
+  client: ZaovraClient,
+  options?: { retry?: typeof retry; serverExited?: () => boolean },
+) {
   // Confirmed local Stop receipts are presentation state, never synthetic model history.
   const [stoppedTurns, setStoppedTurns] = createStore<Record<string, string>>({})
   const [data, setData] = createStore({
@@ -175,7 +178,7 @@ export function createServerSession(client: ZaovraClient, options?: { retry?: ty
     part: {} as Record<string, Part[]>,
     part_text_accum_delta: {} as Record<string, string>,
     session_working(id: string) {
-      return (this.session_status[id]?.type ?? "idle") !== "idle"
+      return !options?.serverExited?.() && (this.session_status[id]?.type ?? "idle") !== "idle"
     },
   })
   const requests = new Map<string, Promise<SessionView>>()

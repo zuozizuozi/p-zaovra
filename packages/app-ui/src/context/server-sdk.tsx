@@ -2,7 +2,7 @@ import type { Event } from "@zaovra-ai/sdk/v2/client"
 import { createSimpleContext } from "@zaovra-ai/ui/context"
 import { createGlobalEmitter } from "@solid-primitives/event-bus"
 import { makeEventListener } from "@solid-primitives/event-listener"
-import { type Accessor, batch, createMemo, createSignal, onCleanup, onMount } from "solid-js"
+import { type Accessor, batch, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js"
 import { createSdkForServer } from "@/utils/server"
 import { useLanguage } from "./language"
 import { usePlatform } from "./platform"
@@ -86,6 +86,7 @@ export function resumeStreamAfterPageShow(event: PageTransitionEvent, start: () 
 function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerScope) {
   const platform = usePlatform()
   const abort = new AbortController()
+  const exited = () => platform.localServerExited?.() === true && ServerConnection.builtin(server)
 
   const eventFetch = (() => {
     if (!platform.fetch || !server) return
@@ -266,6 +267,14 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
     clearHeartbeat()
   }
 
+  // There is no listener to reconnect to after its process has exited.
+  // Transient disconnects and other servers still use the normal retry loop.
+  createEffect(() => {
+    if (!exited()) return
+    stop()
+    abort.abort()
+  })
+
   onMount(() => {
     makeEventListener(window, "pagehide", stop)
     makeEventListener(window, "pageshow", (event) => resumeStreamAfterPageShow(event, start))
@@ -293,7 +302,7 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
     server,
     scope,
     get serverExited() {
-      return platform.localServerExited?.() === true && ServerConnection.builtin(server)
+      return exited()
     },
     transportConnected,
     url: server.http.url,
