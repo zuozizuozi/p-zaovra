@@ -337,7 +337,9 @@ export function SessionTurn(
     if (working()) return null
     return showAssistantCopyPartID() ?? null
   })
-  const turnDurationMs = createMemo(() => turnDuration(assistantMessages()))
+  const turnDurationMs = createMemo(() =>
+    turnDuration(assistantMessages(), message()?.time.promoted ?? message()?.time.created),
+  )
   const assistantDerived = createMemo(() => {
     let visible = 0
     let reason: string | undefined

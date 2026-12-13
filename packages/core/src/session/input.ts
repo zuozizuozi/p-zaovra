@@ -309,6 +309,7 @@ const publish = Effect.fn("SessionInput.publish")(function* (
       .publish(SessionEvent.Prompted, {
         sessionID,
         timestamp: DateTime.makeUnsafe(row.time_created),
+        promotedAt: yield* DateTime.now,
         messageID: id,
         prompt: decodePrompt(row.prompt),
         delivery: row.delivery,

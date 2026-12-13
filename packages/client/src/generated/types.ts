@@ -1101,7 +1101,7 @@ export type SessionsContextOutput = {
     | {
         readonly id: string
         readonly metadata?: { readonly [x: string]: JsonValue }
-        readonly time: { readonly created: number }
+        readonly time: { readonly created: number; readonly promoted?: number }
         readonly seq?: number
         readonly turn?: string
         readonly text: string
@@ -2036,6 +2036,7 @@ export type SessionsHistoryOutput = {
             readonly jobID: string
           }
           readonly turn?: string
+          readonly promotedAt?: number
         }
       }
     | {
@@ -3304,6 +3305,7 @@ export type SessionsEventsOutput =
           readonly jobID: string
         }
         readonly turn?: string
+        readonly promotedAt?: number
       }
     }
   | {
@@ -5040,7 +5042,7 @@ export type SessionsMessageOutput = {
     | {
         readonly id: string
         readonly metadata?: { readonly [x: string]: JsonValue }
-        readonly time: { readonly created: number }
+        readonly time: { readonly created: number; readonly promoted?: number }
         readonly seq?: number
         readonly turn?: string
         readonly text: string
@@ -8314,7 +8316,7 @@ export type MessagesListOutput = {
     | {
         readonly id: string
         readonly metadata?: { readonly [x: string]: JsonValue }
-        readonly time: { readonly created: number }
+        readonly time: { readonly created: number; readonly promoted?: number }
         readonly seq?: number
         readonly turn?: string
         readonly text: string

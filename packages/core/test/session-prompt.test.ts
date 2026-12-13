@@ -514,11 +514,27 @@ describe("SessionV2.prompt", () => {
         })
         .pipe(Effect.flip)
       expect(conflict._tag).toBe("Session.PromptConflictError")
+      const beforePromotion = yield* DateTime.now
       expect(yield* SessionInput.promoteNextQueued(database.db, events, sessionID)).toBe(true)
       expect((yield* session.get(sessionID)).model).toMatchObject(selection.model)
       expect((yield* session.get(sessionID)).agent).toBe(AgentV2.ID.make("plan"))
       const messages = yield* session.messages({ sessionID })
       expect(messages[0].type === "user" && messages[0].selection).toEqual(selection)
+      const message = messages[0]
+      if (message.type !== "user" || !message.time.promoted) throw new Error("missing promotion time")
+      expect(DateTime.toEpochMillis(message.time.created)).toBe(DateTime.toEpochMillis(input.timeCreated))
+      expect(DateTime.toEpochMillis(message.time.promoted)).toBeGreaterThanOrEqual(
+        DateTime.toEpochMillis(beforePromotion),
+      )
+      const retry = yield* session.prompt({
+        id: input.id,
+        sessionID,
+        prompt: Prompt.make({ text: "Later", selection }),
+        delivery: "queue",
+        resume: false,
+      })
+      expect(retry.id).toBe(input.id)
+      expect(yield* session.messages({ sessionID })).toEqual(messages)
     }),
   )
 

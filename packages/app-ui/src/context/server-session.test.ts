@@ -1393,6 +1393,29 @@ for (const delivery of ["queue", "steer"] as const) {
   })
 }
 
+test("queued work keeps both timestamps in the live feed and after a history refresh", async () => {
+  const props = {
+    sessionID: "ses_child",
+    messageID: "msg_next",
+    delivery: "queue",
+    timestamp: 2,
+    prompt: { text: "later" },
+  } as const
+  const ctx = setup({ pages: [{ data: [user("msg_first", "first", 1)] }], wait: () => new Promise(() => {}) })
+  await ctx.store.sync("ses_child")
+  const time = { created: 2, promoted: 20000 }
+  ctx.store.apply({ type: "session.next.prompt.admitted", properties: props })
+  const next = () => ctx.store.data.message.ses_child.find((item) => item.id === props.messageID)
+  expect(unwrap(next())?.time).toEqual({ created: time.created })
+  ctx.store.apply({ type: "session.next.prompted", properties: { ...props, promotedAt: time.promoted } })
+  expect(unwrap(next())?.time).toEqual(time)
+  const refreshed = setup({
+    pages: [{ data: [{ type: "user", id: props.messageID, text: props.prompt.text, time }] }],
+  })
+  await refreshed.store.sync("ses_child")
+  expect(unwrap(refreshed.store.data.message.ses_child[0]).time).toEqual(time)
+})
+
 test("707 silent and reconnect question resync recovers lost asked and removes replies from another window", async () => {
   let pending: QuestionView[] = [{ id: "q_lost", sessionID: "ses_child", questions: [] }]
   const ctx = setup({ questions: async () => pending })

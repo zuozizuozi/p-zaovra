@@ -1452,6 +1452,7 @@ export function createServerSession(client: ZaovraClient, options?: { retry?: ty
         delivery?: "steer" | "queue"
         completion?: SessionInputAdmitted["completion"]
         timestamp: number
+        promotedAt?: number
         sessionID: string
         messageID: string
         prompt: {
@@ -1491,7 +1492,12 @@ export function createServerSession(client: ZaovraClient, options?: { retry?: ty
             id: props.messageID,
             sessionID: props.sessionID,
             role: "user",
-            time: { created: props.timestamp },
+            time: {
+              created: props.timestamp,
+              ...(event.type === "session.next.prompted" && props.promotedAt !== undefined
+                ? { promoted: props.promotedAt }
+                : {}),
+            },
             agent: props.prompt.selection?.agent ?? session.agent ?? "build",
             model: {
               providerID: props.prompt.selection?.model.providerID ?? session.model?.providerID ?? "unknown",

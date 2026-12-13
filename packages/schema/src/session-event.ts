@@ -139,7 +139,8 @@ export type Deleted = typeof Deleted.Type
 export const Prompted = Event.define({
   type: "session.next.prompted",
   ...options,
-  schema: PromptFields,
+  // The event timestamp remains the original admission time for replay and retries.
+  schema: { ...PromptFields, promotedAt: DateTimeUtcFromMillis.pipe(optional) },
 })
 export type Prompted = typeof Prompted.Type
 

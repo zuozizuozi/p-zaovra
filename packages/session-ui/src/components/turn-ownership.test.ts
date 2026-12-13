@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import type { AssistantMessage, Message, Part, UserMessage } from "@zaovra-ai/sdk/v2"
-import { activeTurnMessage, displayTurnOwners, turnDuration } from "./turn-ownership"
+import { activeTurnMessage, displayTurnOwners, turnDuration, turnStarts } from "./turn-ownership"
 
 const user = (id: string, created: number): UserMessage => ({
   id,
@@ -35,6 +35,31 @@ test("execution time spans the first assistant step to the final result, includi
   const last = answer("report", "synthetic", start + 4900)
   expect(turnDuration([last, first])).toBe(4901)
   expect(turnDuration([first, last])).toBe(4901)
+})
+
+test("promotion excludes waiting behind another turn and includes the first provider response", () => {
+  const prompt = user("queued", 2)
+  const delay = 8 * 60 * 60 * 1000
+  const first = answer("first", "queued", delay + 10000)
+  const starts = turnStarts([
+    answer("previous", "prior", delay - 1),
+    { ...prompt, time: { created: 2, promoted: delay + 1000 } },
+    first,
+  ])
+  expect(turnDuration([first], starts.get("queued"))).toBe(9001)
+})
+
+test("legacy turns only exclude proven waits from the same session", () => {
+  const starts = turnStarts([
+    user("prior", 1),
+    answer("first", "prior", 9000),
+    { ...answer("other", "second", 11000), sessionID: "second" },
+    user("queued", 2),
+    user("later", 15000),
+  ])
+  expect(starts.get("prior")).toBe(1)
+  expect(starts.get("queued")).toBe(9001)
+  expect(starts.get("later")).toBe(15000)
 })
 
 test("incomplete and invalid assistant timings cannot fabricate a duration", () => {

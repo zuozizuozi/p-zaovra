@@ -254,6 +254,7 @@ export type UserMessage = {
   role: "user"
   time: {
     created: number
+    promoted?: number
   }
   format?: OutputFormat
   summary?: {
@@ -926,6 +927,7 @@ export type GlobalEvent = {
           delivery: "steer" | "queue"
           completion?: SessionHostCompletion
           turn?: string
+          promotedAt?: number
         }
       }
     | {
@@ -4548,6 +4550,7 @@ export type SyncEventSessionNextPrompted = {
       delivery: "steer" | "queue"
       completion?: SessionHostCompletion
       turn?: string
+      promotedAt?: number
     }
   }
 }
@@ -5983,6 +5986,7 @@ export type SessionMessageUser = {
   }
   time: {
     created: number
+    promoted?: number
   }
   seq?: number
   turn?: string
@@ -6377,6 +6381,7 @@ export type SessionNextPrompted = {
     delivery: "steer" | "queue"
     completion?: SessionHostCompletion
     turn?: string
+    promotedAt?: number
   }
 }
 
@@ -9932,6 +9937,7 @@ export type EventSessionNextPrompted = {
     delivery: "steer" | "queue"
     completion?: SessionHostCompletion
     turn?: string
+    promotedAt?: number
   }
 }
 

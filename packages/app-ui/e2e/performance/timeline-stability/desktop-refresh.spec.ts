@@ -99,9 +99,11 @@ test("completion arriving after idle settles without a success mascot", async ({
 })
 
 test("completed work excludes queued time and includes all steps of the displayed turn", async ({ page }) => {
+  const queued = userMessage(undefined, { created: 1700000000000 - 8 * 60 * 60 * 1000 })
+  queued.info.time.promoted = 1699999997000
   await setupTimeline(page, {
     messages: [
-      userMessage(undefined, { created: 1700000000000 - 8 * 60 * 60 * 1000 }),
+      queued,
       assistantMessage([shell("prt_read", "completed", "checked", "npm test")], { created: 1700000000000 }),
       userMessage([{ type: "text", id: "prt_follow", text: "Finish the check", synthetic: true }], {
         id: "msg_1002_follow",
@@ -115,8 +117,8 @@ test("completed work excludes queued time and includes all steps of the displaye
     ],
   })
   await expect(page.getByText("Verification complete", { exact: true })).toBeVisible()
-  await expect(page.locator('[data-component="turn-process-summary"]')).toContainText("Took 5s")
-  await expect(page.locator('[data-slot="text-part-meta"]').last()).toContainText("· 5s")
+  await expect(page.locator('[data-component="turn-process-summary"]')).toContainText("Took 8s")
+  await expect(page.locator('[data-slot="text-part-meta"]').last()).toContainText("· 8s")
 })
 
 test("synthetic continuations share one disclosure and preserve final text", async ({ page }) => {

@@ -1,8 +1,25 @@
 import type { AssistantMessage, Message, Part, SessionStatus } from "@zaovra-ai/sdk/v2"
 
-// The user message can predate promotion by hours. Measure the displayed
-// work from the first assistant step through the last, including tool gaps.
-export function turnDuration(messages: readonly Pick<AssistantMessage, "time">[]) {
+// A delayed first token may arrive well after work starts. The host records
+// promotion separately from admission. For older transcripts we can only
+// exclude waits that overlap an earlier turn in the same session.
+export function turnStarts(chronological: readonly Message[]) {
+  const starts = new Map<string, number>()
+  const completed = new Map<string, number>()
+  for (const message of chronological) {
+    const previous = completed.get(message.sessionID) ?? 0
+    if (message.role === "user") {
+      starts.set(message.id, message.time.promoted ?? Math.max(message.time.created, previous))
+      continue
+    }
+    if (message.time.completed !== undefined && message.time.completed > previous) {
+      completed.set(message.sessionID, message.time.completed)
+    }
+  }
+  return starts
+}
+
+export function turnDuration(messages: readonly Pick<AssistantMessage, "time">[], promoted?: number) {
   let start = Infinity
   let end = -Infinity
   for (const { time } of messages) {
@@ -10,7 +27,8 @@ export function turnDuration(messages: readonly Pick<AssistantMessage, "time">[]
     start = Math.min(start, time.created)
     end = Math.max(end, time.completed)
   }
-  if (Number.isFinite(end - start)) return end - start
+  if (!Number.isFinite(end - start)) return
+  return end - (promoted !== undefined && promoted <= start ? promoted : start)
 }
 
 // A queued prompt keeps its admission time when promoted, even after a

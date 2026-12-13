@@ -57,7 +57,7 @@ import { DialogFooter, DialogHeader, DialogTitleGroup, DialogV2 } from "@zaovra-
 import { InlineInput } from "@zaovra-ai/ui/inline-input"
 import { ButtonV2 } from "@zaovra-ai/ui/v2/button-v2"
 import { SessionRetry } from "@zaovra-ai/session-ui/session-retry"
-import { pendingTurnLabel, turnDuration } from "@zaovra-ai/session-ui/turn-ownership"
+import { pendingTurnLabel, turnDuration, turnStarts } from "@zaovra-ai/session-ui/turn-ownership"
 import { isScrollKeyTarget, scrollKey, scrollKeyOwner, ScrollView } from "@zaovra-ai/ui/scroll-view"
 import { StickyAccordionHeader } from "@zaovra-ai/ui/sticky-accordion-header"
 import { TextField } from "@zaovra-ai/ui/text-field"
@@ -1202,8 +1202,11 @@ export function MessageTimeline(props: {
   const waitingToJoin = (userMessageID: string) =>
     pendingTurnLabel(pendingDelivery(userMessageID), activeMessageID(), userMessageID)
 
-  const turnDurationMs = (userMessageID: string) =>
-    turnDuration(assistantMessagesByTurn().get(displayTurn(userMessageID)) ?? emptyAssistantMessages)
+  const starts = createMemo(() => turnStarts(projection.chronologicalMessages()))
+  const turnDurationMs = (userMessageID: string) => {
+    const owner = displayTurn(userMessageID)
+    return turnDuration(assistantMessagesByTurn().get(owner) ?? emptyAssistantMessages, starts().get(owner))
+  }
 
   const assistantCopyPartID = (userMessageID: string) => {
     if (workingTurn(userMessageID)) return null

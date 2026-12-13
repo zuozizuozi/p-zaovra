@@ -60,6 +60,7 @@ export const ModelSwitched = Schema.Struct({
 export interface User extends Schema.Schema.Type<typeof User> {}
 export const User = Schema.Struct({
   ...Base,
+  time: Schema.Struct({ created: DateTimeUtcFromMillis, promoted: DateTimeUtcFromMillis.pipe(optional) }),
   text: Prompt.fields.text,
   executionContract: Prompt.fields.executionContract,
   runPolicy: Prompt.fields.runPolicy,

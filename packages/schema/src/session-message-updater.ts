@@ -198,7 +198,10 @@ function project(source: Adapter, event: SessionEvent.Event) {
             agents: event.data.prompt.agents,
             selection: event.data.prompt.selection,
             subtask: event.data.prompt.subtask,
-            time: { created: event.data.timestamp },
+            time: {
+              created: event.data.timestamp,
+              ...(event.data.promotedAt ? { promoted: event.data.promotedAt } : {}),
+            },
           }),
         )
       },
