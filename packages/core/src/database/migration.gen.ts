@@ -76,5 +76,6 @@ export const migrations = (
     import("./migration/20261212205300_memory-tidy-history"),
     import("./migration/20261212223800_memory-automatic-records"),
     import("./migration/20261213040000_memory-quoted-instructions"),
+    import("./migration/20261213073600_memory-declined-prompts"),
   ])
 ).map((module) => module.default) satisfies DatabaseMigration.Migration[]

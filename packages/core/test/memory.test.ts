@@ -366,6 +366,55 @@ describe("memory store", () => {
 })
 
 describe("memory recorder", () => {
+  it.live("an upgraded refusal stays private until a later instruction or explicit user confirmation", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const store = yield* MemoryStore.Service
+      const { db } = yield* Database.Service
+      const scope = Memory.Scope.make("declined-source")
+      const text = "以后本项目的归档代号固定为 PINE829。"
+      const record = (seq: number) =>
+        store.observe({
+          kind: "preference",
+          scope,
+          text,
+          key: "said:" + Hash.fast(text.toLowerCase()),
+          verification: MemoryStore.said,
+          settled: true,
+          sessionID: first,
+          seq,
+        })
+      yield* say(first, 701, "user", text + "仅限本次对话。")
+      expect(yield* record(701)).toBeUndefined()
+      // Seed an older recorder's observation and its migrated state.
+      const old = (yield* record(700))!
+      const withdraw = () =>
+        db
+          .run(
+            sql`UPDATE memory_note SET seq=701,file_revision=1,status='stale',verification=${MemoryRetention.declinedSource} WHERE id=${old.id}`,
+          )
+          .pipe(Effect.orDie)
+      yield* withdraw()
+      const find = () => store.search({ query: "PINE829", scope, exactScope: true })
+      expect(yield* store.get(old.id)).toMatchObject({ text, status: "stale" })
+      expect((yield* find()).notes).toEqual([])
+      expect(JSON.stringify(MemoryContext.lines(yield* store.list(scope)))).not.toContain("PINE829")
+      expect(yield* record(701)).toBeUndefined()
+      yield* say(first, 702, "user", "不要把这条信息写进长期记忆。" + text)
+      expect(yield* record(702)).toBeUndefined()
+      yield* say(first, 703, "user", text)
+      expect(yield* record(703)).toMatchObject({ id: old.id, status: "verified", seq: 703 })
+      expect((yield* find()).notes).toHaveLength(1)
+      yield* withdraw()
+      yield* store.edit(old.id, { status: "stale" })
+      yield* say(first, 704, "user", text)
+      expect(yield* record(704)).toBeUndefined()
+      expect((yield* find()).notes).toEqual([])
+      yield* store.edit(old.id, { status: "verified" })
+      expect((yield* find()).notes).toMatchObject([{ id: old.id, origin: "user", status: "verified" }])
+    }),
+  )
+
   it.live("a later explicit assignment retires just the previous automatic project setting", () =>
     Effect.gen(function* () {
       yield* setup

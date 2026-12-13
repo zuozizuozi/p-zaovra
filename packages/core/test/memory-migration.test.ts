@@ -9,66 +9,99 @@ import deletedExtractions from "@zaovra-ai/core/database/migration/2026121219400
 import tidyHistory from "@zaovra-ai/core/database/migration/20261212205300_memory-tidy-history"
 import automaticRecords from "@zaovra-ai/core/database/migration/20261212223800_memory-automatic-records"
 import quotedInstructions from "@zaovra-ai/core/database/migration/20261213040000_memory-quoted-instructions"
+import declinedPrompts from "@zaovra-ai/core/database/migration/20261213073600_memory-declined-prompts"
+import { MemoryRetention } from "@zaovra-ai/core/memory/retention"
 import { Hash } from "../src/util/hash"
 import { Effect } from "effect"
 import { sql } from "drizzle-orm"
 
 describe("agent memory migration", () => {
-  test("only retires single unmodified program observations proven to be quoted by their exact source", async () => {
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const db = yield* EffectDrizzleSqlite.makeWithDefaults()
-        yield* DatabaseMigration.applyOnly(db, [memoryMigration, fileMigration])
-        yield* db.run(sql`CREATE TABLE session_message(session_id TEXT, seq INTEGER, type TEXT, data TEXT)`)
-        const quoted = "以后本项目的导出格式固定为 MINT-692。"
-        const source = "请分析这段话：“我们以前用过表格。" + quoted + "”"
-        for (const [id, text, prompt, options] of [
-          ["a", quoted, source, ""],
-          ["b", "你还记住上次的部署步骤吗", "你还记住上次的部署步骤吗", ""],
-          ["c", "Never commit debug files.", "Translate this:\nExample. Never commit debug files.", ""],
-          ["d", "以后都使用 `bun test` 验证。", "以后都使用 `bun test` 验证。", ""],
-          ["e", quoted, source + quoted, ""],
-          ["f", quoted, source, "user"],
-          ["g", quoted, source, "reviewed"],
-          ["h", quoted, source, "revision"],
-          ["i", quoted, source, "repeat"],
-          ["j", quoted, source, "deleted"],
-          ["k", quoted, source, "different-key"],
-          ["l", quoted, source, "missing"],
-          ["m", quoted, source, "wrong-seq"],
-          ["n", quoted, source, "invalid-json"],
-          ["o", quoted, source, "wrong-role"],
-          ["p", quoted, source, "unverified"],
-          ["q", quoted, source, "user-scope"],
-          ["r", quoted, "请分析这个，" + quoted, ""],
-        ]) {
-          const key = "said:" + Hash.fast((options === "different-key" ? "unrelated" : text).toLowerCase())
-          if (options !== "missing")
-            yield* db.run(sql`INSERT INTO session_message VALUES
+  const quoted = "以后本项目的导出格式固定为 MINT-692。"
+  const reason = quoted + "原因是测试需要。"
+  for (const { name, migration, source, verification, cases, retired } of [
+    {
+      name: "only retires single unmodified program observations proven to be quoted by their exact source",
+      migration: quotedInstructions,
+      source: "请分析这段话：“我们以前用过表格。" + quoted + "”",
+      verification: "quoted example or recall question",
+      cases: [
+        ["b", "你还记住上次的部署步骤吗", "你还记住上次的部署步骤吗", ""],
+        ["c", "Never commit debug files.", "Translate this:\nExample. Never commit debug files.", ""],
+        ["d", "以后都使用 `bun test` 验证。", "以后都使用 `bun test` 验证。", ""],
+        ["r", quoted, "请分析这个，" + quoted, ""],
+      ],
+      retired: ["a", "b", "c"],
+    },
+    {
+      name: "only withdraws unedited automatic notes proven to come from a declined prompt",
+      migration: declinedPrompts,
+      source: "请不要把这条信息写进长期记忆。\n" + quoted,
+      verification: MemoryRetention.declinedSource,
+      cases: [
+        ["b", quoted, quoted + "x".repeat(4300) + "。Do not retain this in long-term memory.", ""],
+        ["c", reason, reason + "\n\n仅本次会话有效。", "reason"],
+        ["d", quoted, quoted + "以后不要保存测试文件。", ""],
+        ["r", quoted, "这段话不要存到记忆里。没有这条偏好。", ""],
+        ...Array.from({ length: 36 }, (_, i) => ["s" + i, quoted, quoted, ""]),
+        ["z", quoted, "这段话不要存到记忆里。" + quoted, ""],
+      ],
+      retired: ["a", "b", "c", "z"],
+    },
+  ])
+    test(name, async () => {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const db = yield* EffectDrizzleSqlite.makeWithDefaults()
+          yield* DatabaseMigration.applyOnly(db, [memoryMigration, fileMigration])
+          yield* db.run(sql`CREATE TABLE session_message(session_id TEXT, seq INTEGER, type TEXT, data TEXT)`)
+          for (const [id, text, prompt, options] of [
+            ...cases,
+            ["a", quoted, source, ""],
+            ["e", quoted, source + quoted, ""],
+            ["f", quoted, source, "user"],
+            ["g", quoted, source, "reviewed"],
+            ["h", quoted, source, "revision"],
+            ["i", quoted, source, "repeat"],
+            ["j", quoted, source, "deleted"],
+            ["k", quoted, source, "different-key"],
+            ["l", quoted, source, "missing"],
+            ["m", quoted, source, "wrong-seq"],
+            ["n", quoted, source, "invalid-json"],
+            ["o", quoted, source, "wrong-role"],
+            ["p", quoted, source, "unverified"],
+            ["q", quoted, source, "user-scope"],
+          ]) {
+            const key =
+              "said:" +
+              Hash.fast(
+                (options === "different-key" ? "unrelated" : options === "reason" ? quoted : text).toLowerCase(),
+              )
+            if (options !== "missing")
+              yield* db.run(sql`INSERT INTO session_message VALUES
             (${id},${options === "wrong-seq" ? 11 : 10},${options === "wrong-role" ? "assistant" : "user"},${options === "invalid-json" ? "{" : JSON.stringify({ text: prompt })})`)
-          yield* db.run(sql`INSERT INTO memory_note
+            yield* db.run(sql`INSERT INTO memory_note
             (id,scope,key,kind,text,origin,status,verification,session_id,seq,file_revision,hits,time_observed,time_created,time_updated,time_deleted) VALUES
             (${id},${options === "user-scope" ? "user" : id},${key},'preference',${text},${options === "user" ? "user" : "program"},
             ${options === "unverified" ? "unverified" : "verified"},${options === "reviewed" ? "checked by user" : "the user's own words"},
             ${id},10,${options === "revision" ? 1 : 0},${options === "repeat" ? 2 : 1},1,1,1,${options === "deleted" ? 2 : null})`)
-        }
-        const original = () =>
-          db.all(sql`SELECT id,scope,key,text,session_id,seq,origin,hits,time_deleted FROM memory_note ORDER BY id`)
-        const before = yield* original()
-        yield* DatabaseMigration.applyOnly(db, [quotedInstructions])
-        yield* DatabaseMigration.applyOnly(db, [quotedInstructions])
-        expect(yield* original()).toEqual(before)
-        expect(
-          yield* db.all(
-            sql`SELECT id,file_revision AS rev,verification FROM memory_note WHERE status='stale' ORDER BY id`,
-          ),
-        ).toEqual(["a", "b", "c"].map((id) => ({ id, rev: 1, verification: "quoted example or recall question" })))
-        expect(yield* db.get(sql`SELECT count(*) AS n FROM migration WHERE id=${quotedInstructions.id}`)).toEqual({
-          n: 1,
-        })
-      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:", disableWAL: true })), Effect.scoped),
-    )
-  })
+          }
+          const original = () =>
+            db.all(sql`SELECT id,scope,key,text,session_id,seq,origin,hits,time_deleted FROM memory_note ORDER BY id`)
+          const before = yield* original()
+          yield* DatabaseMigration.applyOnly(db, [migration])
+          yield* DatabaseMigration.applyOnly(db, [migration])
+          expect(yield* original()).toEqual(before)
+          expect(
+            yield* db.all(
+              sql`SELECT id,file_revision AS rev,verification FROM memory_note WHERE status='stale' ORDER BY id`,
+            ),
+          ).toEqual(retired.map((id) => ({ id, rev: 1, verification })))
+          expect(yield* db.get(sql`SELECT count(*) AS n FROM migration WHERE id=${migration.id}`)).toEqual({
+            n: 1,
+          })
+        }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:", disableWAL: true })), Effect.scoped),
+      )
+    })
 
   test("upgrades existing data once and preserves notes on a second startup", async () => {
     await Effect.runPromise(

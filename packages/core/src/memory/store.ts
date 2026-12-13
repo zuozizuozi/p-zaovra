@@ -157,7 +157,10 @@ const quoted = "quoted example or recall question"
 export function protectedByUser(note: { origin: Memory.Origin; verification?: string | null }) {
   return (
     note.origin === "user" ||
-    (note.origin === "program" && (note.verification === said || note.verification === replaced))
+    (note.origin === "program" &&
+      (note.verification === said ||
+        note.verification === replaced ||
+        note.verification === MemoryRetention.declinedSource))
   )
 }
 
@@ -767,11 +770,7 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
               )
                 return undefined
               if (input.key.startsWith(deletedTextPrefix)) return undefined
-              if (
-                input.kind === "practice" &&
-                input.seq !== undefined &&
-                (yield* MemoryRetention.at(db, input.sessionID, input.seq))
-              )
+              if (input.seq !== undefined && (yield* MemoryRetention.at(db, input.sessionID, input.seq)))
                 return undefined
               if (yield* find(input.scope, deletedTextPrefix + textHash(input.text))) return undefined
               const existing = yield* find(input.scope, input.key)
@@ -784,6 +783,17 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
                 input.verification === said &&
                 input.key.startsWith("said:")
               const setting = instruction && !input.sourceText ? standingSetting(input.text) : undefined
+              // Replaying the same source, or observing a note again after
+              // its owner chose to keep it stale, cannot release it.
+              const declined = existing?.verification === MemoryRetention.declinedSource
+              if (
+                declined &&
+                (!instruction ||
+                  existing.file_revision !== 1 ||
+                  input.seq === undefined ||
+                  (input.sessionID === existing.session_id && input.seq <= (existing.seq ?? 0)))
+              )
+                return undefined
               if (!existing) {
                 const recorded = yield* insert({
                   id: Memory.ID.create(),
@@ -805,7 +815,7 @@ export const layerWith = (platform: NodeJS.Platform = process.platform) =>
                 instruction &&
                 existing.origin === "program" &&
                 existing.kind === "preference" &&
-                ((existing.status === "stale" && existing.verification === quoted) ||
+                ((existing.status === "stale" && (existing.verification === quoted || declined)) ||
                   (setting &&
                     standingSetting(existing.text) === setting &&
                     ((existing.verification === said && existing.status === "verified") ||

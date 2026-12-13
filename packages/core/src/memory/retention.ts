@@ -35,8 +35,15 @@ export function sensitive(text: string) {
   return assignment.test(text) || literal.test(text)
 }
 
+/** Historical notes with this provenance are for their owner's review only. */
+export const declinedSource = "memory declined by source prompt"
+
 export function shareNote(note: { text: string; verification?: string | null }) {
-  return !sensitive(note.text) && (!note.verification || !sensitive(note.verification))
+  return (
+    note.verification !== declinedSource &&
+    !sensitive(note.text) &&
+    (!note.verification || !sensitive(note.verification))
+  )
 }
 
 export function sharePage(page: { title: string; summary: string; body: string }) {
