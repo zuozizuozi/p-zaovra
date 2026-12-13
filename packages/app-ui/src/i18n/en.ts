@@ -585,7 +585,9 @@ export const dict = {
   "session.review.noFilterMatches": "No changed files match this filter.",
   "session.review.clearFilter": "Clear filter",
   "session.followupDock.hint":
-    "Queued messages wait until the current task finishes. Send to current task applies your message at the next safe step.",
+    "Check the conversation first. Retries use the same message ID. Editing or removing a message requests cancellation first.",
+  "session.followupDock.keepDraft": "Finish the current draft or clear its attachments first.",
+  "session.followupDock.retrySteer": "Retry follow-up",
   "session.followupDock.remove": "Remove queued message",
   "session.permission.rememberScope": "What does Always allow remember?",
   "session.permission.rememberHint":
@@ -1468,9 +1470,9 @@ export const dict = {
   "session.question.restore": "Restore question",
   "session.question.pending.one": "{{count}} pending question",
   "session.question.pending.other": "{{count}} pending questions",
-  "session.followupDock.summary.one": "{{count}} queued message",
-  "session.followupDock.summary.other": "{{count}} queued messages",
-  "session.followupDock.sendNow": "Send to current task",
+  "session.followupDock.summary.one": "Delivery unconfirmed for {{count}} message",
+  "session.followupDock.summary.other": "Delivery unconfirmed for {{count}} messages",
+  "session.followupDock.sendNow": "Retry queue",
   "session.followupDock.edit": "Edit",
   "session.followupDock.collapse": "Collapse queued messages",
   "session.followupDock.expand": "Expand queued messages",

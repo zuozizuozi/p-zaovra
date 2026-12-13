@@ -1131,7 +1131,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         })
         props.onEditLoaded?.()
       },
-      { defer: true },
     ),
   )
 

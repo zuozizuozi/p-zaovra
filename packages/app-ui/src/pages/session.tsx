@@ -1840,6 +1840,10 @@ export default function Page() {
 
   const busy = (sessionID: string) => sync().data.session_working(sessionID)
 
+  // Persistence preserves a draft, never permission to submit it on the next launch.
+  // Each press of Send authorizes just one admission in this window.
+  const freshFollowups = new Set<string>()
+
   createEffect(() => {
     const id = params.id
     if (!id) return
@@ -1899,9 +1903,10 @@ export default function Page() {
     ]
   })
 
+  const canEditFollowup = () => prompt.ready() && !prompt.dirty() && !prompt.context.items().length
   const editingFollowup = createMemo(() => {
     const id = params.id
-    if (!id) return
+    if (!id || !followup.edit[id] || !canEditFollowup()) return
     return followup.edit[id]
   })
 
@@ -1924,7 +1929,8 @@ export default function Page() {
           )
         return sendFollowupDraft({
           messageID: item.id,
-          delivery: input.manual || item.cancelID ? "steer" : "queue",
+          // A retry retains both the original message ID and its delivery mode.
+          delivery: item.cancelID ? "steer" : "queue",
           client,
           sync: sync(),
           serverSync: serverSync(),
@@ -1983,34 +1989,41 @@ export default function Page() {
   const queueFollowup = (draft: FollowupDraft) => {
     const id = Identifier.ascending("message")
     const prepared = prepareFollowupDraft({ draft, sync: sync() })
+    freshFollowups.add(id)
     batch(() => {
       setFollowup("items", draft.sessionID, (items) => [...(items ?? []), { id, ...prepared }])
-      setFollowup("failed", draft.sessionID, undefined)
       setFollowup("paused", draft.sessionID, undefined)
     })
   }
 
-  const followupDock = createMemo(() => queuedFollowups().map((item) => ({ id: item.id, text: followupText(item) })))
+  const followupDock = createMemo(() => {
+    const local = queuedFollowups().filter((item) => !item.admitted)
+    const first = local[0]
+    if (!first || freshFollowups.has(first.id)) return []
+    if (followupMutation.isPending && followupMutation.variables?.id === first.id && !followupMutation.variables.manual)
+      return []
+    return local.map((item) => ({ id: item.id, text: followupText(item), steer: !!item.cancelID }))
+  })
 
   const sendFollowup = (sessionID: string, id: string, opts?: { manual?: boolean }) => {
-    if (sync().session.get(sessionID)?.parentID) return Promise.resolve()
-    const item = queuedFollowups().find((entry) => entry.id === id)
-    if (!item) return Promise.resolve()
+    if (sdk().serverExited || sync().session.get(sessionID)?.parentID) return Promise.resolve()
+    const item = queuedFollowups().find((entry) => !entry.admitted)
+    if (!item || item.id !== id) return Promise.resolve()
     if (followupBusy(sessionID)) return Promise.resolve()
-
-    if (item.admitted) {
-      const replacement = { ...item, id: Identifier.ascending("message"), admitted: false, cancelID: item.id }
-      return batch(() => {
-        setFollowup("items", sessionID, (items = []) => [...items.filter((entry) => entry.id !== id), replacement])
-        return followupMutation.mutateAsync({ sessionID, id: replacement.id, manual: true })
-      })
-    }
+    if (!opts?.manual && !freshFollowups.delete(id)) return Promise.resolve()
     return followupMutation.mutateAsync({ sessionID, id, manual: opts?.manual })
+  }
+
+  const pauseFollowups = () => {
+    const id = params.id
+    if (!id) return
+    for (const item of followup.items[id] ?? []) freshFollowups.delete(item.id)
+    setFollowup("paused", id, true)
   }
 
   const removeFollowup = async (id: string) => {
     const sessionID = params.id
-    if (!sessionID) return
+    if (!sessionID || sdk().serverExited) return
     if (followupBusy(sessionID) || ui.followupRemoving) return
 
     const item = queuedFollowups().find((entry) => entry.id === id)
@@ -2037,6 +2050,7 @@ export default function Page() {
     })
     batch(() => {
       if (cancelled) {
+        freshFollowups.delete(id)
         target.session.set("pending_input", sessionID, (items = []) => items.filter((input) => input.id !== id))
         setFollowup("items", sessionID, (items) => (items ?? []).filter((entry) => entry.id !== id))
         setFollowup("failed", sessionID, (value) => (value === id ? undefined : value))
@@ -2049,6 +2063,7 @@ export default function Page() {
   }
 
   const editFollowup = async (id: string) => {
+    if (!canEditFollowup() || (params.id && followup.edit[params.id])) return
     const removed = await removeFollowup(id)
     if (!removed) return
     setFollowup("edit", removed.sessionID, {
@@ -2418,6 +2433,8 @@ export default function Page() {
                 ? {
                     items: followupDock(),
                     sending: sendingFollowup(),
+                    disabled: sdk().serverExited,
+                    canEdit: followupDock().length > 0 && canEditFollowup() && !followup.edit[params.id],
                     onSend: (id) => void sendFollowup(params.id!, id, { manual: true }),
                     onEdit: editFollowup,
                     onRemove: (id) => void removeFollowup(id),
@@ -2477,11 +2494,7 @@ export default function Page() {
                         onEditLoaded={clearFollowupEdit}
                         shouldQueue={queueEnabled}
                         onQueue={queueFollowup}
-                        onAbort={() => {
-                          const id = params.id
-                          if (!id) return
-                          setFollowup("paused", id, true)
-                        }}
+                        onAbort={pauseFollowups}
                       />
                     }
                   >
@@ -2503,11 +2516,7 @@ export default function Page() {
                         },
                         shouldQueue: queueEnabled,
                         onQueue: queueFollowup,
-                        onAbort: () => {
-                          const id = params.id
-                          if (!id) return
-                          setFollowup("paused", id, true)
-                        },
+                        onAbort: pauseFollowups,
                       })
                       return (
                         <PromptInputV2Composer

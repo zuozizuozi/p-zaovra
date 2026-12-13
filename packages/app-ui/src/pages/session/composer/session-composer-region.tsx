@@ -15,6 +15,10 @@ export function SessionComposerRegion(props: {
   const language = useLanguage()
   const controller = props.controller
   const settings = useSettings()
+  const unconfirmed = () => {
+    const followup = controller.followup()
+    return followup?.items.length ? followup : undefined
+  }
   const rolled = () => {
     const revert = controller.revert()
     return revert?.items.length ? revert : undefined
@@ -134,6 +138,7 @@ export function SessionComposerRegion(props: {
                 "margin-top": `${-controller.lift()}px`,
               }}
             >
+              <Show when={unconfirmed()}>{(entries) => <SessionFollowupDock {...entries()} />}</Show>
               <Show
                 when={controller.child()}
                 fallback={

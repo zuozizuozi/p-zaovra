@@ -188,7 +188,6 @@ const useEditHandler = (props: PromptInputV2ComposerProps) => {
         props.controller.restoreFocus()
         props.onEditLoaded?.()
       },
-      { defer: true },
     ),
   )
 }

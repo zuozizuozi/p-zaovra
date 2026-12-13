@@ -5,14 +5,9 @@ import { DockTray } from "@zaovra-ai/ui/dock-surface"
 import { Icon } from "@zaovra-ai/ui/icon"
 import { IconButton } from "@zaovra-ai/ui/icon-button"
 import { useLanguage } from "@/context/language"
+import type { SessionComposerFollowupDock } from "./session-composer-region-controller"
 
-export function SessionFollowupDock(props: {
-  items: { id: string; text: string }[]
-  sending?: string
-  onSend: (id: string) => void
-  onEdit: (id: string) => void
-  onRemove: (id: string) => void
-}) {
+export function SessionFollowupDock(props: SessionComposerFollowupDock) {
   const language = useLanguage()
   const listID = createUniqueId()
   const [store, setStore] = createStore({
@@ -27,6 +22,7 @@ export function SessionFollowupDock(props: {
     }),
   )
   const preview = createMemo(() => props.items[0]?.text ?? "")
+  const disabled = () => !!props.sending || props.disabled
 
   return (
     <DockTray
@@ -44,7 +40,9 @@ export function SessionFollowupDock(props: {
         aria-controls={listID}
         onClick={toggle}
       >
-        <span class="shrink-0 text-13-medium text-text-strong cursor-default">{label()}</span>
+        <span role="status" class="shrink-0 text-13-medium text-text-strong cursor-default">
+          {label()}
+        </span>
         <Show when={store.collapsed && preview()}>
           <span class="min-w-0 flex-1 truncate text-13-regular text-text-base cursor-default">{preview()}</span>
         </Show>
@@ -69,7 +67,7 @@ export function SessionFollowupDock(props: {
         >
           <p class="text-12-regular text-text-weak">{language.t("session.followupDock.hint")}</p>
           <For each={props.items}>
-            {(item) => (
+            {(item, index) => (
               <div class="flex items-center gap-2 min-w-0 py-1">
                 <span class="min-w-0 flex-1 truncate text-13-regular text-text-strong" title={item.text}>
                   {item.text}
@@ -78,16 +76,16 @@ export function SessionFollowupDock(props: {
                   size="small"
                   variant="secondary"
                   class="shrink-0"
-                  disabled={!!props.sending}
+                  disabled={disabled() || index() !== 0}
                   onClick={() => props.onSend(item.id)}
                 >
-                  {language.t("session.followupDock.sendNow")}
+                  {language.t(item.steer ? "session.followupDock.retrySteer" : "session.followupDock.sendNow")}
                 </Button>
                 <IconButton
                   icon="close"
                   variant="ghost"
                   size="small"
-                  disabled={!!props.sending}
+                  disabled={disabled()}
                   aria-label={language.t("session.followupDock.remove")}
                   onClick={() => props.onRemove(item.id)}
                 />
@@ -95,7 +93,8 @@ export function SessionFollowupDock(props: {
                   size="small"
                   variant="ghost"
                   class="shrink-0"
-                  disabled={!!props.sending}
+                  disabled={disabled() || !props.canEdit}
+                  title={props.canEdit ? undefined : language.t("session.followupDock.keepDraft")}
                   onClick={() => props.onEdit(item.id)}
                 >
                   {language.t("session.followupDock.edit")}
