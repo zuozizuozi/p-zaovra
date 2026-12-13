@@ -32,10 +32,12 @@ let search: { draftId?: string } = {}
 let selected = "/repo/worktree-a"
 let variant: string | undefined
 let modelType: "chat" | "asr" = "chat"
+let composerPending = false
 let permissionServer = "server-a"
 let createSessionGate: Promise<void> | undefined
 let sendGate: Promise<void> | undefined
 const sentPrompts: string[] = []
+const sentTo: string[] = []
 let revertGate: Promise<void> | undefined
 const reverted: string[] = []
 
@@ -100,12 +102,14 @@ const clientFor = (directory: string) => {
         },
         switchAgent: async () => ({ data: undefined }),
         switchModel: async () => ({ data: undefined }),
-        prompt: async () => {
+        prompt: async ({ sessionID }: { sessionID: string }) => {
+          sentTo.push(sessionID)
           sentPrompts.push(directory)
           await sendGate
           return { data: undefined }
         },
-        shell: async () => {
+        shell: async ({ sessionID }: { sessionID: string }) => {
+          sentTo.push(sessionID)
           sentShell.push(directory)
           await sendGate
           return { data: undefined }
@@ -198,6 +202,7 @@ beforeAll(async () => {
 
   mock.module("@/context/tabs", () => ({
     useTabs: () => ({
+      composerPending: () => composerPending,
       draft: () => ({ server: "project-server" }),
       promoteDraft: (draftID: string, session: { server: string; sessionId: string }) => {
         promotedDrafts.push({ draftID, ...session })
@@ -419,10 +424,12 @@ beforeEach(() => {
   selected = "/repo/worktree-a"
   variant = undefined
   modelType = "chat"
+  composerPending = false
   permissionServer = "server-a"
   createSessionGate = undefined
   sendGate = undefined
   sentPrompts.length = 0
+  sentTo.length = 0
   revertGate = undefined
   reverted.length = 0
   for (const key of Object.keys(storedSessions)) delete storedSessions[key]
@@ -484,29 +491,48 @@ describe("prompt submit worktree selection", () => {
     expect(createdSessions).toHaveLength(0)
   })
   for (const mode of ["normal", "shell"] as const) {
+    const make = () => {
+      const id = params.id
+      return createPromptSubmit({
+        prompt,
+        info: () => (id ? { id } : undefined),
+        imageAttachments: () => [],
+        commentCount: () => 0,
+        autoAccept: () => false,
+        mode: () => mode,
+        working: () => false,
+        editor: () => undefined,
+        queueScroll: () => undefined,
+        promptLength: () => 2,
+        addToHistory: () => undefined,
+        resetHistoryNavigation: () => undefined,
+        setMode: () => undefined,
+        setPopover: () => undefined,
+      })
+    }
+    test(`does not submit to the previous target during tab navigation in ${mode} mode`, async () => {
+      composerPending = true
+      params = { id: "previous" }
+      const previous = make()
+      const event = new Event("submit", { cancelable: true })
+      await previous.handleSubmit(event)
+      expect(event.defaultPrevented).toBe(true)
+      expect([...sentPrompts, ...sentShell]).toEqual([])
+      expect(createdSessions).toEqual([])
+      expect(optimistic).toEqual([])
+      expect(prompt.current()).toEqual(promptValue)
+      params = { id: "next" }
+      composerPending = false
+      await Promise.resolve()
+      expect(sentTo).toEqual([])
+      await make().handleSubmit(new Event("submit"))
+      expect(sentTo).toEqual(["next"])
+      expect([...sentPrompts, ...sentShell]).toEqual(["/repo/main"])
+    })
     test(`admission failure releases the session lock without blocking another session or draft: ${mode}`, async () => {
       const gate = Promise.withResolvers<void>()
       sendGate = gate.promise
       params = { id: "first" }
-      const make = () => {
-        const id = params.id
-        return createPromptSubmit({
-          prompt,
-          info: () => (id ? { id } : undefined),
-          imageAttachments: () => [],
-          commentCount: () => 0,
-          autoAccept: () => false,
-          mode: () => mode,
-          working: () => false,
-          editor: () => undefined,
-          queueScroll: () => undefined,
-          promptLength: () => 2,
-          addToHistory: () => undefined,
-          resetHistoryNavigation: () => undefined,
-          setMode: () => undefined,
-          setPopover: () => undefined,
-        })
-      }
       const first = make()
       const event = { preventDefault: () => undefined } as Event
       const pending = first.handleSubmit(event)
