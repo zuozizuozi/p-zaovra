@@ -8,6 +8,7 @@ import type {
   Message,
   Part,
   Session,
+  SessionMessageAssistant,
   SessionMessageSynthetic,
   SessionStatus,
   ToolPart,
@@ -94,6 +95,7 @@ export async function setupTimeline(
   input: {
     messages?: TimelineMessage[]
     notices?: SessionMessageSynthetic[]
+    steps?: SessionMessageAssistant[]
     settings?: Record<string, boolean>
     sessions?: Session[]
     providerID?: string
@@ -112,9 +114,10 @@ export async function setupTimeline(
     ...(input.seedHistory ? historyMessages(18) : []),
     ...(input.messages ?? [userMessage(), assistantMessage()]),
   ])
-  const active = messages.findLast((message) => message.info.role === "assistant")
+  const latest = messages.findLast((message) => message.info.role === "assistant")?.info
+  const active = input.steps?.at(-1) ?? (latest?.role === "assistant" ? latest : undefined)
   const initialStatus = decodeStatus(
-    active?.info.role === "assistant" && active.info.time.completed === undefined ? { type: "busy" } : { type: "idle" },
+    active && active.time.completed === undefined ? { type: "busy" } : { type: "idle" },
     decodeOptions,
   )
   const transport = await installSseTransport<EventPayload>(page, {
@@ -132,11 +135,12 @@ export async function setupTimeline(
     sessionStatus,
     activeSessions,
     pageMessages: () => ({
-      items: input.notices
-        ? [...messages, ...input.notices].sort(
-            (a, b) => ("info" in a ? a.info : a).time.created - ("info" in b ? b.info : b).time.created,
-          )
-        : messages,
+      items:
+        input.notices || input.steps
+          ? [...messages, ...(input.notices ?? []), ...(input.steps ?? [])].sort(
+              (a, b) => ("info" in a ? a.info : a).time.created - ("info" in b ? b.info : b).time.created,
+            )
+          : messages,
     }),
   })
   await page.addInitScript((settings) => {

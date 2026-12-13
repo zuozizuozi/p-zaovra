@@ -24,29 +24,76 @@ test("700 keeps a completed answer visible while a later empty step is busy", as
 })
 
 test("700 keeps exploratory command failures in process details after successful delivery", async ({ page }) => {
-  const failed = assistantMessage([
-    toolPart(
-      "prt_700_failed",
-      "bash",
-      "error",
-      { command: "python probe.py" },
-      {
-        error:
-          "Command exited with code 1\nFile not found: optional-template.txt\n    at SessionRunner.runTurn (core/src/session/runner/llm.ts:1:1)\n    at ToolRegistry.settle (core/src/tool/registry.ts:1:1)",
-        metadata: { exit: 1 },
-      },
-    ),
-  ])
-  failed.info.finish = "tool-calls"
-  const saved = toolPart("prt_700_saved", "write", "completed", { path: "report.docx" }, { metadata: {} })
-  saved.state.time = { start: 1700000003000, end: 1700000003500 }
-  const delivered = assistantMessage([saved, textPart("prt_700_delivery", "Word 文档已生成：report.docx")], {
-    id: "msg_1002_delivery",
-    created: 1700000004000,
-  })
-  delivered.info.finish = "stop"
+  // Only a recorded server disposition can classify a failed command as exploratory.
+  // A later success by itself is not enough to hide the error card.
+  const delivered = "msg_1002_delivery"
+  const model = { id: "claude-opus-4-6", providerID: "zaovra" }
   await setupTimeline(page, {
-    messages: [userMessage(), failed, delivered],
+    messages: [userMessage()],
+    steps: [
+      {
+        id: assistantID,
+        type: "assistant",
+        turn: userID,
+        seq: 2,
+        agent: "build",
+        model,
+        time: { created: 1700000001000, completed: 1700000002500 },
+        finish: "tool-calls",
+        content: [
+          {
+            type: "tool",
+            id: "prt_700_failed",
+            name: "bash",
+            time: { created: 1700000001100, completed: 1700000002400 },
+            state: {
+              status: "error",
+              input: { command: "python probe.py" },
+              content: [],
+              structured: { exit: 1 },
+              error: {
+                type: "unknown",
+                message:
+                  "Command exited with code 1\nFile not found: optional-template.txt\n    at SessionRunner.runTurn (core/src/session/runner/llm.ts:1:1)\n    at ToolRegistry.settle (core/src/tool/registry.ts:1:1)",
+              },
+            },
+            settledSeq: 3,
+            failureDisposition: {
+              version: 1,
+              sessionID,
+              assistantMessageID: assistantID,
+              turnID: userID,
+              callID: "prt_700_failed",
+              basisSeq: 8,
+              status: "exploratory",
+              reason: "exploratory-miss",
+              evidence: { assistantMessageID: delivered, callID: "prt_700_saved", settledSeq: 6 },
+            },
+          },
+        ],
+      },
+      {
+        id: delivered,
+        type: "assistant",
+        turn: userID,
+        seq: 5,
+        agent: "build",
+        model,
+        time: { created: 1700000002600, completed: 1700000005000 },
+        finish: "stop",
+        content: [
+          {
+            type: "tool",
+            id: "prt_700_saved",
+            name: "write",
+            settledSeq: 6,
+            time: { created: 1700000003000, completed: 1700000003500 },
+            state: { status: "completed", input: { path: "report.docx" }, content: [], structured: {} },
+          },
+          { type: "text", id: "prt_700_delivery", text: "Word 文档已生成：report.docx" },
+        ],
+      },
+    ],
     locale: "zh",
     settings: { newLayoutDesigns: true },
   })
@@ -79,7 +126,7 @@ test("700 command failure details omit host stack frames", async ({ page }) => {
   ])
   failed.info.finish = "stop"
   await setupTimeline(page, { messages: [userMessage(), failed], locale: "zh", settings: { newLayoutDesigns: true } })
-  await page.locator('[data-component="turn-process-summary"] button').first().click()
+  // An unresolved failure is visible without expanding the process.
   const card = page.locator('[data-kind="tool-error-card"]')
   await expect(card).toBeVisible()
   await card.locator('[data-component="tool-trigger"]').click()
