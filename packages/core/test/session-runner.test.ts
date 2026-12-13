@@ -2745,12 +2745,17 @@ describe("S2 fixed recovery matrix", () => {
         requestID: "before-exit",
         attempt: { id: "lost-call", phase: "start" },
       })
-      yield* SessionProgress.record(events, sessionID, "operation", {
-        operationID: "write",
-        status: "dispatched",
-        effects: "uncertain",
-        sourceMessageID: original.id,
-        localKey: "post",
+      yield* events.publish(SessionEvent.QualityProgress, {
+        sessionID,
+        timestamp: yield* DateTime.now,
+        category: "operation",
+        details: {
+          operationID: "write",
+          status: "dispatched",
+          effects: "uncertain",
+          sourceMessageID: original.id,
+          localKey: "post",
+        },
       })
       const prior = yield* session.outcome(sessionID)
       expect(prior.state).toBe("interrupted")
