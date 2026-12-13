@@ -13,6 +13,63 @@ import { tmpdir } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 
 describe("Snapshot", () => {
+  testEffect(Layer.empty).live(
+    "keeps an in-project application profile out of snapshots and legacy undo",
+    () =>
+      Effect.acquireUseRelease(
+        Effect.promise(() => tmpdir()),
+        (tmp) =>
+          Effect.gen(function* () {
+            const project = tmp.path
+            const data = path.join(project, "agent[1]")
+            const database = path.join(data, "session.db")
+            const source = path.join(project, "agent1", "index.ts")
+            const trees = yield* Effect.promise(async () => {
+              await fs.mkdir(data)
+              await fs.mkdir(path.dirname(source))
+              await fs.writeFile(database, "old\n")
+              await fs.writeFile(source, "before\n")
+              await $`git init`.cwd(project).quiet()
+              await $`git add agent1`.cwd(project).quiet()
+              const clean = (await $`git write-tree`.cwd(project).quiet()).text().trim()
+              // Old snapshots and the seed index may already include profile files.
+              await $`git add .`.cwd(project).quiet()
+              return { clean, legacy: (await $`git write-tree`.cwd(project).quiet()).text().trim() }
+            })
+            yield* Effect.gen(function* () {
+              const snapshot = yield* Snapshot.Service
+              const before = yield* snapshot.capture()
+              if (!before) throw new Error("Snapshot unavailable")
+              expect(before).toBe(Snapshot.ID.make(trees.clean))
+              yield* Effect.promise(() => fs.writeFile(database, "live\n"))
+              expect(yield* snapshot.capture()).toBe(before)
+              yield* Effect.promise(() => fs.writeFile(source, "after\n"))
+              const after = yield* snapshot.capture()
+              if (!after) throw new Error("Changed snapshot unavailable")
+              const old = Snapshot.ID.make(trees.legacy)
+              for (const from of [before, old]) {
+                expect(yield* snapshot.files({ from, to: after })).toEqual([RelativePath.make("agent1/index.ts")])
+                expect((yield* snapshot.diff({ from, to: after })).map((item) => item.path)).toEqual([
+                  RelativePath.make("agent1/index.ts"),
+                ])
+              }
+              const files = new Map([[RelativePath.make("agent[1]/session.db"), old]])
+              expect(yield* snapshot.preview({ files }).pipe(Effect.isFailure)).toBe(true)
+              expect(yield* snapshot.restore({ files }).pipe(Effect.isFailure)).toBe(true)
+              yield* snapshot.checkout(old)
+              expect(yield* read(source)).toBe("before\n")
+              expect(yield* read(database)).toBe("live\n")
+              expect(yield* snapshot.capture()).toBe(before)
+              expect(
+                yield* Effect.promise(async () => (await $`git write-tree`.cwd(project).quiet()).text().trim()),
+              ).toBe(trees.legacy)
+            }).pipe(Effect.provide(snapshotLayer(data, project)))
+          }),
+        (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+      ),
+    90_000,
+  )
+
   for (const child of [false, true])
     testEffect(Layer.empty).live(
       "192 captures linked " + (child ? "subdirectory" : "root") + " with selective diff and restore",

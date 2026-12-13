@@ -154,6 +154,7 @@ export interface Interface {
       repository: Repository
       scopes: readonly RelativePath[]
       ignores?: Repository
+      exclude?: readonly RelativePath[]
       maximumUntrackedFileBytes?: number
     }) => Effect.Effect<TreeID, OperationError>
     readonly write: (repository: Repository) => Effect.Effect<TreeID, OperationError>
@@ -180,7 +181,11 @@ export interface Interface {
       files: ReadonlyMap<RelativePath, TreeID>
       expected?: ReadonlyMap<RelativePath, TreeID>
     }) => Effect.Effect<void, OperationError>
-    readonly checkout: (input: { repository: Repository; tree: TreeID }) => Effect.Effect<void, OperationError>
+    readonly checkout: (input: {
+      repository: Repository
+      tree: TreeID
+      exclude?: readonly RelativePath[]
+    }) => Effect.Effect<void, OperationError>
   }
 }
 
@@ -519,20 +524,41 @@ const layer = Layer.effect(
       (effect, input) => locks.withLock(input.gitDirectory)(effect),
     )
 
+    // A snapshot index can start as a copy of the user's index or come from a
+    // legacy tree. Remove private directories only from the snapshot index.
+    // Use literal paths so brackets and wildcards in a directory are harmless.
+    const pathspec = (file: RelativePath, exclude: boolean) =>
+      `:(top,literal${process.platform === "win32" ? ",icase" : ""}${exclude ? ",exclude" : ""})${file}`
+    const prune = Effect.fnUntraced(function* (repository: Repository, exclude?: readonly RelativePath[]) {
+      if (!exclude?.length) return
+      yield* repositoryOperation("refresh", repository, [
+        "rm",
+        "--quiet",
+        "--cached",
+        "--ignore-unmatch",
+        "-f",
+        "-r",
+        "--",
+        ...exclude.map((file) => pathspec(file, false)),
+      ])
+    })
+
     const refresh = Effect.fn("Git.index.refresh")(function* (input: {
       repository: Repository
       scope: RelativePath
       ignores?: Repository
+      exclude?: readonly RelativePath[]
       maximumUntrackedFileBytes?: number
     }) {
       const list = (args: string[]) =>
         repositoryOperation("refresh", input.repository, args).pipe(
           Effect.map((result) => result.text.split("\0").filter(Boolean)),
         )
+      const paths = [input.scope, ...(input.exclude ?? []).map((file) => pathspec(file, true))]
       const [tracked, untracked] = yield* Effect.all(
         [
-          list(["diff-files", "--name-only", "-z", "--", input.scope]),
-          list(["ls-files", "--others", "--exclude-standard", "-z", "--", input.scope]),
+          list(["diff-files", "--name-only", "-z", "--", ...paths]),
+          list(["ls-files", "--others", "--exclude-standard", "-z", "--", ...paths]),
         ],
         { concurrency: 2 },
       )
@@ -568,14 +594,22 @@ const layer = Layer.effect(
         yield* repositoryOperation(
           "refresh",
           input.repository,
-          ["rm", "--cached", "-f", "--ignore-unmatch", "--pathspec-from-file=-", "--pathspec-file-nul"],
+          [
+            "--literal-pathspecs",
+            "rm",
+            "--cached",
+            "-f",
+            "--ignore-unmatch",
+            "--pathspec-from-file=-",
+            "--pathspec-file-nul",
+          ],
           { stdin: remove.join("\0") + "\0" },
         )
       if (stage.length)
         yield* repositoryOperation(
           "refresh",
           input.repository,
-          ["add", "--all", "--sparse", "--pathspec-from-file=-", "--pathspec-file-nul"],
+          ["--literal-pathspecs", "add", "--all", "--sparse", "--pathspec-from-file=-", "--pathspec-file-nul"],
           { stdin: stage.join("\0") + "\0" },
         )
       return { skipped }
@@ -629,11 +663,13 @@ const layer = Layer.effect(
         repository: Repository
         scopes: readonly RelativePath[]
         ignores?: Repository
+        exclude?: readonly RelativePath[]
         maximumUntrackedFileBytes?: number
       }) =>
         locked(
           input.repository,
           Effect.gen(function* () {
+            yield* prune(input.repository, input.exclude)
             yield* Effect.forEach(input.scopes, (scope) => refresh({ ...input, scope }), { discard: true })
             return yield* writeTree(input.repository)
           }),
@@ -668,6 +704,7 @@ const layer = Layer.effect(
       return yield* Effect.forEach(paths, (file) =>
         Effect.gen(function* () {
           const statusText = (yield* repositoryOperation("diff", input.repository, [
+            "--literal-pathspecs",
             "diff",
             "--name-status",
             "--no-renames",
@@ -678,6 +715,7 @@ const layer = Layer.effect(
           ])).text.trim()
           const status = statusText.startsWith("A") ? "added" : statusText.startsWith("D") ? "deleted" : "modified"
           const stats = (yield* repositoryOperation("diff", input.repository, [
+            "--literal-pathspecs",
             "diff",
             "--numstat",
             "--no-renames",
@@ -690,6 +728,7 @@ const layer = Layer.effect(
           const patch = binary
             ? ""
             : (yield* repositoryOperation("diff", input.repository, [
+                "--literal-pathspecs",
                 "diff",
                 `--unified=${input.context ?? 3}`,
                 "--no-renames",
@@ -711,6 +750,7 @@ const layer = Layer.effect(
 
     const entry = Effect.fnUntraced(function* (repository: Repository, tree: TreeID, file: RelativePath) {
       const text = (yield* repositoryOperation("restore", repository, [
+        "--literal-pathspecs",
         "ls-tree",
         "-z",
         tree,
@@ -843,7 +883,13 @@ const layer = Layer.effect(
               ([file, tree]) =>
                 Effect.gen(function* () {
                   if (yield* entry(input.repository, tree, file)) {
-                    yield* repositoryOperation("restore", input.repository, ["checkout", tree, "--", file])
+                    yield* repositoryOperation("restore", input.repository, [
+                      "--literal-pathspecs",
+                      "checkout",
+                      tree,
+                      "--",
+                      file,
+                    ])
                     return
                   }
                   yield* fs.remove(path.join(input.repository.worktree, file), { recursive: true, force: true }).pipe(
@@ -864,14 +910,16 @@ const layer = Layer.effect(
         ),
     )
 
-    const checkoutTree = Effect.fn("Git.tree.checkout")((input: { repository: Repository; tree: TreeID }) =>
-      locked(
-        input.repository,
-        Effect.gen(function* () {
-          yield* repositoryOperation("restore", input.repository, ["read-tree", input.tree])
-          yield* repositoryOperation("restore", input.repository, ["checkout-index", "--all", "--force"])
-        }),
-      ),
+    const checkoutTree = Effect.fn("Git.tree.checkout")(
+      (input: { repository: Repository; tree: TreeID; exclude?: readonly RelativePath[] }) =>
+        locked(
+          input.repository,
+          Effect.gen(function* () {
+            yield* repositoryOperation("restore", input.repository, ["read-tree", input.tree])
+            yield* prune(input.repository, input.exclude)
+            yield* repositoryOperation("restore", input.repository, ["checkout-index", "--all", "--force"])
+          }),
+        ),
     )
 
     const capture = Effect.fn("Git.change.capture")(function* (input: { repository: Repository; path: AbsolutePath }) {

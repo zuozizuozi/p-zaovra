@@ -128,6 +128,26 @@ const layer = Layer.effect(
       return AbsolutePath.make(path.join(global.data, "s", key.slice(0, 26)))
     })
 
+    // Opening a parent repository (for example a dotfiles worktree) can
+    // otherwise snapshot the session database and even the snapshot store
+    // itself. Resolve links as well as the spelling used by the profile.
+    const folders = [global.data, global.cache, global.config, global.state, global.tmp, global.log, root, gitDirectory]
+    const resolved = source
+      ? yield* Effect.forEach(folders, (folder) => fs.realPath(folder).pipe(Effect.orElseSucceed(() => folder)))
+      : []
+    const internal = Array.from(new Set([...folders, ...resolved]))
+      .filter((folder) => path.relative(worktree, folder) && FSUtil.contains(worktree, folder))
+      .filter(
+        (folder, _, all) => !all.some((parent) => path.relative(parent, folder) && FSUtil.contains(parent, folder)),
+      )
+    const exclude = internal.map((folder) =>
+      RelativePath.make(path.relative(worktree, folder).replaceAll(path.sep, "/")),
+    )
+    const visible = (file: RelativePath) => {
+      const absolute = path.resolve(worktree, file)
+      return !internal.some((folder) => FSUtil.contains(folder, absolute) || FSUtil.contains(absolute, folder))
+    }
+
     const scope = Effect.fnUntraced(function* () {
       const directory = yield* fs
         .realPath(location.directory)
@@ -168,6 +188,7 @@ const layer = Layer.effect(
             repository: repo,
             scopes: [yield* scope()],
             ignores: source,
+            exclude,
             maximumUntrackedFileBytes: 2 * 1024 * 1024,
           }),
         )
@@ -193,7 +214,9 @@ const layer = Layer.effect(
       if (FileBackup.isID(input.from) || FileBackup.isID(input.to))
         return yield* backups.files(input).pipe(Effect.mapError((cause) => failure("files", cause)))
       const comparison = yield* compare("files", input)
-      const files = yield* git.tree.files(comparison).pipe(Effect.mapError((cause) => failure("files", cause)))
+      const files = (yield* git.tree
+        .files(comparison)
+        .pipe(Effect.mapError((cause) => failure("files", cause)))).filter(visible)
       if (!source) return files
       const ignored = yield* git.index
         .ignored({ repository: source, paths: files })
@@ -205,7 +228,9 @@ const layer = Layer.effect(
       if (FileBackup.isID(input.from) || FileBackup.isID(input.to))
         return yield* backups.diff(input).pipe(Effect.mapError((cause) => failure("diff", cause)))
       const comparison = yield* compare("diff", input)
-      const files = yield* git.tree.files(comparison).pipe(Effect.mapError((cause) => failure("diff", cause)))
+      const files = (yield* git.tree.files(comparison).pipe(Effect.mapError((cause) => failure("diff", cause)))).filter(
+        visible,
+      )
       const ignored = source
         ? yield* git.index
             .ignored({ repository: source, paths: files })
@@ -215,7 +240,7 @@ const layer = Layer.effect(
         .diff({
           ...comparison,
           context: input.context,
-          paths: (input.paths ?? files).filter((file) => !ignored.has(file)),
+          paths: (input.paths ?? files).filter((file) => visible(file) && !ignored.has(file)),
         })
         .pipe(Effect.mapError((cause) => failure("diff", cause)))
     })
@@ -226,6 +251,8 @@ const layer = Layer.effect(
         const absolute = path.resolve(worktree, file)
         if (!FSUtil.contains(worktree, absolute))
           return yield* new Error({ operation, message: `Path escapes the project: ${file}` })
+        if (!visible(file))
+          return yield* new Error({ operation, message: "Cannot undo changes to the application profile" })
         files.set(file, Git.TreeID.make(snapshot))
       }
       return files
@@ -254,6 +281,7 @@ const layer = Layer.effect(
           repository: repo,
           scopes: Array.from(files.keys()),
           ignores: source,
+          exclude,
           maximumUntrackedFileBytes: 2 * 1024 * 1024,
         })
         .pipe(Effect.mapError((cause) => failure("preview", cause)))
@@ -316,7 +344,7 @@ const layer = Layer.effect(
     const checkout = Effect.fn("Snapshot.checkout")(function* (snapshot: ID) {
       const repo = yield* repository().pipe(Effect.mapError((cause) => failure("restore", cause)))
       yield* git.tree
-        .checkout({ repository: repo, tree: Git.TreeID.make(snapshot) })
+        .checkout({ repository: repo, tree: Git.TreeID.make(snapshot), exclude })
         .pipe(Effect.mapError((cause) => failure("restore", cause)))
     })
 
