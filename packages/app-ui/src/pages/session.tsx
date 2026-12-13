@@ -42,6 +42,7 @@ import { ButtonV2 } from "@zaovra-ai/ui/v2/button-v2"
 import { createAutoScroll } from "@zaovra-ai/ui/hooks"
 import { previewSelectedLines } from "@zaovra-ai/session-ui/pierre/selection-bridge"
 import { Button } from "@zaovra-ai/ui/button"
+import { toaster } from "@zaovra-ai/ui/toast"
 import { showToast } from "@/utils/toast"
 import { base64Encode, checksum } from "@zaovra-ai/core/util/encode"
 import { useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router"
@@ -2028,6 +2029,14 @@ export default function Page() {
     }
   }
 
+  let withdrawal: { sessionID: string; id: string; toast: number } | undefined
+  const dismissWithdrawal = () => {
+    if (!withdrawal) return
+    toaster.dismiss(withdrawal.toast)
+    withdrawal = undefined
+  }
+  onCleanup(dismissWithdrawal)
+
   const removeFollowup = async (id: string) => {
     const sessionID = params.id
     if (!sessionID || sdk().serverExited) return
@@ -2035,6 +2044,8 @@ export default function Page() {
 
     const item = queuedFollowups().find((entry) => entry.id === id)
     if (!item) return
+    const owner = sessionOwnership.capture()
+    if (withdrawal?.sessionID === sessionID && withdrawal.id === id) dismissWithdrawal()
 
     const client = sdk().client
     const target = serverSync()
@@ -2057,12 +2068,15 @@ export default function Page() {
         const confirmed = () => target.session.inputCancelled(sessionID, id)
         if (!confirmed()) await target.session.sync(sessionID, { force: true }).catch(() => undefined)
         if (!conflict && confirmed()) return true
+        if (!owner.current()) return false
         if (!conflict) {
-          showToast({
+          dismissWithdrawal()
+          const toast = showToast({
             variant: "error",
             title: language.t("session.followupDock.unknown"),
             description: language.t("session.followupDock.check"),
           })
+          withdrawal = { sessionID, id, toast }
           return false
         }
       }

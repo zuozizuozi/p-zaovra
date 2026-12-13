@@ -243,6 +243,7 @@ test("701 steer and queue admissions appear as labeled bubbles", async ({ page }
           message: "Input is missing or has already entered execution",
         },
       })
+    if (calls.length === 2) return route.abort("connectionreset")
     await receipt.promise
     pending.pop()
     return route.fulfill({ json: { data: { ...queued, cancelledSeq: 7 } } })
@@ -251,8 +252,13 @@ test("701 steer and queue admissions appear as labeled bubbles", async ({ page }
   await expect(page.getByText("未能撤回。消息可能已开始执行，请核对当前对话。", { exact: true })).toBeVisible()
   await expect(page.getByText("稍后排队701", { exact: true })).toBeVisible()
   await remove.click()
+  const unconfirmed = page.getByText("未收到撤回确认", { exact: true })
+  await expect(unconfirmed).toBeVisible()
+  await expect(page.getByText("稍后排队701", { exact: true })).toBeVisible()
+  await remove.click()
   try {
     await expect(remove).toBeDisabled()
+    await expect(unconfirmed).toHaveCount(0, { timeout: 2_000 })
     await expect(page.getByText("稍后排队701", { exact: true })).toBeVisible()
   } finally {
     receipt.resolve()
@@ -261,7 +267,7 @@ test("701 steer and queue admissions appear as labeled bubbles", async ({ page }
   await expect(page.getByText("稍后排队701", { exact: true })).toHaveCount(0)
   await expect(page.getByText("立即插入701", { exact: true })).toBeVisible()
   await expect(input).toHaveText("本地草稿保留")
-  expect(calls).toEqual(Array(2).fill("/api/session/" + sessionID + "/input/msg_701_queue/cancel"))
+  expect(calls).toEqual(Array(3).fill("/api/session/" + sessionID + "/input/msg_701_queue/cancel"))
 })
 
 test("701 an expired permission becomes noninteractive with readable feedback", async ({ page }) => {
