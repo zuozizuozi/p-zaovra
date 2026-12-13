@@ -269,7 +269,7 @@ export const overlap = Effect.fn("SessionOperation.overlap")(function* (
       aggregate_id: EventTable.aggregate_id,
       seq: EventTable.seq,
       type: EventTable.type,
-      data: EventTable.data,
+      data: sql`json_remove(${EventTable.data}, '$.details.snapshot')`.mapWith(EventTable.data),
     })
     .from(EventTable)
     .where(
@@ -280,7 +280,7 @@ export const overlap = Effect.fn("SessionOperation.overlap")(function* (
         or(
           eq(EventTable.type, ended),
           eq(EventTable.type, failed),
-          SessionAttempt.trace,
+          SessionAttempt.history,
           and(eq(EventTable.type, progress), sql`json_extract(${EventTable.data}, '$.category') = 'operation'`),
         ),
       ),

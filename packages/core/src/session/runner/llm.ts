@@ -3004,6 +3004,11 @@ const layer = Layer.effect(
       const hasQueue = hasSteer ? false : yield* SessionInput.hasPending(db, input.sessionID, "queue")
       if (!input.force && !hasSteer && !hasQueue) return
       const barrier = !input.force || hasQueue ? yield* SessionAttempt.resumeBarrier(db, input.sessionID) : undefined
+      // A queued request can arrive from a different window after the old process
+      // died, even when that process never published Step.Started or Step.Failed.
+      // Its admission cannot stand in for consent to resume the interrupted task.
+      const deferQueue = hasQueue && (barrier?.compaction || (yield* SessionAttempt.interrupted(db, input.sessionID)))
+      if (deferQueue && !input.force) return
       if (!input.force && barrier) {
         const pending = yield* SessionInput.pending(db, input.sessionID)
         if (
@@ -3107,7 +3112,7 @@ const layer = Layer.effect(
       // before promoting the next one into its context.
       let promotion: SessionInput.Delivery | undefined = hasSteer
         ? "steer"
-        : hasQueue && !barrier?.compaction
+        : hasQueue && !deferQueue
           ? "queue"
           : undefined
       let shouldRun = input.force || hasSteer || hasQueue

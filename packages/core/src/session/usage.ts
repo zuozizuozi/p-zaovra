@@ -90,7 +90,7 @@ export const readTotal = Effect.fn("SessionUsage.readTotal")(function* (sessionI
       aggregate_id: EventTable.aggregate_id,
       seq: EventTable.seq,
       type: EventTable.type,
-      data: sql`json_remove(${EventTable.data}, '$.text', '$.recent', '$.prompt', '$.files', '$.snapshot')`.mapWith(
+      data: sql`json_remove(${EventTable.data}, '$.text', '$.recent', '$.prompt', '$.files', '$.snapshot', '$.details.snapshot')`.mapWith(
         EventTable.data,
       ),
     })
@@ -98,7 +98,7 @@ export const readTotal = Effect.fn("SessionUsage.readTotal")(function* (sessionI
     .where(
       and(
         eq(EventTable.aggregate_id, sessionID),
-        or(inArray(EventTable.type, types.slice(0, 6)), SessionAttempt.trace),
+        or(inArray(EventTable.type, types.slice(0, 6)), SessionAttempt.history),
       ),
     )
     .all()

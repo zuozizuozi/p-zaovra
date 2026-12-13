@@ -2582,6 +2582,63 @@ describe("S2 fixed recovery matrix", () => {
     }),
   )
 
+  for (const manual of ["force", "steer", "recover"] as const)
+    it.effect(`defers a late queue admission after process exit until explicit ${manual}`, () =>
+      Effect.gen(function* () {
+        yield* setup
+        const session = yield* SessionV2.Service
+        const runner = yield* SessionRunner.Service
+        const events = yield* EventV2.Service
+        const { db } = yield* Database.Service
+        const original = "Check the original order"
+        const later = "Only then open the next order"
+        yield* session.prompt({ sessionID, prompt: Prompt.make({ text: original }), resume: false })
+        yield* SessionInput.promoteSteers(db, events, sessionID, Number.MAX_SAFE_INTEGER)
+        yield* SessionProgress.record(events, sessionID, "cache", {
+          phase: "attempt",
+          requestID: "request-before-exit",
+          attempt: { id: "call-before-exit", phase: "start" },
+        })
+        const previous = yield* session.outcome(sessionID)
+        expect(previous.state).toBe("interrupted")
+
+        const queued = yield* session.prompt({
+          sessionID,
+          prompt: Prompt.make({ text: later }),
+          delivery: "queue",
+          resume: false,
+        })
+        responses = [repairStop("first"), repairStop("second")]
+        yield* runner.run({ sessionID, force: false })
+        yield* runner.run({ sessionID, force: false })
+        expect(requests).toHaveLength(0)
+        expect((yield* session.pendingInputs(sessionID)).map((row) => row.id)).toEqual([queued.id])
+        expect((yield* session.outcome(sessionID)).state).toBe("interrupted")
+        expect((yield* SessionUsageQuery.read(sessionID)).total).toMatchObject({ calls: 1, unreported: 1 })
+
+        if (manual === "recover") {
+          yield* session.recover({ sessionID, messageID: previous.messageID!, action: "continue" })
+          yield* session.wait(sessionID)
+        } else if (manual === "steer") {
+          yield* session.prompt({
+            sessionID,
+            prompt: Prompt.make({ text: "Continue the original check" }),
+            resume: false,
+          })
+          yield* runner.run({ sessionID, force: false })
+        } else yield* session.resume(sessionID)
+        expect(requests).toHaveLength(2)
+        expect(userTexts(requests[0]!)).toContain(original)
+        expect(userTexts(requests[0]!)).not.toContain(later)
+        expect(userTexts(requests[1]!).filter((text) => text === later)).toHaveLength(1)
+        expect(yield* session.pendingInputs(sessionID)).toEqual([])
+        const expected = { calls: 3, unreported: 1, total: 120_200 }
+        expect((yield* SessionUsageQuery.read(sessionID)).total).toMatchObject(expected)
+        expect(yield* SessionUsageQuery.readTotal(sessionID)).toMatchObject(expected)
+        expect((yield* session.outcome(sessionID)).state).toBe("completed_unverified")
+      }),
+    )
+
   it.effect("explicit recovery after a lost response cannot reissue a successful local mutation", () =>
     Effect.gen(function* () {
       yield* setup

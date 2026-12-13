@@ -164,6 +164,19 @@ test("lost provider attempts are unknown before the first assistant event and se
     expect(SessionUsageQuery.summarize([...rows, ...next]).total).toMatchObject({ calls: 2, unreported: 1, total: 165 })
   }
   expect(SessionUsageQuery.summarize([...lost, trace(5, "req2", "start")]).total.unreported).toBe(2)
+  // Explicit resume may create a request without a new Prompted event. A
+  // response without transport telemetry belongs to that new request.
+  const resumed = row("session.next.quality.progress.1", 3, {
+    category: "cache",
+    details: { phase: "request", requestID: "resumed" },
+  })
+  expect(SessionUsageQuery.summarize([...lost, resumed]).total).toMatchObject({ calls: 1, unreported: 1 })
+  const finished = [start(4, "msg_after"), trace(5, "resumed", "usage"), end(6, "msg_after")]
+  expect(SessionUsageQuery.summarize([...lost, resumed, ...finished]).total).toMatchObject({
+    calls: 2,
+    unreported: 1,
+    total: 165,
+  })
   expect(
     SessionUsageQuery.summarize([...lost, ...lost.map((item) => ({ ...item, aggregate_id: "ses_other" }))]).total
       .unreported,

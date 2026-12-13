@@ -36,6 +36,17 @@ export const trace = and(
 )
 
 type Row = { aggregate_id: string; seq: number; type: string; data: Record<string, unknown> }
+
+// A request boundary separates owners in replay, but is not an attempt and
+// must not by itself change whether an interrupted session can be resumed.
+export const history = or(
+  trace,
+  and(
+    eq(EventTable.type, progress),
+    sql`json_extract(${EventTable.data}, '$.category') = 'cache'`,
+    sql`json_extract(${EventTable.data}, '$.details.phase') = 'request'`,
+  ),
+)
 type Lost = { session: string; seq: number; requestID: string; assistant?: string; round?: number }
 
 // The provider can finish minutes before a local tool. Keep the token split
@@ -129,6 +140,12 @@ export function missing(rows: readonly Row[]) {
       }
       if (!detail?.requestID) continue
       const key = session + ":" + detail.requestID
+      if (detail.phase === "request" && active.get(session) !== key) {
+        // An explicit resume can start a new stream without a new prompt or
+        // attempt telemetry. Its first step cannot settle a previous request.
+        active.delete(session)
+        continue
+      }
       if (detail.phase === "usage") {
         // A finalized stream isn't a settled assistant step. A legacy
         // interrupted tool without a receipt still represents one unknown.
