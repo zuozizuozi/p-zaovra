@@ -59,6 +59,7 @@ export type PromptInputV2ComposerController = PromptInputV2Interaction & {
 
 export function PromptInputV2Composer(props: PromptInputV2ComposerProps) {
   const tabs = useTabs()
+  const local = useLocal()
   useFeedbackModel(() => props.controller.model.selection.current())
   const command = useCommand()
   const language = useLanguage()
@@ -100,7 +101,12 @@ export function PromptInputV2Composer(props: PromptInputV2ComposerProps) {
   useEditHandler(props)
 
   return (
-    <div class="flex flex-col gap-3">
+    <div class="flex flex-col gap-3" data-agent-ready={!!local.agent.current()}>
+      <Show when={!tabs.composerPending() && !local.agent.current() && props.controller.canSubmit()}>
+        <div data-component="prompt-agent-unavailable" role="status" class="px-3 text-xs text-v2-text-text-muted">
+          {language.t("prompt.agent.unavailable")}
+        </div>
+      </Show>
       <PromptInputV2
         disabled={tabs.composerPending()}
         attachLabel={language.t("prompt.addFiles")}

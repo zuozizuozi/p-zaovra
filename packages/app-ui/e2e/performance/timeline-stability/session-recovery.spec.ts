@@ -574,7 +574,7 @@ test("pending recovery queries keep the virtual timeline and composer connected"
   await page.reload({ waitUntil: "domcontentloaded" })
   await page.getByRole("button", { name: "Jump to latest", exact: true }).click()
   const recovery = page.locator('[data-component="session-recovery"]')
-  const retry = recovery.getByRole("button", { name: "common.retry", exact: true })
+  const retry = recovery.getByRole("button", { name: "Retry", exact: true })
   await expect(retry).toBeVisible()
   const editor = page.locator('[data-component="prompt-input"][contenteditable="true"]')
   await editor.fill("Keep this draft through the recovery request")

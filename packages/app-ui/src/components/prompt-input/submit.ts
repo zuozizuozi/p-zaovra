@@ -507,7 +507,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         description: language.t("prompt.toast.agentUnavailable.description"),
         actions: [
           {
-            label: language.t("common.retry"),
+            label: language.t("prompt.agent.reload"),
             onClick: () =>
               void server.queryClient
                 .fetchQuery(server.queryOptions.agents(directory))

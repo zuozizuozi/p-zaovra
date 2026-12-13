@@ -1002,6 +1002,7 @@ export const dict = {
   "common.loading": "Loading",
   "common.loading.ellipsis": "...",
   "common.cancel": "Cancel",
+  "common.retry": "Retry",
   "common.clear": "Clear",
   "common.open": "Open",
   "common.connect": "Connect",
@@ -1077,9 +1078,11 @@ export const dict = {
   "prompt.toast.modelUnavailable.title": "Selected model is unavailable",
   "prompt.toast.modelUnavailable.description":
     "The selected model is not in the connected provider catalog. Open model settings to check its provider and model ID. No request was sent.",
-  "prompt.toast.agentUnavailable.title": "Agent is not ready",
+  "prompt.agent.unavailable": "The agent is unavailable. Your draft is unsent. Send it when this notice clears.",
+  "prompt.agent.reload": "Reload agents",
+  "prompt.toast.agentUnavailable.title": "Message not sent",
   "prompt.toast.agentUnavailable.description":
-    "The project agent configuration has not loaded. This does not mean your API key is invalid. No request was sent.",
+    "Your draft is saved. Reloading only fetches the project’s agent configuration. Send again when ready.",
   "prompt.toast.modelAgentRequired.description": "Choose an agent and model before sending a prompt.",
   "prompt.toast.worktreeCreateFailed.title": "Failed to create worktree",
   "prompt.toast.sessionCreateFailed.title": "Failed to create session",

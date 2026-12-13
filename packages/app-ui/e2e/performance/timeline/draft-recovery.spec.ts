@@ -8,6 +8,39 @@ import {
   stressSessionHref,
 } from "./timeline-test-helpers"
 
+test("an early Enter leaves the draft unsent while project agents are loading", async ({ page }) => {
+  await mockStressTimeline(page)
+  await installTimelineSettings(page)
+  const draftID = "waiting_on_agents"
+  await installStressSessionTabs(page, { desktop: true, draftID })
+  const agents = Promise.withResolvers<void>()
+  const writes: string[] = []
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname
+    if (request.method() === "POST" && path.startsWith("/api/session")) writes.push(path)
+  })
+  await page.route("**/api/agent*", async (route) => {
+    await agents.promise
+    await route.fallback()
+  })
+  const editor = page.locator('[data-component="prompt-input"][contenteditable=true]')
+  const status = page.locator('[data-component="prompt-agent-unavailable"]')
+  const text = "Keep this draft until I send it"
+  try {
+    await page.goto(stressDraftHref(draftID), { waitUntil: "domcontentloaded" })
+    await editor.fill(text)
+    await editor.press("Enter")
+    await expect(status).toContainText("unsent")
+    await expect(editor).toHaveText(text)
+    expect(writes).toEqual([])
+  } finally {
+    agents.resolve()
+  }
+  await expect(status).toBeHidden()
+  await expect(editor).toHaveText(text)
+  expect(writes).toEqual([])
+})
+
 for (const boundary of ["lineage", "location"] as const) {
   test(`a real session route stays visible while ${boundary} loads`, async ({ page }) => {
     await mockStressTimeline(page)
