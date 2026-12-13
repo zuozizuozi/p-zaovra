@@ -537,23 +537,13 @@ export function checkReferenceProblem(
     : `callID ${id} exists but is not an eligible verification check`
 }
 
-export function derive(
+function collectChecks(
   messages: readonly SessionMessage.Message[],
-  active: boolean,
-  snapshot?: string,
-  targets: readonly { path: string; digest: string }[] = [],
-  required: readonly string[] = ["build", "test", "lint"],
-  liveBackgroundShells: ReadonlySet<string> = new Set(),
+  snapshot: string | undefined,
+  targets: readonly { path: string; digest: string }[],
   directory?: string,
-  artifacts: readonly DeliveryAudit.Observation[] = [],
-  observationsComplete = true,
-  verificationEnabled = messages.findLast((message) => message.type === "assistant")?.metadata?.verificationEnabled ===
-    true,
-): SessionOutcome.Info {
+) {
   const turn = acceptanceHistory(messages)
-  const start = turn.findLastIndex((message) => message.type === "user")
-  const latest = turn.slice(Math.max(0, start))
-  const last = latest.findLast((message) => message.type === "assistant")
   const checks = new Map<string, SessionOutcome.Check>()
   const failedAssertions = new Map<string, { check: SessionOutcome.Check; digest: string }>()
   const created = taskCreatedFiles(turn, directory)
@@ -767,6 +757,45 @@ export function derive(
       }
     }
   }
+  return { turn, checks, failedAssertions, contract, fresh }
+}
+
+// Only a currently valid rerun can retire a failure. Inspect those endpoints
+// first, before a large, unrelated suite consumes the closing review budget.
+export function inspectionPlan(messages: readonly SessionMessage.Message[], directory: string) {
+  const checks = [...collectChecks(messages, undefined, [], directory).checks.values()]
+  const endpoints = new Set(
+    checks.flatMap((check) => (check.supersededBy && !check.execution ? [check.supersededBy] : [])),
+  )
+  const paths = (check: SessionOutcome.Check) =>
+    [...(check.targets ?? []), ...(check.assertions ?? [])].map((target) => target.path)
+  const reruns = checks.filter((check) => endpoints.has(check.callID))
+  const priority = new Set(reruns.flatMap(paths))
+  return {
+    paths: [...new Set([...priority, ...checks.flatMap(paths)])],
+    priority,
+    requiresSnapshot: reruns.some((check) => !check.targets?.length),
+    snapshot: checks.some((check) => !check.targets?.length),
+  }
+}
+
+export function derive(
+  messages: readonly SessionMessage.Message[],
+  active: boolean,
+  snapshot?: string,
+  targets: readonly { path: string; digest: string }[] = [],
+  required: readonly string[] = ["build", "test", "lint"],
+  liveBackgroundShells: ReadonlySet<string> = new Set(),
+  directory?: string,
+  artifacts: readonly DeliveryAudit.Observation[] = [],
+  observationsComplete = true,
+  verificationEnabled = messages.findLast((message) => message.type === "assistant")?.metadata?.verificationEnabled ===
+    true,
+): SessionOutcome.Info {
+  const { turn, checks, failedAssertions, contract, fresh } = collectChecks(messages, snapshot, targets, directory)
+  const start = turn.findLastIndex((message) => message.type === "user")
+  const latest = turn.slice(Math.max(0, start))
+  const last = latest.findLast((message) => message.type === "assistant")
   // A replacement must still exist and pass after later reruns in this history.
   for (const [key, check] of checks) {
     if (

@@ -566,6 +566,10 @@ for (const mode of ["snapshot", "targets"] as const) {
         [],
       )
     const fixed = inspect()
+    const plan = SessionOutcome.inspectionPlan([{ ...assistant, content: [check("red", 1), check("green", 0)] }], cwd)
+    expect(plan.requiresSnapshot).toBe(mode === "snapshot")
+    expect(plan.priority.has(test.path)).toBe(true)
+    expect(plan.priority.has(source.path)).toBe(mode === "targets")
     expect(fixed.checks.find((item) => item.callID === "red")?.supersededBy).toBe("green")
     expect(fixed.verification).toBe("verified")
     expect(inspect("later").verification).toBe("failed")
@@ -2409,6 +2413,26 @@ for (const different of ["cwd", "target"])
     expect(result.checks).toHaveLength(2)
     expect(result.state).toBe("failed")
   })
+test("closing inspection prioritizes failed checks' reruns ahead of an unrelated oversized suite", () => {
+  const cwd = path.resolve("project")
+  const extra = Array.from({ length: 42 }, (_, index) => path.join(cwd, `extra-${index}.test.cjs`))
+  const file = path.join(cwd, "product.test.cjs")
+  const content = [
+    evidence302("large", 0, cwd, extra, 1),
+    evidence302("broken", 1, cwd, [file], 2),
+    evidence302("fixed", 0, cwd, [file], 3),
+  ]
+  const messages = [{ ...assistant, content }]
+  const plan = SessionOutcome.inspectionPlan(messages, cwd)
+  expect(plan.paths).toEqual([file, ...extra])
+  expect([...plan.priority]).toEqual([file])
+  const current = plan.paths.map((path, index) => ({ path, digest: index < 32 ? "same" : "" }))
+  const checked = SessionOutcome.derive(messages, false, undefined, current, [])
+  expect(checked.checks.find((check) => check.callID === "broken")?.supersededBy).toBe("fixed")
+  current[0]!.digest = "changed"
+  expect(SessionOutcome.derive(messages, false, undefined, current, []).verification).toBe("failed")
+})
+
 test("302 O2 target ordering is scope-independent and a new run repairs the same scope", () => {
   const cwd = path.resolve("a"),
     targets = [path.join(cwd, "one.cjs"), path.join(cwd, "two.cjs")]

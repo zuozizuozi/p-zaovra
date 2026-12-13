@@ -2360,27 +2360,11 @@ const layer = Layer.effect(
               DeliveryContract.gaps(requirements.entries, [], []).length ||
               deliveryReview
             ) {
-              const preliminary = SessionOutcome.derive(
-                messages,
-                false,
-                undefined,
-                [],
-                [],
-                undefined,
-                location.directory,
-              )
+              const plan = SessionOutcome.inspectionPlan(messages, location.directory)
               const observation = yield* restore(
                 Effect.gen(function* () {
-                  const targets = yield* SessionOutcome.fingerprint(
-                    fs,
-                    preliminary.checks.flatMap((check) =>
-                      [...(check.targets ?? []), ...(check.assertions ?? [])].map((target) => target.path),
-                    ),
-                    DeliveryAudit.budget,
-                  )
-                  const snapshot = preliminary.checks.some((check) => !check.targets?.length)
-                    ? yield* snapshots.capture()
-                    : undefined
+                  const targets = yield* SessionOutcome.fingerprint(fs, plan.paths, DeliveryAudit.budget)
+                  const snapshot = plan.snapshot ? yield* snapshots.capture() : undefined
                   const artifacts = yield* DeliveryAudit.inspect(fs, location.directory, requirements.entries)
                   const outcome = SessionOutcome.derive(
                     messages,
@@ -2394,6 +2378,9 @@ const layer = Layer.effect(
                   )
                   return {
                     outcome,
+                    inspected:
+                      (!plan.requiresSnapshot || !!snapshot) &&
+                      !targets.some((file) => !file.digest && plan.priority.has(file.path)),
                     hard: DeliveryContract.gaps(
                       requirements.entries,
                       artifacts,
@@ -2417,10 +2404,14 @@ const layer = Layer.effect(
                   job.metadata?.sessionID === session.id &&
                   (job.type !== "bash" || job.metadata?.kind !== "preview"),
               )
-              const outcome = Option.isSome(observation) ? observation.value.outcome : preliminary
-              const hard = Option.isSome(observation) ? observation.value.hard : []
+              const outcome = Option.isSome(observation)
+                ? observation.value.outcome
+                : SessionOutcome.derive(messages, false, undefined, [], [], undefined, location.directory)
+              // An uninspected replacement is not evidence for another model request.
+              const observed = Option.isSome(observation) && observation.value.inspected
+              const hard = observed ? observation.value.hard : []
               // No hard gap means no new repair cycle and no extra provider call.
-              if (hard.length || deliveryReview || Option.isNone(observation)) {
+              if (hard.length || deliveryReview || !observed) {
                 const pricing = model.pricing
                   ? { ...model.pricing, cost: deliveryReceipt?.costs ?? model.pricing.cost }
                   : undefined
@@ -2452,7 +2443,7 @@ const layer = Layer.effect(
                   { system: baseRequest.system, messages: baseRequest.messages, tools: baseRequest.tools },
                 )
                 const decision = DeliveryContract.decide({
-                  observed: Option.isSome(observation),
+                  observed,
                   outcomeUnknown: outcome.outcomeUnknown,
                   pending,
                   turns,
