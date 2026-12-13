@@ -178,6 +178,8 @@ const refresh = () => document.querySelector<HTMLButtonElement>('[data-action="s
 
 test("a project refresh is explicit, serialized and bound to its location", async () => {
   await mount()
+  expect(document.querySelectorAll('[data-action="settings-memory-refresh"]')).toHaveLength(1)
+  expect(refresh().closest('[data-slot="settings-memory-section"]')).toBeNull()
   expect(calls).toHaveLength(0)
   held = Promise.withResolvers<void>()
   refresh().click()

@@ -373,25 +373,6 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
               }}
             </For>
           </Show>
-          <Show when={directory()}>
-            <SettingsRowV2
-              title={language.t("settings.memory.refresh.title")}
-              description={
-                <span role={state.refresh === "failed" ? "alert" : "status"}>
-                  {language.t(`settings.memory.refresh.${state.refresh ?? "description"}`)}
-                </span>
-              }
-            >
-              <ButtonV2
-                data-action="settings-memory-refresh"
-                variant="neutral"
-                disabled={!canRefresh()}
-                onClick={() => void refresh()}
-              >
-                {language.t("settings.memory.refresh.action")}
-              </ButtonV2>
-            </SettingsRowV2>
-          </Show>
         </SettingsListV2>
         <Show
           when={
@@ -540,6 +521,25 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
               </label>
             </fieldset>
           </SettingsRowV2>
+          <Show when={directory()}>
+            <SettingsRowV2
+              title={language.t("settings.memory.refresh.title")}
+              description={
+                <span role={state.refresh === "failed" ? "alert" : "status"}>
+                  {language.t(`settings.memory.refresh.${state.refresh ?? "description"}`)}
+                </span>
+              }
+            >
+              <ButtonV2
+                data-action="settings-memory-refresh"
+                variant="neutral"
+                disabled={!canRefresh()}
+                onClick={() => void refresh()}
+              >
+                {language.t("settings.memory.refresh.action")}
+              </ButtonV2>
+            </SettingsRowV2>
+          </Show>
         </SettingsListV2>
         <Show when={state.configError}>
           <p role="alert">{language.t("settings.memory.config.failed")}</p>
