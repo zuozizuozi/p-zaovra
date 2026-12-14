@@ -101,7 +101,11 @@ function mount(blocked = false, before = false) {
       basisSeq: 8,
       status: blocked ? "failed" : "exploratory",
       reason: blocked ? "tool-error" : "exploratory-miss",
-      ...(blocked ? {} : { evidence: { assistantMessageID: written.messageID, callID: written.callID, settledSeq: written.settledSeq } }),
+      ...(blocked
+        ? {}
+        : {
+            evidence: { assistantMessageID: written.messageID, callID: written.callID, settledSeq: written.settledSeq },
+          }),
     },
   }
   const tools = blocked ? [reported] : [reported, written]
@@ -258,6 +262,48 @@ test("English terminal headings render stopped and interrupted without an idle l
     dispose()
   }
 })
+
+for (const locale of ["zh", "en"] as const)
+  test(`background queries and cancellation requests never count as command runs in ${locale}`, async () => {
+    const labels: Record<string, string> = locale === "zh" ? app.dict : (await import("../../src/i18n/en")).dict
+    const host = document.createElement("div")
+    const job = (action: string): ToolPart => ({
+      ...success,
+      id: action,
+      callID: action,
+      tool: "bash_job",
+      state: { status: "running", input: { action, job_id: "original" }, time: { start: 4 } },
+    })
+    const [state, setState] = createStore({ tools: [job("get")] })
+    const dispose = render(
+      () => (
+        <I18nProvider
+          value={{
+            locale: () => locale,
+            t: (key, params) =>
+              (labels[key] ?? key).replace(/{{\s*(\w+)\s*}}/g, (_, name) => String(params?.[name] ?? "")),
+          }}
+        >
+          <TurnProcessSummary tools={state.tools} folded onToggle={() => {}} />
+        </I18nProvider>
+      ),
+      host,
+    )
+    const summary = () => host.querySelector("[data-slot=process-counts]")?.textContent
+    try {
+      expect(summary()).toBe(locale === "zh" ? "查询后台命令 1 次" : "Background command checks · 1")
+      setState("tools", [job("get"), job("wait"), job("cancel"), { ...success, tool: "bash" }])
+      expect(summary()).toBe(
+        locale === "zh"
+          ? "运行 1 条命令、查询后台命令 2 次、请求取消后台命令 1 次"
+          : "Commands run · 1, Background command checks · 2, Background cancellation requests · 1",
+      )
+      setState("tools", [job("legacy")])
+      expect(summary()).toBe(locale === "zh" ? "后台命令操作 1 次" : "Background command operations · 1")
+    } finally {
+      dispose()
+    }
+  })
 
 test("uncertain effects explain that current state must be checked before retrying", () => {
   const host = document.createElement("div")

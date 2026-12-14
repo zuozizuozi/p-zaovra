@@ -34,7 +34,8 @@ test("expanded process groups adjacent edit, browser and command operations with
   ])
   expect(groups.map((g) => (g.type === "context" ? [g.kind, g.refs.length] : ["part", g.ref.partID]))).toEqual([
     ["edit", 2],
-    ["command", 2],
+    ["command", 1],
+    ["job", 1],
     ["browser", 2],
     ["part", "bad"],
     ["part", "prose"],
@@ -57,6 +58,28 @@ test("expanded process groups adjacent edit, browser and command operations with
     ),
   ).toBe(true)
 })
+test("expanded background reads stay distinct from launches and cancellation requests", () => {
+  const job = (action: string): ToolPart => ({
+    ...tool(action, "bash_job"),
+    state: {
+      status: "completed",
+      input: { job_id: "original", action },
+      title: action,
+      output: "",
+      metadata: {},
+      time: { start: 1, end: 2 },
+    },
+  })
+  const groups = group([tool("run", "bash"), job("get"), job("wait"), job("cancel"), tool("next", "bash")])
+  expect(groups.map((item) => item.type === "context" && [item.kind, item.refs.length])).toEqual([
+    ["command", 1],
+    ["jobQuery", 2],
+    ["jobCancel", 1],
+    ["command", 1],
+  ])
+  expect(sameGroups(group([job("get")]), group([{ ...job("cancel"), id: "get" }]))).toBe(false)
+})
+
 test("legacy callers retain individual non-reading tools; unfinished tools never merge", () => {
   const running: ToolPart = { ...tool("running", "write"), state: { status: "running", input: {}, time: { start: 1 } } }
   expect(group([tool("a", "write"), running, tool("b", "edit")]).map((g) => g.type)).toEqual([

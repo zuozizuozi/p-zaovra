@@ -1,6 +1,6 @@
 import { contextGroupTools, groupParts, sameGroups, type PartGroup } from "./message-part-groups"
 import { ReasoningBlock } from "./reasoning-block"
-export { groupParts, sameGroups, type PartGroup, type PartRef } from "./message-part-groups"
+export { groupParts, sameGroups, shellOperation, type PartGroup, type PartRef } from "./message-part-groups"
 import {
   Component,
   createEffect,

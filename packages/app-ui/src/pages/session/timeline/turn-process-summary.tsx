@@ -1,6 +1,6 @@
 import type { AssistantMessage, Part, ToolPart } from "@zaovra-ai/sdk/v2"
 import { useI18n } from "@zaovra-ai/ui/context/i18n"
-import { renderable } from "@zaovra-ai/session-ui/message-part"
+import { renderable, shellOperation } from "@zaovra-ai/session-ui/message-part"
 import { Show, createMemo } from "solid-js"
 import { turnPartFoldable } from "./turn-part-visibility"
 
@@ -48,21 +48,26 @@ export function TurnProcessSummary(props: {
   const i18n = useI18n()
   const counts = createMemo(() => {
     const tools = props.tools.filter((part) => !["todowrite", "question"].includes(part.tool))
-    const edits = tools.filter((part) => ["edit", "write", "apply_patch"].includes(part.tool)).length
-    const commands = tools.filter((part) => ["bash", "bash_job"].includes(part.tool)).length
-    const other = tools.length - edits - commands
-    const failed = tools.filter((part) => part.state.status === "error").length
+    const count = { edit: 0, command: 0, job: 0, jobQuery: 0, jobCancel: 0, other: 0, failed: 0 }
+    for (const part of tools) {
+      if (part.state.status === "error") count.failed++
+      if (["edit", "write", "apply_patch"].includes(part.tool)) count.edit++
+      else count[shellOperation(part) ?? "other"]++
+    }
     return [
       [
         props.thoughts && i18n.t("session.process.thought", { count: props.thoughts }),
-        edits && i18n.t("session.process.edit", { count: edits }),
-        commands && i18n.t("session.process.command", { count: commands }),
-        other && i18n.t("session.process.other", { count: other }),
+        count.edit && i18n.t("session.process.edit", { count: count.edit }),
+        count.command && i18n.t("session.process.command", { count: count.command }),
+        count.jobQuery && i18n.t("session.process.jobQuery", { count: count.jobQuery }),
+        count.jobCancel && i18n.t("session.process.jobCancel", { count: count.jobCancel }),
+        count.job && i18n.t("session.process.job", { count: count.job }),
+        count.other && i18n.t("session.process.other", { count: count.other }),
         props.processes && i18n.t("session.process.record", { count: props.processes }),
       ]
         .filter(Boolean)
         .join(i18n.t("session.process.separator")),
-      failed ? i18n.t("session.process.failed", { count: failed }) : "",
+      count.failed ? i18n.t("session.process.failed", { count: count.failed }) : "",
     ].join("")
   })
   return (

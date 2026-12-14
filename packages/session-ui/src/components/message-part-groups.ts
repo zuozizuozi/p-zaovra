@@ -1,6 +1,17 @@
-import type { Part as PartType } from "@zaovra-ai/sdk/v2"
+import type { Part as PartType, ToolPart } from "@zaovra-ai/sdk/v2"
 
 export const contextGroupTools = new Set(["read", "glob", "grep", "list"])
+
+export function shellOperation(part: ToolPart) {
+  if (part.tool === "bash") return "command"
+  if (part.tool !== "bash_job") return
+  const action = part.state.input?.action
+  if (action === "get" || action === "wait") return "jobQuery"
+  if (action === "cancel") return "jobCancel"
+  return "job"
+}
+
+type ProcessKind = "edit" | "browser" | NonNullable<ReturnType<typeof shellOperation>>
 
 export type PartRef = {
   messageID: string
@@ -16,7 +27,7 @@ export type PartGroup =
   | {
       key: string
       type: "context"
-      kind?: "edit" | "browser" | "command"
+      kind?: ProcessKind
       refs: PartRef[]
     }
 
@@ -50,8 +61,8 @@ export function groupParts(parts: { messageID: string; part: PartType }[], proce
     if (part.type === "tool" && part.state.status !== "error" && contextGroupTools.has(part.tool)) return "context"
     if (!process || part.type !== "tool" || part.state.status !== "completed") return
     if (["write", "edit", "apply_patch"].includes(part.tool)) return "edit"
-    if (["bash", "bash_job"].includes(part.tool)) return "command"
     if (part.tool.startsWith("browser")) return "browser"
+    return shellOperation(part)
   }
   const result: PartGroup[] = []
   let start = -1
@@ -64,10 +75,11 @@ export function groupParts(parts: { messageID: string; part: PartType }[], proce
       start = -1
       return
     }
+    const operation = kind(first.part)
     result.push({
       key: `context:${first.part.id}`,
       type: "context",
-      ...(kind(first.part) !== "context" ? { kind: kind(first.part) as "edit" | "browser" | "command" } : {}),
+      ...(operation !== "context" ? { kind: operation } : {}),
       refs: parts.slice(start, end + 1).map((item) => ({
         messageID: item.messageID,
         partID: item.part.id,
