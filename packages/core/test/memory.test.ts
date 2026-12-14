@@ -986,8 +986,14 @@ describe("memory index", () => {
       for (const newer of [user, note(Memory.Scope.user, "CLOUD-824", 3)]) {
         const index = MemoryContext.index([newer, local], [], limits, tools)
         const rendered = MemoryContext.render("User and project memory", index, limits, tools)
-        expect(rendered).toContain("- [user] [the user asked] 默认导出标记设为 CLOUD-824。")
-        expect(rendered).toContain("- [project] [the user asked] 默认导出标记设为 CLIFF-515。")
+        expect(index).toEqual(
+          expect.arrayContaining([
+            expect.stringContaining("- [user] [the user asked] 默认导出标记设为 CLOUD-824。"),
+            expect.stringContaining("- [project] [the user asked] 默认导出标记设为 CLIFF-515。"),
+          ]),
+        )
+        expect(rendered).toContain("- [user] [explicit request] 默认导出标记设为 CLOUD-824。")
+        expect(rendered).toContain("- [project] [explicit request] 默认导出标记设为 CLIFF-515。")
         expect(rendered).not.toContain("(no entries in this index)")
         expect(rendered.includes("memory_search")).toBe(tools)
         expect(Buffer.byteLength(rendered)).toBeLessThanOrEqual(limits.maxBytes)
@@ -1030,6 +1036,42 @@ describe("memory index", () => {
       const full = MemoryContext.render("User and project memory", ["中".repeat(360)], limits, tools)
       expect(full).toContain("No notes in this index.")
       expect(Buffer.byteLength(full)).toBeLessThanOrEqual(limits.maxBytes)
+    }
+  })
+
+  test("disambiguates requests in the displayed project without changing the saved index or quoted text", () => {
+    const title = "User and project memory, replacing the earlier copy"
+    const project = "- [project] [the user asked] Keep [the user asked] in the example."
+    const personal = "- [user] [the user asked] Write short replies."
+    const observed = "- [project] [preference] Read [the user asked] in the notes."
+    const lines = [project, observed]
+    const value = MemoryContext.render(title, lines)
+    expect(value).toContain("Apply [explicit request] only in its own scope.")
+    expect(value).toContain("- [project] [explicit request] Keep [the user asked] in the example.")
+    expect(value).toContain(observed)
+    expect(value).toContain("- [user] (no entries in this index)")
+    expect(lines).toEqual([project, observed])
+    for (const index of [[personal], [personal, observed], [personal, project + "界".repeat(2000)]]) {
+      const message = MemoryContext.render(title, index)
+      expect(message).toContain(personal)
+      expect(message).not.toContain("[explicit request]")
+    }
+  })
+
+  test("preserves admitted notes even when a longer scope label would exceed the index budget", () => {
+    const limits = { maxLines: 8, maxBytes: 1024 }
+    const title = "User and project memory"
+    const request = "- [project] [the user asked] "
+    const control = "- [project] [preference] ".padEnd(request.length)
+    for (const tools of [true, false]) {
+      for (let length = 350; length <= 700; length++) {
+        const text = "项目 " + "a".repeat(length)
+        const plain = MemoryContext.render(title, [control + text], limits, tools)
+        const scoped = MemoryContext.render(title, [request + text], limits, tools)
+        expect(scoped.includes(text)).toBe(plain.includes(text))
+        expect(scoped.includes("(no entries in this index)")).toBe(plain.includes("(no entries in this index)"))
+        expect(Buffer.byteLength(scoped)).toBeLessThanOrEqual(limits.maxBytes)
+      }
     }
   })
 

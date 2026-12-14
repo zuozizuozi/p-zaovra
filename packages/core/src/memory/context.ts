@@ -86,8 +86,10 @@ export function render(
   const open = `<memory title="${title}">`
   const empty =
     "No notes in this index. Treat missing preferences as unknown. Never infer them from file headings or workspace names."
-  const rules =
-    "[user] applies across projects. [project] applies to this project only. Never copy values between layers. Follow [the user asked] as standing requests. Check other entries against the workspace. Current instructions from the user and project files take priority."
+  const rules = (scoped: boolean) =>
+    "[user] applies across projects. [project] applies to this project only. Never copy values between layers. " +
+    (scoped ? "Apply [explicit request] only in its own scope. " : "Follow [the user asked] as standing requests. ") +
+    "Check other entries against the workspace. Current instructions from the user and project files take priority."
   const missingUser = "No [user] entries in this index. The user's general preferences are unknown here."
   const missingProject = "No [project] entries in this index. Project-specific preferences are unknown here."
   const both = "When asked about a missing value, treat it as unknown."
@@ -101,20 +103,33 @@ export function render(
     index,
     limits.maxLines - 2 - suffix.length,
     limits.maxBytes -
-      Buffer.byteLength([open, rules + " ", ...suffix].join("\n")) -
+      Buffer.byteLength([open, rules(false) + " ", ...suffix].join("\n")) -
       Math.max(...[missingUser, missingProject, both].map((text) => Buffer.byteLength(text))),
   )
   if (!selected.length) return [open, empty, ...suffix].join("\n")
   const user = selected.some((line) => line.startsWith("- [user] "))
   const project = selected.some((line) => line.startsWith("- [project] "))
   const detail = user === project ? both : user ? missingProject : missingUser
-  const body = [open, rules + " " + detail, ...selected]
+  const body = [open, rules(false) + " " + detail, ...selected]
   // Show an empty layer alongside the entries when possible. Do not evict a
   // real note, or imply that the store itself is empty outside this index.
   if (user !== project && body.length + suffix.length < limits.maxLines) {
     const marker = `- [${user ? "project" : "user"}] (no entries in this index)`
     const marked = [...body, marker, ...suffix].join("\n")
-    if (Buffer.byteLength(marked) <= limits.maxBytes) return marked
+    if (Buffer.byteLength(marked) <= limits.maxBytes) body.push(marker)
+  }
+  // A user can make a request specific to this project. Keep authorship
+  // separate from scope without changing saved snapshots or dropping entries.
+  if (selected.some((line) => line.startsWith("- [project] [the user asked] "))) {
+    const scoped = [
+      open,
+      rules(true) + " " + detail,
+      ...body
+        .slice(2)
+        .map((line) => line.replace(/^(- \[(?:user|project)\] )\[the user asked\] /, "$1[explicit request] ")),
+      ...suffix,
+    ].join("\n")
+    if (Buffer.byteLength(scoped) <= limits.maxBytes) return scoped
   }
   return [...body, ...suffix].join("\n")
 }
