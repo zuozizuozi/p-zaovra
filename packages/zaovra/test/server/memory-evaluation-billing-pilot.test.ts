@@ -110,12 +110,14 @@ test.skipIf(process.platform !== "win32")(
           ...(treatment === "B" ? { relay } : {}),
         })
         if (!result.pass) {
-          const last = JSON.parse(requests.at(-1)!.body) as { messages: Array<{ role: string; content: unknown }> }
+          const body = requests.at(-1)?.body
+          const last = body ? (JSON.parse(body) as { messages: Array<{ role: string; content: unknown }> }) : undefined
           console.error({
             treatment,
             stages: result.stages,
             rounds,
-            tools: last.messages.filter((message) => message.role === "tool"),
+            requests: requests.length,
+            tools: last?.messages.filter((message) => message.role === "tool") ?? [],
           })
         }
         expect(result.memory).toEqual({

@@ -153,6 +153,9 @@ export async function runEvaluationSession(input: {
     ...(input.stageUsage
       ? { ZAOVRA_EVAL_STAGE_USAGE: JSON.stringify({ baseURL: input.stageUsage.baseURL, key: input.stageUsage.key }) }
       : {}),
+    // Cold cache writes can exhaust the Windows backend readiness deadline.
+    // Leave the isolated profile, application caches and time limits intact.
+    ...(process.platform === "win32" ? { BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" } : {}),
     ZAOVRA_DB: path.join(input.profile, "sessions.sqlite"),
     ZAOVRA_DISABLE_MODELS_FETCH: "true",
     ZAOVRA_EXPERIMENTAL_EVENT_SYSTEM: "true",

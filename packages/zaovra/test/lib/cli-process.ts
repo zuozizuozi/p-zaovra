@@ -72,6 +72,9 @@ function isolatedEnv(project: string, home: string, configJson: string): Record<
     XDG_DATA_HOME: path.join(home, ".local/share"),
     XDG_STATE_HOME: path.join(home, ".local/state"),
     XDG_CACHE_HOME: path.join(home, ".cache"),
+    // A fresh Windows fixture can spend the entire readiness window writing
+    // Bun's transpiler cache before the CLI starts. Never share a real cache.
+    ...(process.platform === "win32" ? { BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" } : {}),
     ZAOVRA_CONFIG_CONTENT: configJson,
     ZAOVRA_DISABLE_PROJECT_CONFIG: "1",
     ZAOVRA_PURE: "1",
