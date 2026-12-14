@@ -414,6 +414,7 @@ const layer = Layer.effect(
                   }
                   return {
                     status: record.message.time.completed ? "finished" : "unavailable",
+                    exit: record.message.time.completed ? record.message.executionRecord?.exit : undefined,
                     executionRecord: record.message.executionRecord,
                     verifications: record.message.checks,
                     output:

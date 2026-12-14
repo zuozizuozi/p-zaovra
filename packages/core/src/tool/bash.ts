@@ -915,7 +915,7 @@ const layer = Layer.effectDiscard(
                     Effect.onExit((exit) => Deferred.done(done, exit)),
                     Effect.flatMap((output) =>
                       "timeout" in output || output.exit !== 0
-                        ? Effect.fail(new Error(output.output))
+                        ? Effect.fail(new BashJob.CommandFailed({ output: `${output.output}\n${modelOutput(output)}` }))
                         : Effect.succeed(output.output),
                     ),
                   ),

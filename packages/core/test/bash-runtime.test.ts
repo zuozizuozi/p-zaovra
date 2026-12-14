@@ -605,6 +605,10 @@ for (const delayed of [false, true])
               executionContext: { timeout: { observed: { value: String(deadline) } } },
             },
           })
+          const text = JSON.stringify(observed.output?.content)
+          expect(text).toContain(`Command exceeded hard timeout of ${deadline} ms.`)
+          expect(text).toContain("Command timed out before completion.")
+          expect(text).not.toContain("exit unknown")
           if (!delayed) {
             const child = Number(yield* Effect.promise(() => Bun.file(pid).text()))
             expect(child).toBeGreaterThan(0)
@@ -1074,6 +1078,7 @@ it.live("retains bytes beyond the shell preview cap in the registry-owned log", 
 
 for (const fixture of [
   { name: "output", text: "visible stdout831\n", stderr: "visible stderr831\n" },
+  { name: "after soft yield", text: "visible stdout831\n", stderr: "visible stderr831\n" },
   { name: "empty", text: "", stderr: "" },
   {
     name: "truncated",
@@ -1093,13 +1098,10 @@ for (const fixture of [
           resume: false,
         })
         yield* SessionInput.promoteSteers(database.db, events, session.id, admitted.admittedSeq)
+        const yielded = fixture.name === "after soft yield"
         const script = path.join(directory, "failed.cjs")
-        yield* Effect.promise(() =>
-          Bun.write(
-            script,
-            `const fs = require('node:fs'); fs.writeSync(1, ${JSON.stringify(fixture.text)}); fs.writeSync(2, ${JSON.stringify(fixture.stderr)}); process.exit(7)`,
-          ),
-        )
+        const command = `const fs = require('node:fs'); fs.writeSync(1, ${JSON.stringify(fixture.text)}); fs.writeSync(2, ${JSON.stringify(fixture.stderr)}); process.exit(7)`
+        yield* Effect.promise(() => Bun.write(script, yielded ? `setTimeout(() => { ${command} }, 1200)` : command))
         const started = yield* settleToolApproved(registry, {
           sessionID: session.id,
           ...toolIdentity,
@@ -1109,11 +1111,12 @@ for (const fixture of [
             name: "bash",
             input: {
               command: `${process.platform === "win32" ? "& " : ""}"${process.execPath}" "${script}"`,
-              run_in_background: true,
+              ...(yielded ? { timeout: 200 } : { run_in_background: true }),
             },
           },
         })
         const job = (started.output?.structured as { job_id: string }).job_id
+        expect(job).toBeString()
         for (const action of ["wait", "get"]) {
           const result = yield* settleToolApproved(registry, {
             sessionID: session.id,
@@ -1126,6 +1129,7 @@ for (const fixture of [
             .map((part) => part.text)
             .join("\n")
           expect(text).toContain("Command exited with code 7.")
+          expect(text).not.toContain("exit unknown")
           expect(text).not.toMatch(/(?:^|\n)\s+at /)
           expect(text).not.toContain("bash-job.ts:")
         }
@@ -1135,7 +1139,8 @@ for (const fixture of [
         expect(record.executionRecord?.exit).toBe(7)
         expect(record.output).toContain("Command exited with code 7.")
         expect(record.output).not.toMatch(/(?:^|\n)\s+at /)
-        if (fixture.name === "output") {
+        expect(record.output).not.toContain("exit unknown")
+        if (fixture.name === "output" || yielded) {
           expect(record.output).toContain(fixture.text)
           expect(record.output).toContain(fixture.stderr)
         }
@@ -1150,7 +1155,7 @@ for (const fixture of [
           )
         }
         const completion = yield* SessionInput.find(database.db, SessionMessage.ID.make(`${job}_completed`))
-        expect(completion?.prompt.text).toContain("exit=7")
+        expect(completion?.prompt.text).toContain(`job_id=${job}; status=error; exit=7`)
         expect(completion?.prompt.text).not.toMatch(/(?:^|\n)\s+at /)
         expect(completion?.prompt.text).not.toContain("bash-job.ts:")
         yield* SessionInput.promoteNextQueued(database.db, events, session.id)
@@ -1482,13 +1487,65 @@ it.live("Q2 silence yields a live owned process and never certifies pending chec
         })
         expect(restored.output?.structured).toMatchObject({
           status: "finished",
+          exit: 0,
           executionRecord: { id: execution.id },
           verifications: [{ callID: "silent", executionRecord: { id: execution.id } }],
         })
+        expect(JSON.stringify(restored.output?.content)).toContain("finished (exit 0)")
       }),
     150,
   ),
 )
+
+for (const exit of [9, undefined])
+  it.live(`restored shell result reports only a recorded exit: ${exit ?? "unknown"}`, () =>
+    withRuntime((directory, sessions, registry) =>
+      Effect.gen(function* () {
+        const session = yield* sessions.create({ location: { directory: AbsolutePath.make(directory) } })
+        const events = yield* EventV2.Service
+        const job = SessionMessage.ID.make("msg_bash_restored_failure")
+        const command = "node failed.cjs"
+        yield* events.publish(SessionEvent.Shell.Started, {
+          sessionID: session.id,
+          messageID: job,
+          callID: job,
+          command,
+          timestamp: DateTime.makeUnsafe(1),
+        })
+        yield* events.publish(SessionEvent.Shell.Ended, {
+          sessionID: session.id,
+          callID: job,
+          output: "untrusted stdout: process returned code 0",
+          executionRecord: {
+            id: "restored-failure",
+            originCallID: "failure",
+            jobID: job,
+            scope: { cwd: directory, command, targets: [] },
+            sequence: 1,
+            started: 1,
+            completed: 2,
+            ...(exit === undefined ? {} : { exit }),
+          },
+          timestamp: DateTime.makeUnsafe(2),
+        })
+        const result = yield* settleToolApproved(registry, {
+          sessionID: session.id,
+          ...toolIdentity,
+          call: { type: "tool-call", id: "read", name: "bash_job", input: { job_id: job, action: "get" } },
+        })
+        expect(result.output?.structured).toMatchObject({ status: "finished", executionRecord: { jobID: job } })
+        const text = JSON.stringify(result.output?.content)
+        expect(text).toContain("untrusted stdout: process returned code 0")
+        if (exit === undefined) {
+          expect(result.output?.structured).not.toHaveProperty("exit")
+          expect(text).not.toContain("finished (exit")
+        } else {
+          expect(result.output?.structured).toMatchObject({ exit })
+          expect(text).toContain(`finished (exit ${exit})`)
+        }
+      }),
+    ),
+  )
 
 it.live(
   "S1 fresh output resets silence and timeout hands ownership to background",
