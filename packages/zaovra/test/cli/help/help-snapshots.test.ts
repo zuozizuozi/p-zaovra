@@ -14,29 +14,20 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { cliIt } from "../../lib/cli-process"
-import { normalizeForSnapshot, PATH_SEP } from "../../lib/snapshot"
+import { normalizeForSnapshot } from "../../lib/snapshot"
 
-// Composes `normalizeForSnapshot` (CRLF + tmpdir) with two help-specific
-// rules:
-//
-//   1. The harness's `oc-cli-XXX` subdir under TMPDIR collapses to `<HOME>`.
-//      `PATH_SEP` matches `/` and `\\` so the rule works on POSIX + Windows.
-//
-//   2. yargs wraps the `[string] [default: "..."]` clause based on the
-//      pre-normalized default's character length, so different random home
-//      path widths produce different leading-whitespace counts (or even
-//      line-wraps onto a fresh line on Windows). `\s+` matches both forms.
-function normalize(text: string): string {
-  // yargs may wrap a long home path inside the quoted default before normalization.
-  return normalizeForSnapshot(text.replace(/\[default:\s+"[^"]*oc-cli-[A-Za-z0-9]+"\]/g, '[default: "<HOME>"]'), {
-    pathReplacements: [
-      // Mixed-case [A-Za-z0-9] because node's mkdtemp suffix is mixed-case
-      // (the harness now uses FileSystem.makeTempDirectoryScoped under the
-      // hood). A `[a-z0-9]+` regex would leave uppercase chars trailing.
-      [new RegExp(`<TMPDIR>${PATH_SEP}oc-cli-[A-Za-z0-9]+`, "g"), "<HOME>"],
-      [/\s+\[string\] \[default: "<HOME>"\]/g, ' [string] [default: "<HOME>"]'],
-    ],
-  })
+// Yargs can wrap the default onto another line or split the path itself.
+// Only normalize the actual project directory, never the adjacent runtime profile.
+function normalize(text: string, home: string): string {
+  const expected = normalizeForSnapshot(home)
+  return normalizeForSnapshot(
+    text.replace(/\[default:\s+"([^"]+)"\]/g, (raw, value: string) => {
+      const lines = normalizeForSnapshot(value).split(/\r?\n[ \t]*/)
+      const path = new RegExp("^" + lines.map((line) => RegExp.escape(line)).join(" *") + "$")
+      return path.test(expected) || path.test(home) ? '[default: "<HOME>"]' : raw
+    }),
+    { pathReplacements: [[/\s+\[string\] \[default: "<HOME>"\]/g, ' [string] [default: "<HOME>"]']] },
+  )
 }
 
 // Top-level commands. Order matches what `zaovra --help` prints today;
@@ -90,12 +81,25 @@ const SNAPSHOT_ENV = { COLUMNS: "120" }
 
 describe("zaovra CLI help-text snapshots", () => {
   test("normalizes temporary home defaults wrapped after the colon", () => {
-    expect(normalize('--cwd  working directory  [string] [default:\n    "F:/fixture/oc-cli-AbC123"]')).toBe(
-      normalize('--cwd  working directory [string] [default: "F:/fixture/oc-cli-AbC123"]'),
+    const home = "F:/fixture/oc-cli-AbC123/project"
+    expect(
+      normalize('--cwd  working directory  [string] [default:\n    "F:/fixture/oc-cli-AbC123/project"]', home),
+    ).toBe('--cwd  working directory [string] [default: "<HOME>"]')
+  })
+
+  test("normalizes a wrapped project directory without hiding another fixture or the runtime profile", () => {
+    const home = "C:\\tmp\\oc-cli-AbC123\\project"
+    const wrapped = '--cwd  working directory\r\n  [string] [default: "C:\\tmp\\oc-cli-AbC\r\n  123\\project"]'
+    expect(normalize(wrapped, home)).toBe('--cwd  working directory [string] [default: "<HOME>"]')
+    const spaced =
+      '--cwd  working directory [string] [default:\n    "C:\\test fixture\n  with spaces\\oc-cli-AbC\n  123\\project"]'
+    expect(normalize(spaced, "C:\\test fixture with spaces\\oc-cli-AbC123\\project")).toBe(
+      '--cwd  working directory [string] [default: "<HOME>"]',
     )
-    expect(normalize('--cwd  working directory [string] [default: "user-project"]')).toBe(
-      '--cwd  working directory [string] [default: "user-project"]',
-    )
+    for (const path of ["C:\\tmp\\oc-cli-AbC123\\profile", "C:\\tmp\\oc-cli-a1b2c3\\project", "user-project"]) {
+      const line = `--cwd  working directory [string] [default: "${path}"]`
+      expect(normalize(line, home)).toBe(line)
+    }
   })
 
   // Single test, parallel spawns. Each command's help fires under
@@ -103,7 +107,7 @@ describe("zaovra CLI help-text snapshots", () => {
   // versus ~1 minute if we serialized.
   cliIt.live(
     "every documented command emits stable help text",
-    ({ zaovra }) =>
+    ({ home, zaovra }) =>
       Effect.gen(function* () {
         const topLevel = yield* zaovra.spawn(["--help"], { env: SNAPSHOT_ENV })
         expect(topLevel.exitCode).toBe(0)
@@ -139,7 +143,7 @@ describe("zaovra CLI help-text snapshots", () => {
           // yargs writes --help to stderr, not stdout. Snapshotting stderr
           // means our test catches the help body; stdout for these commands
           // is expected to be empty.
-          expect(normalize(result.stderr)).toMatchSnapshot(`zaovra ${argv.join(" ")} --help`)
+          expect(normalize(result.stderr, home)).toMatchSnapshot(`zaovra ${argv.join(" ")} --help`)
         }
         if (failures.length > 0) {
           throw new Error(`Help text failed for:\n  ${failures.join("\n  ")}`)
