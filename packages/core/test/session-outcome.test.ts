@@ -2093,6 +2093,85 @@ test("changed shell arguments do not reset failed recovery; inspection does", ()
   expect(SessionOutcome.recoveryFailures([{ ...assistant, content: [...content, inspect] }])).toBe(0)
 })
 
+test("advisory recovery preserves only current evidence for the unchanged request", () => {
+  const user: SessionMessage.User = {
+    type: "user",
+    id: SessionMessage.ID.make("msg_request"),
+    text: "Check all stages",
+    time: assistant.time,
+  }
+  const target = { path: path.resolve("stages.cjs"), digest: "original" }
+  const off = { ...assistant, metadata: { verificationEnabled: false } }
+  const check = (exit: number): SessionMessage.Assistant => ({
+    ...off,
+    id: SessionMessage.ID.make("msg_checked"),
+    finish: "tool-calls",
+    content: [
+      {
+        type: "tool",
+        id: "check",
+        name: "bash",
+        time: assistant.time,
+        state: {
+          status: "completed",
+          input: { command: "node verify-all.cjs" },
+          content: [],
+          structured: {
+            verification: {
+              kind: "test",
+              command: "node verify-all.cjs",
+              callID: "check",
+              exit,
+              targets: [target],
+              requirements: [user.text],
+            },
+          },
+        },
+      },
+    ],
+  })
+  const pause: SessionMessage.Assistant = {
+    ...off,
+    id: SessionMessage.ID.make("msg_pause"),
+    finish: "stopped",
+    termination: { category: "request", phase: "compaction", message: "Interrupted summary" },
+  }
+  const resume = { ...user, id: SessionMessage.ID.make("msg_resume"), text: SessionOutcome.RECOVERY_PROMPT }
+  const history = [user, check(0), pause]
+  const current = [...history, resume, off]
+  const evaluate = (messages: SessionMessage.Message[], digest = target.digest) =>
+    SessionOutcome.derive(messages, false, undefined, [{ ...target, digest }], [])
+  expect(evaluate(history)).toMatchObject({
+    state: "stopped",
+    verification: "verified",
+  })
+  expect(evaluate(current, "changed")).toMatchObject({
+    verification: "unverified",
+    missing: expect.arrayContaining(["stale: test (check)"]),
+  })
+  expect(evaluate([user, check(1), pause, resume, off]).verification).toBe("failed")
+  expect(evaluate([user, pause, resume, off]).verification).toBe("unverified")
+  expect(evaluate([user, { ...check(0), metadata: assistant.metadata }, pause, resume, off]).verification).toBe(
+    "unverified",
+  )
+  expect(evaluate([...history, { ...resume, text: "Check another project" }, off]).checks).toEqual([])
+  expect(evaluate([...history, resume, assistant])).toMatchObject({
+    state: "completed_unverified",
+    verification: "unverified",
+  })
+  const amendment = { ...resume, text: "Continue, cover empty input" }
+  const again = { ...resume, id: SessionMessage.ID.make("msg_again") }
+  expect(evaluate([...history, amendment, off]).verification).toBe("unverified")
+  expect(evaluate([...history, amendment, pause, again, off]).verification).toBe("unverified")
+  expect(evaluate([...history, resume, pause, again, off]).verification).toBe("verified")
+  expect(evaluate(current)).toMatchObject({
+    state: "completed",
+    verification: "verified",
+    missing: [],
+    checks: [{ callID: "check", exit: 0 }],
+  })
+})
+
 test("advisory checks preserve warnings separately from execution failures and unknown effects", () => {
   const off = { ...assistant, metadata: { verificationEnabled: false } }
   expect(SessionOutcome.derive([off], false)).toMatchObject({ state: "completed", missing: [] })

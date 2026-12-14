@@ -946,9 +946,24 @@ export function derive(
     }
   }
   const observed = executions(turn)
+  // The recovery button adds a user turn even when the original request is
+  // unchanged. Advisory sessions cannot submit a verification_review. Keep
+  // checking the actual files, assertions and requirements on every resume.
+  const resumed =
+    start > 0 &&
+    !verificationEnabled &&
+    turn.slice(1).every((message) => {
+      if (message.type === "user") return message.text === RECOVERY_PROMPT
+      if (message.type === "synthetic") return !SessionHost.verification(message)
+      if (message.type !== "assistant") return true
+      return (
+        message.metadata?.verificationEnabled === false &&
+        !message.content.some((part) => part.type === "tool" && part.name === "verification_review")
+      )
+    })
   if (
     review !== undefined ||
-    (start > 0 && engineeringWork(turn)) ||
+    (start > 0 && !resumed && engineeringWork(turn)) ||
     latest.some((message) => message.type === "synthetic" && SessionHost.verification(message))
   ) {
     if (!review) missing.push("requirements review: submit verification_review before claiming completion")
