@@ -301,3 +301,106 @@ test("request amendments, quoted data, invocation and opaque attachments cannot 
   expect(result([{ ...user, invocation: "Read notes.md" }, ...messages.slice(1)])).toMatchObject({ status: "failed" })
   expect(result([{ ...user, agents: [{ name: "build" }] }, ...messages.slice(1)])).toMatchObject({ status: "unknown" })
 })
+
+test("only a later local execution at the project root can settle a rejected directory correction", () => {
+  const command = "node once.cjs"
+  const scope = { command, cwd: "/project", targets: [] }
+  const record = { id: "attempt", originCallID: success.id, sequence: 1, started: 4, completed: 5, exit: 0, scope }
+  const before = {
+    ...failure,
+    name: "bash",
+    provider: { executed: false, resultMetadata: { zaovra: { inputRejected: true } } },
+    state: {
+      ...failed,
+      input: { command, workdir: "once.cjs" },
+      error: {
+        ...failed.error,
+        message: "Directory rejected",
+        metadata: { phase: "input", reason: "invalid-workdir" },
+      },
+    },
+  } satisfies SessionMessage.AssistantTool
+  const after = {
+    ...success,
+    name: "bash",
+    provider: { executed: false },
+    state: { ...completed, input: { command }, structured: { exit: 0, executionRecord: record } },
+  } satisfies SessionMessage.AssistantTool
+  const classify = (a: SessionMessage.AssistantTool, b: SessionMessage.AssistantTool) =>
+    ToolDisposition.classify(sessionID, history(a, b), "/project")[0]
+  expect(classify(before, after)).toMatchObject({
+    status: "recovered",
+    reason: "same-operation",
+    evidence: { assistantMessageID: last.id, callID: success.id, settledSeq: 6 },
+  })
+  expect(classify(before, { ...after, state: { ...after.state, input: { command, workdir: "." } } })?.status).toBe(
+    "recovered",
+  )
+  expect(result(history(before, after))?.status).toBe("failed")
+  expect(
+    classify(
+      {
+        ...before,
+        state: {
+          ...before.state,
+          error: { ...failed.error, message: "Command did not run. The working directory is a file" },
+        },
+      },
+      after,
+    )?.status,
+  ).toBe("failed")
+  expect(classify({ ...before, provider: { executed: false } }, after)?.status).toBe("failed")
+  expect(
+    classify(
+      { ...before, state: { ...before.state, input: { ...before.state.input, verification_targets: ["x"] } } },
+      after,
+    )?.status,
+  ).toBe("failed")
+  for (const input of [
+    { command, workdir: "sub" },
+    { command: "node other.cjs" },
+    { command, verification_sample: "changed" },
+  ])
+    expect(classify(before, { ...after, state: { ...after.state, input } })?.status).toBe("failed")
+  for (const executionRecord of [
+    undefined,
+    { ...record, originCallID: "other" },
+    { ...record, started: 2 },
+    { ...record, completed: undefined },
+    { ...record, completed: 3 },
+    { ...record, exit: 9 },
+    { ...record, scope: { ...scope, command: "node other.cjs" } },
+    { ...record, scope: { ...scope, cwd: "/other" } },
+    { ...record, scope: { ...scope, sample: "changed" } },
+  ])
+    expect(
+      classify(before, { ...after, state: { ...after.state, structured: { exit: 0, executionRecord } } })?.status,
+    ).toBe("failed")
+  for (const patch of [{ exit: 1 }, { timeout: true }, { job_id: "pending" }])
+    expect(
+      classify(before, { ...after, state: { ...after.state, structured: { ...after.state.structured, ...patch } } })
+        ?.status,
+    ).toBe("failed")
+  expect(classify(before, { ...after, provider: { executed: true } })?.status).toBe("failed")
+  expect(classify(before, { ...after, settledSeq: 2 })?.status).toBe("failed")
+  const execution = { ...record, scope: { ...scope, kind: "test" } }
+  const check = { kind: "test", cwd: scope.cwd, command, callID: success.id, exit: 0, executionRecord: execution }
+  const checked = (verification: Record<string, unknown>) =>
+    classify(before, {
+      ...after,
+      state: { ...after.state, structured: { exit: 0, executionRecord: execution, verification } },
+    })?.status
+  expect(checked(check)).toBe("recovered")
+  for (const patch of [
+    { exit: 1 },
+    { execution: "not-run" },
+    { executionRecord: { ...execution, originCallID: "other" } },
+    { executionRecord: { ...execution, exit: 7 } },
+    { cwd: "/elsewhere" },
+    { command: "node substitute.cjs" },
+    { callID: "unrelated" },
+    { sample: "extra" },
+  ])
+    expect(checked({ ...check, ...patch })).toBe("failed")
+  expect(before.state.error.message).toBe("Directory rejected")
+})

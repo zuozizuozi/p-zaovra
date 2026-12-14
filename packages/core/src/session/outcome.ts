@@ -334,7 +334,7 @@ export function latestExecutionSequence(messages: readonly SessionMessage.Messag
   )
 }
 
-function executionRecord(part: SessionMessage.AssistantTool) {
+export function executionRecord(part: SessionMessage.AssistantTool) {
   if (part.state.status !== "completed") return undefined
   const decoded = Schema.decodeUnknownOption(SessionOutcome.ExecutionRecord)(
     part.state.structured.executionRecord ?? toolChecks(part)[0]?.executionRecord,

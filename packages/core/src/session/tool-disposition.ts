@@ -5,11 +5,13 @@ import { SessionRequest } from "@zaovra-ai/schema/session-request"
 import { SessionMessage } from "./message"
 import { SessionOutcome } from "./outcome"
 import { and, asc, desc, eq, lte, or, sql } from "drizzle-orm"
-import { Effect, Schema } from "effect"
+import { DateTime, Effect, Schema } from "effect"
+import path from "node:path"
+import { isDeepStrictEqual } from "node:util"
 import type { Database } from "../database/database"
 import type { EventV2 } from "../event"
 import { SessionEvent } from "./event"
-import { SessionMessageTable } from "./sql"
+import { SessionMessageTable, SessionTable } from "./sql"
 
 type Tool = { part: SessionMessage.AssistantTool; message: SessionMessage.Assistant }
 
@@ -91,8 +93,9 @@ export function listen(db: Database.Interface["db"], events: EventV2.Interface) 
                       .get()
                     if (last?.completed == null || !last.finish || last.finish === "tool-calls") return []
                     const request = yield* tx
-                      .select({ seq: SessionMessageTable.seq })
+                      .select({ seq: SessionMessageTable.seq, directory: SessionTable.directory })
                       .from(SessionMessageTable)
+                      .innerJoin(SessionTable, eq(SessionTable.id, SessionMessageTable.session_id))
                       .where(
                         and(
                           session,
@@ -124,7 +127,7 @@ export function listen(db: Database.Interface["db"], events: EventV2.Interface) 
                         seq: row.seq,
                       }),
                     )
-                    return classify(event.data.sessionID, history).filter((report) => {
+                    return classify(event.data.sessionID, history, request.directory).filter((report) => {
                       const message = history.find((item) => item.id === report.assistantMessageID)
                       const tool =
                         message?.type === "assistant"
@@ -152,7 +155,7 @@ export function listen(db: Database.Interface["db"], events: EventV2.Interface) 
 }
 
 /** Receives authoritative, sequence-ordered persisted history, never a UI page. */
-export function classify(sessionID: string, history: readonly SessionMessage.Message[]) {
+export function classify(sessionID: string, history: readonly SessionMessage.Message[], directory?: string) {
   return history.flatMap((message) => {
     if (message.type !== "assistant") return []
     return message.content.flatMap((part): SessionToolDisposition.Info[] => {
@@ -232,7 +235,7 @@ export function classify(sessionID: string, history: readonly SessionMessage.Mes
           (item.part.settledSeq ?? -1) > part.settledSeq! &&
           clean(item.part),
       )
-      const same = later.find((item) => sameOperation(part, item.part))
+      const same = later.find((item) => sameOperation(part, item.part, directory))
       if (same && part.name !== "read") return result("recovered", "same-operation", same)
       if (!ordinary || !exploratory(part)) return result("failed", "tool-error")
       // An unresolved mutation, permission or verification failure bars an outcome-neutral label.
@@ -250,7 +253,7 @@ export function classify(sessionID: string, history: readonly SessionMessage.Mes
                   (next.part.settledSeq ?? -1) > (item.part.settledSeq ?? Infinity) &&
                   !verification(item.part) &&
                   !uncertain(item.part) &&
-                  sameOperation(item.part, next.part),
+                  sameOperation(item.part, next.part, directory),
               ),
         )
       )
@@ -380,10 +383,86 @@ function exploratory(part: SessionMessage.AssistantTool) {
   )
 }
 
-function sameOperation(failed: SessionMessage.AssistantTool, success: SessionMessage.AssistantTool) {
-  if (verification(success)) return false
+const commandFields = new Set(["command", "workdir", "description", "timeout", "hard_timeout_ms"])
+
+// An input rejection never launched a process. Only the matching local receipt
+// can settle it, not a model reply, shell output or a run in another directory.
+function correctedWorkdir(
+  failed: SessionMessage.AssistantTool,
+  success: SessionMessage.AssistantTool,
+  directory?: string,
+) {
+  if (
+    !directory ||
+    !path.isAbsolute(directory) ||
+    failed.state.status !== "error" ||
+    success.state.status !== "completed" ||
+    failed.provider?.executed !== false ||
+    success.provider?.executed !== false ||
+    failed.provider.resultMetadata?.zaovra?.inputRejected !== true ||
+    failed.state.error.metadata?.phase !== "input" ||
+    failed.state.error.metadata.reason !== "invalid-workdir" ||
+    failed.state.structured?.executionRecord !== undefined ||
+    !failed.time.completed ||
+    !success.time.completed
+  )
+    return false
+  const before = failed.state.input
+  const after = success.state.input
+  if (
+    typeof before.workdir !== "string" ||
+    (after.workdir !== undefined && after.workdir !== ".") ||
+    typeof before.command !== "string" ||
+    !before.command.trim() ||
+    before.command !== after.command ||
+    before.timeout !== after.timeout ||
+    before.hard_timeout_ms !== after.hard_timeout_ms ||
+    ![...Object.keys(before), ...Object.keys(after)].every((key) => commandFields.has(key))
+  )
+    return false
+  const record = SessionOutcome.executionRecord(success)
+  if (
+    !record?.id ||
+    !success.state.structured.executionRecord ||
+    record.originCallID !== success.id ||
+    record.exit !== 0 ||
+    success.state.structured.exit !== 0 ||
+    !Number.isSafeInteger(record.started) ||
+    record.started < DateTime.toEpochMillis(failed.time.completed) ||
+    record.completed === undefined ||
+    !Number.isSafeInteger(record.completed) ||
+    record.completed < record.started ||
+    record.completed > DateTime.toEpochMillis(success.time.completed) ||
+    record.scope.command !== before.command ||
+    record.scope.sample !== undefined ||
+    !path.isAbsolute(record.scope.cwd) ||
+    path.resolve(record.scope.cwd) !== path.resolve(directory)
+  )
+    return false
+  if (!verification(success)) return record.scope.kind === undefined
+  const checks = SessionOutcome.toolChecks(success)
+  const check = checks[0]
+  return (
+    checks.length === 1 &&
+    !!check &&
+    isDeepStrictEqual(check.executionRecord, record) &&
+    check.cwd === record.scope.cwd &&
+    check.command === before.command &&
+    check.kind === record.scope.kind &&
+    check.sample === undefined
+  )
+}
+
+function sameOperation(
+  failed: SessionMessage.AssistantTool,
+  success: SessionMessage.AssistantTool,
+  directory?: string,
+) {
   const before = input(failed)
   const after = input(success)
+  if (failed.name === "bash" && success.name === "bash" && before.workdir !== after.workdir)
+    return correctedWorkdir(failed, success, directory)
+  if (verification(success)) return false
   if (failed.name === "edit")
     return (
       success.name === "edit" &&

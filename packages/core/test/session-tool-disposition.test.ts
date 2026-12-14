@@ -621,4 +621,64 @@ describe("persisted tool failure dispositions", () => {
       expect((yield* f.tool(first)).failureDisposition).toMatchObject({ status: "failed" })
     }),
   )
+
+  it.live("a corrected workdir with a matching successful inferred check settles only its preflight error", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture()
+      yield* f.prompt("Run the project tests")
+      const command = "node --test once.test.cjs"
+      const first = yield* f.start()
+      const rejected = { ...base, assistantMessageID: first, callID: "failure" }
+      yield* f.events.publish(SessionEvent.Tool.Input.Started, { ...rejected, name: "bash" })
+      yield* f.events.publish(SessionEvent.Tool.Called, {
+        ...rejected,
+        tool: "bash",
+        input: { command, workdir: "once.test.cjs" },
+        provider,
+      })
+      yield* f.events.publish(SessionEvent.Tool.Failed, {
+        ...rejected,
+        provider: { ...provider, metadata: { zaovra: { inputRejected: true } } },
+        error: {
+          type: "unknown",
+          message: "Directory rejected",
+          metadata: { phase: "input", reason: "invalid-workdir" },
+        },
+      })
+      yield* f.end(first, "tool-calls")
+      const original = (yield* f.tool(first)).state
+      const second = yield* f.start()
+      const next = { ...base, assistantMessageID: second, callID: "corrected" }
+      const executionRecord = {
+        id: "attempt",
+        originCallID: next.callID,
+        sequence: 1,
+        started: 100,
+        completed: 100,
+        exit: 0,
+        scope: { cwd: "/project", command, kind: "test", targets: ["/project/once.test.cjs"] },
+      }
+      yield* f.events.publish(SessionEvent.Tool.Input.Started, { ...next, name: "bash" })
+      yield* f.events.publish(SessionEvent.Tool.Called, { ...next, tool: "bash", input: { command }, provider })
+      yield* f.events.publish(SessionEvent.Tool.Success, {
+        ...next,
+        provider,
+        structured: {
+          exit: 0,
+          executionRecord,
+          verification: { kind: "test", command, callID: next.callID, exit: 0, executionRecord, cwd: "/project" },
+        },
+        content: [],
+      })
+      expect((yield* f.tool(first)).failureDisposition?.status).toBe("unknown")
+      yield* f.end(second)
+      const part = yield* f.tool(first)
+      expect(part.state).toEqual(original)
+      expect(part.failureDisposition).toMatchObject({
+        status: "recovered",
+        reason: "same-operation",
+        evidence: { assistantMessageID: second, callID: next.callID },
+      })
+    }),
+  )
 })
