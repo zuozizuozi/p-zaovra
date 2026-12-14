@@ -146,6 +146,7 @@ export const dict = {
     "Full access can modify files and run commands outside this workspace without asking. Deny rules remain active.",
   "session.process.other": "{{count}} other operations",
   "session.process.failed": " ({{count}} failed)",
+  "session.process.recovered": " ({{count}} failed, {{recovered}} recovered)",
   "session.process.separator": ", ",
   "session.process.details": "Process details",
   "session.process.thought": "{{count}} thoughts",

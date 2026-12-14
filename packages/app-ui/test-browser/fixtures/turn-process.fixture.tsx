@@ -318,6 +318,73 @@ for (const locale of ["zh", "en"] as const)
     }
   })
 
+for (const locale of ["zh", "en"] as const)
+  test(`only matching host verdicts qualify the failure total in ${locale}`, async () => {
+    const labels: Record<string, string> = locale === "zh" ? app.dict : (await import("../../src/i18n/en")).dict
+    const owner = { ...first, id: "msg_repair", sessionID: "ses_process", turn: "msg_request", seq: 2 }
+    const recovered: ToolPart = {
+      ...failure,
+      messageID: owner.id,
+      sessionID: owner.sessionID,
+      tool: "bash",
+      settledSeq: 3,
+      state: {
+        status: "error",
+        input: { command: "node once.cjs", workdir: "once.cjs" },
+        error: "Command did not run",
+        time: { start: 2, end: 3 },
+      },
+      failureDisposition: {
+        version: 1,
+        sessionID: owner.sessionID,
+        assistantMessageID: owner.id,
+        turnID: owner.turn,
+        callID: failure.callID,
+        basisSeq: 8,
+        status: "recovered",
+        reason: "same-operation",
+        evidence: { assistantMessageID: "msg_corrected", callID: "corrected-call", settledSeq: 6 },
+      },
+    }
+    const unrelated = { ...recovered, id: "another", callID: "another" }
+    const [state, set] = createStore<{ tools: ToolPart[] }>({ tools: [recovered] })
+    const host = document.createElement("div")
+    const messages = new Map([[owner.id, owner]])
+    const dispose = render(
+      () => (
+        <I18nProvider
+          value={{
+            locale: () => locale,
+            t: (key, params) =>
+              (labels[key] ?? key).replace(/{{\s*(\w+)\s*}}/g, (_, name) => String(params?.[name] ?? "")),
+          }}
+        >
+          <TurnProcessSummary tools={state.tools} messageByID={messages} folded onToggle={() => {}} />
+        </I18nProvider>
+      ),
+      host,
+    )
+    const summary = () => host.querySelector("[data-slot=process-counts]")?.textContent
+    try {
+      expect(summary()).toBe(
+        locale === "zh" ? "命令调用 1 次（1个失败，其中1个已恢复）" : "Command calls · 1 (1 failed, 1 recovered)",
+      )
+      set("tools", [unrelated, recovered])
+      expect(summary()).toBe(
+        locale === "zh" ? "命令调用 2 次（2个失败，其中1个已恢复）" : "Command calls · 2 (2 failed, 1 recovered)",
+      )
+      const failed = locale === "zh" ? "命令调用 1 次（1个失败）" : "Command calls · 1 (1 failed)"
+      set("tools", [unrelated])
+      expect(summary()).toBe(failed)
+      set("tools", [{ ...recovered, messageID: "msg_missing" }])
+      expect(summary()).toBe(failed)
+      set("tools", [{ ...recovered, settledSeq: 9 }])
+      expect(summary()).toBe(failed)
+    } finally {
+      dispose()
+    }
+  })
+
 test("uncertain effects explain that current state must be checked before retrying", () => {
   const host = document.createElement("div")
   const dispose = render(

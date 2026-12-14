@@ -1,6 +1,7 @@
-import type { AssistantMessage, Part, ToolPart } from "@zaovra-ai/sdk/v2"
+import type { AssistantMessage, Message, Part, ToolPart } from "@zaovra-ai/sdk/v2"
 import { useI18n } from "@zaovra-ai/ui/context/i18n"
 import { renderable, shellOperation } from "@zaovra-ai/session-ui/message-part"
+import { toolFailureDisposition } from "@zaovra-ai/session-ui/tool-recovery"
 import { Show, createMemo } from "solid-js"
 import { turnPartFoldable } from "./turn-part-visibility"
 
@@ -37,6 +38,7 @@ export function settledTurnStatus(messages: readonly AssistantMessage[], unresol
 export function TurnProcessSummary(props: {
   seconds?: number
   tools: readonly ToolPart[]
+  messageByID?: ReadonlyMap<string, Message>
   thoughts?: number
   processes?: number
   status?: ReturnType<typeof settledTurnStatus>
@@ -48,9 +50,14 @@ export function TurnProcessSummary(props: {
   const i18n = useI18n()
   const counts = createMemo(() => {
     const tools = props.tools.filter((part) => !["todowrite", "question"].includes(part.tool))
-    const count = { edit: 0, command: 0, job: 0, jobQuery: 0, jobCancel: 0, other: 0, failed: 0 }
+    const count = { edit: 0, command: 0, job: 0, jobQuery: 0, jobCancel: 0, other: 0, failed: 0, recovered: 0 }
     for (const part of tools) {
-      if (part.state.status === "error") count.failed++
+      if (part.state.status === "error") {
+        count.failed++
+        const owner = props.messageByID?.get(part.messageID)
+        if (owner?.role === "assistant" && toolFailureDisposition(owner, part)?.status === "recovered")
+          count.recovered++
+      }
       if (["edit", "write", "apply_patch"].includes(part.tool)) count.edit++
       else count[shellOperation(part) ?? "other"]++
     }
@@ -67,7 +74,11 @@ export function TurnProcessSummary(props: {
       ]
         .filter(Boolean)
         .join(i18n.t("session.process.separator")),
-      count.failed ? i18n.t("session.process.failed", { count: count.failed }) : "",
+      count.recovered
+        ? i18n.t("session.process.recovered", { count: count.failed, recovered: count.recovered })
+        : count.failed
+          ? i18n.t("session.process.failed", { count: count.failed })
+          : "",
     ].join("")
   })
   return (

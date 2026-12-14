@@ -1569,6 +1569,7 @@ export function MessageTimeline(props: {
                   thoughts={parts().filter((part) => part.type === "reasoning" && part.text.trim()).length}
                   processes={processEntriesByTurn().get(displayTurn(headingRow().userMessageID))?.length ?? 0}
                   tools={parts().filter((part): part is ToolPart => part.type === "tool")}
+                  messageByID={messageByID()}
                   status={turnStatus(headingRow().userMessageID)}
                   working={workingDisplayTurn(headingRow().userMessageID)}
                   hasContent={hasTurnProcessContent(parts(), {

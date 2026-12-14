@@ -133,6 +133,7 @@ export const dict = {
   "permission.mode.full.warning": "完全权限：可直接修改文件、执行命令并访问工作区外部，不再询问。显式禁止规则仍生效。",
   "session.process.other": "另外{{count}}项操作",
   "session.process.failed": "（{{count}}个失败）",
+  "session.process.recovered": "（{{count}}个失败，其中{{recovered}}个已恢复）",
   "session.process.separator": "、",
   "session.process.details": "过程详情",
   "session.process.thought": "思考 {{count}} 条",
