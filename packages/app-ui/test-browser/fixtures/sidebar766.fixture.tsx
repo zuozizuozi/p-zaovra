@@ -94,7 +94,6 @@ mock.module("@/context/tabs", () => ({
 }))
 mock.module("@/context/platform", () => ({ usePlatform: () => ({ platform: "desktop", os: "windows" }) }))
 mock.module("@/components/project-glyph", () => ({ ProjectGlyph: () => <span>Project</span> }))
-mock.module("@/pages/layout/helpers", () => ({ displayName: (project: { name: string }) => project.name }))
 mock.module("@/components/titlebar-tab-nav", () => ({
   DraftTabItem: () => <div data-fixture="draft">Draft</div>,
   TabNavItem: (props: { session: () => { id: string; title: string } | undefined }) => (
@@ -163,6 +162,23 @@ if (process.env.ZAOVRA_SIDEBAR_BENCH === "1") {
     )
   })
 } else {
+  test("duplicate aliases keep distinct labels without changing stored names or destinations", async () => {
+    setProjects(0, "name", "Same")
+    setProjects(1, "name", "Same")
+    const value = mount()
+    disposals.push(value.dispose)
+    await settle()
+    const names = () => [...value.host.querySelectorAll('[data-slot="project-name"]')].map((node) => node.textContent)
+    expect(names()).toEqual(["Same · one", "Same · two"])
+    expect(projects.map((project) => project.name)).toEqual(["Same", "Same"])
+    expect(state.selection.directory).toBe("F:/one")
+    setProjects(1, "name", "Changed")
+    await settle()
+    expect(names()).toEqual(["Same", "Changed"])
+    expect(state.drafts).toBe(0)
+    expect(state.navigations).toBe(0)
+  })
+
   test("775 integrated inline rename keeps its glyph, blocks reorder while editing and saves without a draft", async () => {
     const value = mount()
     disposals.push(value.dispose)

@@ -67,6 +67,42 @@ export function displayName(
   return language?.t("project.defaultName") ?? "Default project"
 }
 
+// Build labels from the full list so filtering down to a single match never
+// hides which copy is selected. Aliases and project identifiers stay intact.
+export function projectLabels(
+  projects: ReadonlyArray<Parameters<typeof displayName>[0]>,
+  language?: Parameters<typeof displayName>[1],
+) {
+  const groups = new Map<string, Map<string, string>>()
+  for (const project of projects) {
+    const name = displayName(project, language)
+    const labels = groups.get(name) ?? new Map<string, string>()
+    labels.set(pathKey(project.worktree), name)
+    groups.set(name, labels)
+  }
+  for (const [name, labels] of groups) {
+    if (labels.size < 2) continue
+    const roots = [...labels.keys()]
+    const paths = roots.map((root) => root.split("/"))
+    // Skip shared trailing folders, then include just enough parents to
+    // distinguish siblings (including nested checkouts and drive roots).
+    while (paths.every((path) => path.length && path.at(-1) === paths[0]?.at(-1))) {
+      for (const path of paths) path.pop()
+    }
+    const limit = Math.max(...paths.map((path) => path.length))
+    for (let depth = 1; depth <= limit; depth++) {
+      const hints = paths.map((path) => path.slice(-depth).join("/") || "/")
+      if (depth < limit && new Set(hints).size !== roots.length) continue
+      roots.forEach((root, i) => labels.set(root, name + " · " + hints[i]))
+      break
+    }
+  }
+  return (project: Parameters<typeof displayName>[0]) => {
+    const name = displayName(project, language)
+    return groups.get(name)?.get(pathKey(project.worktree)) ?? name
+  }
+}
+
 export function toggleHomeProjectSelection(
   current: HomeProjectSelection | undefined,
   server: ServerConnection.Key,

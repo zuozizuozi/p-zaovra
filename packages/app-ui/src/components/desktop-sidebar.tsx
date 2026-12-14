@@ -9,7 +9,7 @@ import { type LocalProject, useLayout } from "@/context/layout"
 import { ServerConnection } from "@/context/server"
 import { tabHref, tabKey, type SessionTab, type Tab, useTabs } from "@/context/tabs"
 import { TabNavItem } from "@/components/titlebar-tab-nav"
-import { displayName } from "@/pages/layout/helpers"
+import { displayName, projectLabels } from "@/pages/layout/helpers"
 import { ProjectGlyph } from "@/components/project-glyph"
 import { Wordmark } from "@zaovra-ai/ui/logo"
 import { MenuV2 } from "@zaovra-ai/ui/v2/menu-v2"
@@ -151,6 +151,12 @@ export function DesktopSidebar(
       }),
       layout.sidebar.projectOrder(),
       groupKey,
+    ),
+  )
+  const projectLabel = createMemo(() =>
+    projectLabels(
+      groups().map((group) => group.project),
+      language,
     ),
   )
   const directory = (tab: Tab) => {
@@ -348,8 +354,12 @@ export function DesktopSidebar(
         </Show>
         <Show when={activeGroup()}>
           {(group) => (
-            <p data-slot="new-session-project" class="px-2 pt-1 text-xs text-v2-text-text-faint truncate">
-              {language.t("sidebar.newSessionProject", { project: displayName(group().project, language) })}
+            <p
+              data-slot="new-session-project"
+              class="px-2 pt-1 text-xs text-v2-text-text-faint truncate"
+              title={group().project.worktree}
+            >
+              {language.t("sidebar.newSessionProject", { project: projectLabel()(group().project) })}
             </p>
           )}
         </Show>
@@ -401,7 +411,7 @@ export function DesktopSidebar(
                 <SidebarReorder
                   id={groupKey(group)}
                   scope="projects"
-                  label={displayName(group.project, language)}
+                  label={projectLabel()(group.project)}
                   disabled={view.editingProject === groupKey(group)}
                   onMove={moveProject}
                   onStep={(step) => {
@@ -442,7 +452,7 @@ export function DesktopSidebar(
                             class="min-w-0 flex-1 truncate text-[13px] font-normal leading-5 text-v2-text-text-base"
                             classList={{ invisible: view.editingProject === groupKey(group) }}
                           >
-                            {displayName(group.project, language)}
+                            {projectLabel()(group.project)}
                           </span>
                         </button>
                         <Show when={view.editingProject === groupKey(group)}>

@@ -90,7 +90,6 @@ mock.module("@/context/tabs", () => ({
 }))
 mock.module("@/context/platform", () => ({ usePlatform: () => ({ platform: "desktop", os: "windows" }) }))
 mock.module("@/components/project-glyph", () => ({ ProjectGlyph: () => <span>Project</span> }))
-mock.module("@/pages/layout/helpers", () => ({ displayName: (project: { name: string }) => project.name }))
 mock.module("@/components/titlebar-tab-nav", () => ({
   DraftTabItem: () => <div data-fixture="draft">Draft</div>,
   TabNavItem: (props: { session: () => { id: string; title: string } | undefined }) => (

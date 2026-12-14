@@ -30,6 +30,7 @@ let failedRead: "project" | "user" | undefined
 const renderErrors: unknown[] = []
 let response: "ok" | "null" | "failure" | "conflict" = "ok"
 let revision: number | "deleted" = 0
+let heldRead: ReturnType<typeof Promise.withResolvers<void>> | undefined
 let held: ReturnType<typeof Promise.withResolvers<void>> | undefined
 const calls: {
   expected: string | null
@@ -105,6 +106,7 @@ async function mount() {
                 },
               })
             if (url.pathname === "/api/memory") {
+              if (heldRead) await heldRead.promise
               if (url.searchParams.get("layer") === failedRead)
                 return Response.json({ message: "Read unavailable" }, { status: 503 })
               const current = { ...note, text: revision ? "Newer content" : note.text, fileRevision: revision }
@@ -162,6 +164,8 @@ async function mount() {
 afterEach(() => {
   dispose?.()
   dispose = undefined
+  heldRead?.resolve()
+  heldRead = undefined
   held?.resolve()
   held = undefined
   document.body.replaceChildren()
@@ -173,6 +177,38 @@ afterEach(() => {
   failedRead = undefined
   renderErrors.length = 0
 })
+
+test("project memory identifies the actual directory separately from personal notes", async () => {
+  await mount()
+  expect(section().textContent).toContain("/a")
+  expect(section("user").textContent).not.toContain("/a")
+  move({ directory: "C:\\second\\studio\\same" })
+  await until(() => !busy())
+  expect(section().textContent).toContain("C:\\second\\studio\\same")
+  expect(section().textContent).not.toContain("/a")
+  expect(calls).toHaveLength(0)
+})
+
+for (const target of ["directory", "server"] as const) {
+  test("hide earlier notes during a slow " + target + " switch", async () => {
+    await mount()
+    expect(section().textContent).toContain(note.text)
+    expect(section("user").textContent).toContain(note.text)
+    heldRead = Promise.withResolvers<void>()
+    revision = 1
+    move(target === "directory" ? { directory: "/b" } : { server: "b" })
+    await until(() => busy())
+    expect(section().textContent).not.toContain(note.text)
+    expect(section().textContent).not.toContain(dict["settings.memory.empty"])
+    if (target === "server") expect(section("user").textContent).not.toContain(note.text)
+    else expect(section("user").textContent).toContain(note.text)
+    heldRead.resolve()
+    await until(() => !busy() && section().textContent?.includes("Newer content") === true)
+    expect(section().textContent).not.toContain(note.text)
+    if (target === "server") await until(() => section("user").textContent?.includes("Newer content") === true)
+    expect(calls).toHaveLength(0)
+  })
+}
 
 const refresh = () => document.querySelector<HTMLButtonElement>('[data-action="settings-memory-refresh"]')!
 

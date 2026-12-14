@@ -11,6 +11,7 @@ import {
   childSessionOnPath,
   closeHomeProject,
   displayName,
+  projectLabels,
   effectiveWorkspaceOrder,
   errorMessage,
   hasProjectPermissions,
@@ -218,6 +219,30 @@ describe("layout workspace helpers", () => {
     expect(childSessionOnPath(list, "child", "leaf")?.id).toBe("leaf")
     expect(childSessionOnPath(list, "root", "root")).toBeUndefined()
     expect(childSessionOnPath(list, "root", "other")).toBeUndefined()
+  })
+
+  test("project labels expose the distinguishing directory only when names collide", () => {
+    const olive = { worktree: "C:\\work\\Olive\\studio\\site" }
+    const amber = { worktree: "C:/work/Amber/studio/site/" }
+    const unique = { worktree: "C:/work/Olive/other" }
+    const labels = projectLabels([olive, amber, unique])
+    expect(labels(olive)).toBe("site · Olive")
+    expect(labels(amber)).toBe("site · Amber")
+    expect(labels(unique)).toBe("other")
+    expect(displayName(olive)).toBe("site")
+    expect(projectLabels([olive, unique])(olive)).toBe("site")
+  })
+
+  test("project labels distinguish aliases, different depths and Windows drives", () => {
+    const roots = ["/a/service", "/b/service", "/c/another"].map((worktree) => ({ worktree, name: "Editor" }))
+    const label = projectLabels(roots)
+    expect(new Set(roots.map(label)).size).toBe(3)
+    expect(label(roots[0]!)).toContain("a/service")
+    expect(label(roots[2]!)).toContain("another")
+    const nested = ["/editor", "/org/editor", "/test/org/editor"].map((worktree) => ({ worktree }))
+    expect(new Set(nested.map(projectLabels(nested))).size).toBe(3)
+    const drives = ["C:\\work\\client", "D:\\work\\client"].map((worktree) => ({ worktree }))
+    expect(drives.map(projectLabels(drives))).toEqual(["client · C:", "client · D:"])
   })
 
   test("formats fallback project display name", () => {

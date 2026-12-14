@@ -33,10 +33,12 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
   )
   const memory = () => serverSdk().client.v2.memory
   const location = () => (directory() ? { directory: directory()! } : undefined)
-  const read = (layer: Layer) =>
-    memory()
-      .list({ location: location(), layer }, { throwOnError: true })
-      .then((result) => result.data)
+  const read = async (layer: Layer) => {
+    const server = serverSdk().scope
+    const target = location()
+    const result = await memory().list({ location: target, layer }, { throwOnError: true })
+    return { ...result.data, server, directory: target?.directory }
+  }
   const [recovery, recoveryActions] = createResource(
     () => (directory() ? ([serverSdk().scope, directory()] as const) : undefined),
     async () => (await memory().recovery({ location: location() }, { throwOnError: true })).data.data,
@@ -64,6 +66,16 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
     () => serverSdk().scope,
     () => read("user"),
   )
+  // A resource keeps its previous value during a refetch. It is safe to
+  // keep showing that value only while the same memory scope is selected.
+  const listed = (layer: Layer) => {
+    const notes = layer === "project" ? project : user
+    if (notes.error) return
+    const page = notes()
+    if (!page || page.server !== serverSdk().scope) return
+    if (layer === "project" && page.directory !== directory()) return
+    return page
+  }
   const [state, setState] = createStore({
     editing: undefined as NoteEdit | undefined,
     text: "",
@@ -161,12 +173,8 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
     state.confirming.server === serverSdk().scope &&
     state.confirming.directory === directory()
   const changeNote = async (layer: Layer, action: "add" | "save" | "adopt" | "remove" | "clear", id?: string) => {
-    if (
-      state.noteBusy ||
-      (layer === "project" ? frozen() || project.loading || !!project.error : user.loading || !!user.error)
-    )
-      return
-    const note = id ? (layer === "project" ? project() : user())?.data.find((note) => note.id === id) : undefined
+    if (state.noteBusy || (layer === "project" ? frozen() || project.loading : user.loading) || !listed(layer)) return
+    const note = id ? listed(layer)?.data.find((note) => note.id === id) : undefined
     if (id && !note) return
     const expected = action === "clear" ? state.confirming?.expected : note?.fileRevision?.toString()
     if (
@@ -235,13 +243,16 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
 
   const section = (layer: Layer, notes: typeof project) => (
     <section data-slot="settings-memory-section" data-layer={layer} class="flex flex-col gap-3">
-      <fieldset disabled={state.noteBusy || notes.loading || !!notes.error} class="contents">
+      <fieldset disabled={state.noteBusy || notes.loading || !listed(layer)} class="contents">
         <div class="flex items-center justify-between gap-4">
-          <div class="flex flex-col gap-1">
+          <div class="flex min-w-0 flex-col gap-1">
             <h3 class="text-sm font-medium">{language.t(`settings.memory.${layer}.title`)}</h3>
+            <Show when={layer === "project" && directory()}>
+              <bdi class="select-text break-all text-xs text-v2-text-text-muted">{directory()}</bdi>
+            </Show>
             <p class="text-xs text-v2-text-text-muted">{language.t(`settings.memory.${layer}.description`)}</p>
           </div>
-          <Show when={!notes.error && (notes()?.data.length ?? 0) > 0}>
+          <Show when={(listed(layer)?.data.length ?? 0) > 0}>
             <Show
               when={confirmed(layer)}
               fallback={
@@ -252,7 +263,7 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
                       server: serverSdk().scope,
                       directory: directory(),
                       layer,
-                      expected: notes()?.version,
+                      expected: listed(layer)?.version,
                     })
                   }
                 >
@@ -274,14 +285,14 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
         </div>
         <SettingsListV2>
           <Show
-            when={!notes.error && (notes()?.data.length ?? 0) > 0}
+            when={(listed(layer)?.data.length ?? 0) > 0}
             fallback={
-              <Show when={!notes.error && !notes.loading}>
+              <Show when={!notes.loading && listed(layer)}>
                 <p class="text-xs text-v2-text-text-muted">{language.t("settings.memory.empty")}</p>
               </Show>
             }
           >
-            <For each={notes.error ? [] : notes()?.data}>
+            <For each={listed(layer)?.data}>
               {(note) => {
                 const edit = { id: note.id, layer, expected: note.fileRevision?.toString() }
                 const changed = () => state.editing?.expected !== edit.expected
@@ -376,10 +387,10 @@ export const SettingsMemoryV2: Component<{ directory?: string; sessionID?: strin
         </SettingsListV2>
         <Show
           when={
-            !notes.error &&
             !notes.loading &&
             state.editing?.layer === layer &&
-            !notes()?.data.some((note) => note.id === state.editing?.id)
+            listed(layer) &&
+            !listed(layer)?.data.some((note) => note.id === state.editing?.id)
           }
         >
           <div class="flex flex-col gap-2">

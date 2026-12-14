@@ -1,5 +1,6 @@
 import {
   createEffect,
+  createMemo,
   createSignal,
   For,
   onCleanup,
@@ -14,8 +15,8 @@ import { Icon } from "@zaovra-ai/ui/icon"
 import { Icon as IconV2 } from "@zaovra-ai/ui/v2/icon"
 import { ProjectGlyph } from "@/components/project-glyph"
 import { useLanguage } from "@/context/language"
-import { displayName } from "@/pages/layout/helpers"
-import { pathKey } from "@/utils/path-key"
+import { projectLabels } from "@/pages/layout/helpers"
+import { pathKey, pathsEqual } from "@/utils/path-key"
 import { handleDocumentSearchKeydown } from "@/utils/search-keydown"
 
 export type PromptProject = {
@@ -55,21 +56,29 @@ export function createPromptProjectController(input: {
   let searchRef: HTMLInputElement | undefined
 
   const current = () => {
-    const key = pathKey(input.controls().directory)
+    const directory = input.controls().directory
     return input
       .controls()
       .available.find(
         (project) =>
           (!project.server || project.server.key === input.controls().server) &&
-          (pathKey(project.worktree) === key || project.sandboxes?.some((sandbox) => pathKey(sandbox) === key)),
+          (pathsEqual(project.worktree, directory) ||
+            project.sandboxes?.some((sandbox) => pathsEqual(sandbox, directory))),
       )
   }
   const selected = () => current() ?? input.controls().available[0]
-  const projects = () => {
-    const search = store.search.trim().toLowerCase()
+  const label = createMemo(() => projectLabels(input.controls().available, language))
+  const matches = (value: string) => {
+    const search = value.trim().toLowerCase().replaceAll("\\", "/")
     if (!search) return input.controls().available
-    return input.controls().available.filter((project) => displayName(project, language).toLowerCase().includes(search))
+    return input
+      .controls()
+      .available.filter(
+        (project) =>
+          label()(project).toLowerCase().includes(search) || pathKey(project.worktree).toLowerCase().includes(search),
+      )
   }
+  const projects = createMemo(() => matches(store.search))
   const servers = () =>
     input
       .controls()
@@ -99,10 +108,7 @@ export function createPromptProjectController(input: {
     input.onDone()
   }
   const select = (project: PromptProject) => {
-    if (
-      pathKey(project.worktree) !== pathKey(current()?.worktree ?? "") ||
-      project.server?.key !== current()?.server?.key
-    ) {
+    if (!pathsEqual(project.worktree, current()?.worktree ?? "") || project.server?.key !== current()?.server?.key) {
       input.controls().select(project.worktree, project.server?.key)
     }
     close()
@@ -112,10 +118,7 @@ export function createPromptProjectController(input: {
     input.controls().add(language.t("command.project.open"), server)
   }
   const setSearch = (value: string) => {
-    const search = value.trim().toLowerCase()
-    const first = input
-      .controls()
-      .available.find((project) => !search || displayName(project).toLowerCase().includes(search))
+    const first = matches(value)[0]
     setStore({
       search: value,
       active: first ? projectKey(first) : actionKey(servers().length > 1 ? undefined : servers()[0]?.key),
@@ -126,6 +129,7 @@ export function createPromptProjectController(input: {
     selected,
     empty: () => input.controls().available.length === 0,
     projects,
+    label: (project: PromptProject) => label()(project),
     servers,
     projectKey,
     actionKey,
@@ -459,12 +463,12 @@ export function PromptProjectAddButton(props: { controller: PromptProjectControl
 }
 
 function ProjectTrigger(props: ComponentProps<"button"> & { controller: PromptProjectController }) {
-  const language = useLanguage()
   const [local, rest] = splitProps(props, ["controller", "class", "classList", "onClick", "onKeyDown"])
   const project = () => local.controller.selected()
   return (
     <button
       {...rest}
+      title={project()?.worktree}
       data-action="prompt-project"
       type="button"
       class="flex h-7 min-w-0 max-w-[203px] items-center gap-1.5 rounded-sm px-1.5 transition-colors focus-visible:bg-v2-overlay-simple-overlay-hover focus-visible:outline-none"
@@ -491,7 +495,7 @@ function ProjectTrigger(props: ComponentProps<"button"> & { controller: PromptPr
         {(item) => <ProjectGlyph project={item()} />}
       </Show>
       <span class="min-w-0 truncate leading-5">
-        {project() ? displayName(project()!, language) : local.controller.labels.new()}
+        {project() ? local.controller.label(project()!) : local.controller.labels.new()}
       </span>
       <Icon name="chevron-down" size="small" class="shrink-0 text-v2-icon-icon-muted" />
     </button>
@@ -503,11 +507,11 @@ function ProjectItem(props: {
   controller: PromptProjectController
   onSelect: (project: PromptProject) => void
 }) {
-  const language = useLanguage()
   const key = () => props.controller.projectKey(props.project)
   return (
     <DropdownMenu.RadioItem
       id={key()}
+      title={props.project.worktree}
       value={key()}
       data-option-key={key()}
       class="h-7 gap-2 rounded-sm px-3 text-[13px] font-[440] leading-5 tracking-[-0.04px] text-v2-text-text-base data-[highlighted]:!bg-v2-overlay-simple-overlay-hover"
@@ -530,7 +534,7 @@ function ProjectItem(props: {
     >
       <ProjectGlyph project={props.project} />
       <DropdownMenu.ItemLabel class="min-w-0 truncate leading-5">
-        {displayName(props.project, language)}
+        {props.controller.label(props.project)}
       </DropdownMenu.ItemLabel>
       <DropdownMenu.ItemIndicator style={{ width: "14px", height: "14px", right: "12px" }}>
         <IconV2 name="check" size="small" class="shrink-0 text-v2-icon-icon-base" />
