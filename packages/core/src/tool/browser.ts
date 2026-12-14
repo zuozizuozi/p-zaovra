@@ -268,6 +268,8 @@ export function normalizeKey(value: string, holdMs = 0) {
   return keys.join("+")
 }
 
+const unavailable = "no active browser (closed, idle timeout, or lost process). Explicitly open a new page."
+
 const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
@@ -378,10 +380,7 @@ const layer = Layer.effect(
                 })
                 const previous = owned.get(context.sessionID)
                 if (input.action !== "open" && !previous)
-                  return yield* new Tool.Failure({
-                    message:
-                      "Not executed: no active browser (closed, idle timeout, or lost process). Explicitly open a new page.",
-                  })
+                  return yield* new Tool.Failure({ message: `Not executed: ${unavailable}` })
                 yield* permissions
                   .assert({
                     action: "browser",
@@ -407,12 +406,13 @@ const layer = Layer.effect(
                     signal.addEventListener("abort", abort, { once: true })
                     try {
                       let current = owned.get(context.sessionID)
-                      if (current && !current.browser.isConnected()) {
-                        await close(context.sessionID)
+                      if (current && (!current.browser.isConnected() || current.page.isClosed())) {
+                        await close(context.sessionID, current)
                         current = undefined
+                        owner = undefined
                       }
                       if (!current) {
-                        if (input.action !== "open") throw new Error("Browser process lost; explicitly open a new page")
+                        if (input.action !== "open") throw new Error(unavailable)
                         if (process.platform === "win32" && process.versions.bun)
                           throw new Error(
                             "Browser previews require the Desktop Node runtime on Windows; Bun browser pipes are not supported",
@@ -480,6 +480,8 @@ const layer = Layer.effect(
                           }
                           owner = current
                           owned.set(context.sessionID, current)
+                          page.once("crash", () => void close(context.sessionID, state))
+                          page.once("close", () => void close(context.sessionID, state))
                           browser.on("disconnected", () => {
                             if (owned.get(context.sessionID) === state) {
                               clearTimeout(state.timer)
@@ -594,6 +596,23 @@ const layer = Layer.effect(
                         text: `${BrowserNetwork.workerNotice}\nURL: ${page.url()}\nTitle: ${await page.title()}\nViewport: 1280x720\n${snapshot}${snapshot.length >= 24000 ? "\n[Observation truncated]" : ""}\n${logs.join("\n")}`,
                         screenshot,
                       }
+                    } catch (error) {
+                      // The pending Playwright call can reject before the disconnect event.
+                      // Keep the dispatch state so a sent action is never safe to replay by default.
+                      if (
+                        owner &&
+                        (owned.get(context.sessionID) !== owner ||
+                          !owner.browser.isConnected() ||
+                          owner.page.isClosed() ||
+                          (error instanceof Error &&
+                            /^(?:[\w.]+: )?Target page, context or browser has been closed(?:\r?\n|$)/.test(
+                              error.message,
+                            )))
+                      ) {
+                        await close(context.sessionID, owner)
+                        throw new Error(unavailable, { cause: error })
+                      }
+                      throw error
                     } finally {
                       signal.removeEventListener("abort", abort)
                       const current = owner

@@ -607,7 +607,14 @@ test("real Session Stop, archive, Location disposal and browser process loss", {
   const initial = browserProcesses()
   const initialTree = browserProcesses(false)
   let streams = 0
+  const received = Promise.withResolvers<void>()
+  let requests = 0
   const server = createServer((request, response) => {
+    if (request.url === "/hold") {
+      requests++
+      received.resolve()
+      return
+    }
     if (request.url === "/stream") {
       streams++
       response.writeHead(200, { "Content-Type": "text/plain" })
@@ -649,7 +656,16 @@ test("real Session Stop, archive, Location disposal and browser process loss", {
           expect(JSON.stringify(yield* call(session, { action: "open", url }))).toContain("Lifecycle")
         for (let attempt = 0; attempt < 20 && streams !== 3; attempt++) yield* Effect.sleep("50 millis")
         expect(streams).toBe(3)
+        // The preview receives the request, but the session closes before it
+        // can respond. Losing the browser must never imply a safe retry.
+        const pending = yield* call(a, { action: "open", url: url + "/hold" }).pipe(Effect.forkChild)
+        yield* Effect.promise(() => received.promise).pipe(Effect.timeout("8 seconds"))
         yield* sessions.interrupt(a.id)
+        const interrupted = JSON.stringify(yield* Fiber.join(pending))
+        expect(interrupted).toContain("Outcome may have occurred")
+        expect(interrupted).toContain("no active browser")
+        expect(interrupted).not.toContain("Not executed")
+        expect(requests).toBe(1)
         for (let attempt = 0; attempt < 20 && streams !== 2; attempt++) yield* Effect.sleep("50 millis")
         expect(streams).toBe(2)
         expect(yield* observe(a)).toContain("no active browser")
@@ -669,8 +685,14 @@ test("real Session Stop, archive, Location disposal and browser process loss", {
           assert.equal(owned.length, 1, "only the isolated survivor's browser is running")
           process.kill(owned[0]!)
           yield* Effect.sleep("300 millis")
-          expect(yield* observe(c)).toContain("no active browser")
+          const lost = yield* observe(c)
+          expect(lost).toContain("no active browser")
+          expect(lost).toContain("Not executed")
+          expect(lost).not.toContain("Outcome may have occurred")
           expect(browserProcesses().filter((pid) => !initial.includes(pid)).length).toBe(0)
+          expect(JSON.stringify(yield* call(c, { action: "open", url }))).toContain("Lifecycle")
+          expect(yield* observe(c)).toContain("Lifecycle")
+          expect(requests).toBe(1)
         }
       }).pipe(
         Effect.provide(
