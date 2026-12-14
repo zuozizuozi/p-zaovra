@@ -147,7 +147,7 @@ export const dict = {
   "session.snapshot.unknown": "本次未能保存可用快照；没有快照的改动无法撤销。",
   "session.changes.untracked": "本轮 · 未跟踪",
   "session.process.edit": "编辑 {{count}} 项",
-  "session.process.command": "运行 {{count}} 条命令",
+  "session.process.command": "命令调用 {{count}} 次",
   "session.process.jobQuery": "查询后台命令 {{count}} 次",
   "session.process.jobCancel": "请求取消后台命令 {{count}} 次",
   "session.process.job": "后台命令操作 {{count}} 次",

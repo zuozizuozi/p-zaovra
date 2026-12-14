@@ -162,7 +162,7 @@ export const dict = {
   "session.snapshot.unknown": "No usable snapshot was recorded. Changes without a snapshot cannot be undone.",
   "session.changes.untracked": "This turn · Untracked",
   "session.process.edit": "{{count}} edit operations",
-  "session.process.command": "Commands run · {{count}}",
+  "session.process.command": "Command calls · {{count}}",
   "session.process.jobQuery": "Background command checks · {{count}}",
   "session.process.jobCancel": "Background cancellation requests · {{count}}",
   "session.process.job": "Background command operations · {{count}}",

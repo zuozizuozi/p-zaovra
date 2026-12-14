@@ -292,11 +292,24 @@ for (const locale of ["zh", "en"] as const)
     const summary = () => host.querySelector("[data-slot=process-counts]")?.textContent
     try {
       expect(summary()).toBe(locale === "zh" ? "查询后台命令 1 次" : "Background command checks · 1")
+      setState("tools", [
+        {
+          ...failure,
+          tool: "bash",
+          state: {
+            status: "error",
+            input: { command: "node check.js", workdir: "missing" },
+            error: "Working directory not found",
+            time: { start: 4, end: 5 },
+          },
+        },
+      ])
+      expect(summary()).toBe(locale === "zh" ? "命令调用 1 次（1个失败）" : "Command calls · 1 (1 failed)")
       setState("tools", [job("get"), job("wait"), job("cancel"), { ...success, tool: "bash" }])
       expect(summary()).toBe(
         locale === "zh"
-          ? "运行 1 条命令、查询后台命令 2 次、请求取消后台命令 1 次"
-          : "Commands run · 1, Background command checks · 2, Background cancellation requests · 1",
+          ? "命令调用 1 次、查询后台命令 2 次、请求取消后台命令 1 次"
+          : "Command calls · 1, Background command checks · 2, Background cancellation requests · 1",
       )
       setState("tools", [job("legacy")])
       expect(summary()).toBe(locale === "zh" ? "后台命令操作 1 次" : "Background command operations · 1")
