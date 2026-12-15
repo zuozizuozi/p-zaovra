@@ -33,7 +33,15 @@ mock.module("@/context/platform", () => ({
       return state.version
     },
     openLink() {},
-    updater: { state: () => state.update },
+    updater: {
+      state: () => state.update,
+      async check() {
+        setState("update", { status: "checking" })
+        const update = { status: "available", version: "0.2.1-beta.1" } as const
+        setState("update", update)
+        return update
+      },
+    },
   }),
 }))
 mock.module("@/utils/toast", () => ({
@@ -42,6 +50,12 @@ mock.module("@/utils/toast", () => ({
     return "version780"
   },
 }))
+test("the update notice names the configured source in both languages", () => {
+  for (const dict of [zh.dict, en.dict]) {
+    expect(dict["settings.network.updateHint"]).toContain("{{source}}")
+  }
+})
+
 const { SettingsAbout } = await import("../../src/components/settings-v2/about")
 const { UpdaterNotification } = await import("../../src/components/updater-notification")
 
@@ -67,13 +81,18 @@ test("780 actual About and update notification render bilingual display versions
       return dispose
     })
     try {
-      setState("update", { status: "available", version: "0.2.1-beta.1" })
+      const button = host.querySelector<HTMLButtonElement>('[data-component="about-updater"] button')
+      expect(button?.disabled).toBe(false)
+      button?.click()
       await new Promise((done) => setTimeout(done, 0))
+      expect(toasts).toHaveLength(1)
       expect(toasts.at(-1)?.title).toContain("Beta 0.2.1")
+      expect(host.querySelector('[role="status"]')?.textContent).toContain("Beta 0.2.1")
       setState("locale", "zh")
       setState("update", { status: "ready", version: "0.2.1-beta.1" })
       await new Promise((done) => setTimeout(done, 0))
       expect(toasts.at(-1)?.description).toContain("Beta 0.2.1")
+      expect(host.querySelector('[role="status"]')?.textContent).toContain("Beta 0.2.1")
       expect(state.update).toEqual({ status: "ready", version: "0.2.1-beta.1" })
     } finally {
       stop()

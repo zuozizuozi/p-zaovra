@@ -256,7 +256,7 @@ export const dict = {
   "settings.network.saveError": "Network settings were not saved",
   "settings.network.updates": "Check for updates automatically",
   "settings.network.updateHint":
-    "Enabled by default. Checks GitHub after startup and at most daily. Downloads require your confirmation.",
+    "Enabled by default. Checks {{source}} shortly after startup, at most once every 24 hours. Downloads require your confirmation.",
   "settings.network.policy":
     "You can still check manually when automatic checks are off. Downloads require confirmation. Release builds do not enable Sentry; release notes are bundled. Model services, tools, MCP, LSP and OTLP are accessed only as configured or requested by a task.",
   "settings.network.readError": "Cannot read network settings. Check the server connection.",

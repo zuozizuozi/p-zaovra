@@ -7,6 +7,7 @@ import { showToast } from "@/utils/toast"
 
 export function updaterDetail(state: UpdaterState | undefined) {
   if (state?.status === "error") return state.message
+  if (state?.status === "available" || state?.status === "ready") return formatVersion(state.version)
   if (state?.status === "downloading" && state.percent !== undefined) return Math.round(state.percent) + "%"
   return ""
 }
@@ -48,9 +49,7 @@ export function useUpdaterAction() {
       if (run !== "check" && run !== "download") return
 
       const state = await platform.updater?.[run]()
-      if (state?.status === "available") {
-        showToast({ title: language.t("settings.updates.toast.available", { version: formatVersion(state.version) }) })
-      }
+      // UpdaterNotification owns the actionable download and restart prompts.
       if (state?.status === "up-to-date") {
         showToast({
           variant: "success",

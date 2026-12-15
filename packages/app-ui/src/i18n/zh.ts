@@ -238,7 +238,8 @@ export const dict = {
   "settings.network.models": "自动更新模型目录",
   "settings.network.saveError": "网络设置未保存",
   "settings.network.updates": "自动检查更新",
-  "settings.network.updateHint": "默认开启；启动后延迟检查，每天最多一次。仅访问 GitHub 获取版本信息，确认后才下载。",
+  "settings.network.updateHint":
+    "默认开启。启动后延迟检查，每 24 小时最多自动检查一次。版本信息来自 {{source}}，确认后才下载更新。",
   "settings.network.policy":
     "关闭自动检查后仍可手动检查更新；下载需要你确认。发布版不启用 Sentry，更新说明随包附带。模型服务、工具、MCP、LSP 和 OTLP 仅按你的配置或任务请求访问。",
   "settings.network.readError": "无法读取网络设置，请确认服务器连接。",

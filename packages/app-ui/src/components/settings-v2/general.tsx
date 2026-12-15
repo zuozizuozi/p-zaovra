@@ -825,7 +825,9 @@ export const SettingsGeneralV2: Component<{
             <Show when={platform.updater?.autoCheck}>
               <SettingsRowV2
                 title={language.t("settings.network.updates")}
-                description={language.t("settings.network.updateHint")}
+                description={language.t("settings.network.updateHint", {
+                  source: platform.channel === "beta" ? "updates.zaovra.com" : "GitHub",
+                })}
               >
                 <Switch
                   hideLabel
