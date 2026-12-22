@@ -75,6 +75,33 @@ for (const source of ["selected", "agent", "configured", "recent", "default", "f
     ).toBeUndefined()
   })
 
+for (const source of ["selected", "agent", "configured"] as const) {
+  test("catalog additions and removals cannot silently replace a fixed BYOK route: " + source, () => {
+    const fixed = { providerID: "east", modelID: "provider-5.5" }
+    const catalog = [
+      { id: "provider-5.6", provider: { id: "west" } },
+      { id: "provider-5.6", provider: { id: "east" } },
+      { id: "provider-5.5", provider: { id: "west" } },
+      { id: "provider-5.5", provider: { id: "east" } },
+    ]
+    const choose = (models: typeof catalog) => {
+      const find = (key: typeof fixed) =>
+        models.find((row) => row.provider.id === key.providerID && row.id === key.modelID)
+      return resolveModelSelection({
+        [source]: fixed,
+        models,
+        recent: [{ providerID: "west", modelID: "provider-5.6" }],
+        defaults: { east: "provider-5.6" },
+        providers: [{ id: "east", models: { "provider-5.6": { id: "provider-5.6" } } }],
+        valid: (key) => !!find(key),
+        find,
+      })
+    }
+    expect(choose(catalog)).toEqual(catalog[3])
+    expect(choose(catalog.slice(0, 3))).toBeUndefined()
+  })
+}
+
 test("707 manual IDs validate concrete chat choices and preserve provider restrictions", () => {
   for (const value of ["", "auto", "openrouter/auto:high", "one\none", "has space", "text-embedding-3"])
     expect(() => manualProviderModels(value)).toThrow()

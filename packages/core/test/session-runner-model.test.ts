@@ -108,6 +108,61 @@ describe("SessionRunnerModel", () => {
     )
   }
 
+  for (const status of [200, 403, 404]) {
+    it.effect(`keeps a pinned BYOK model and regional endpoint on catalog changes (HTTP ${status})`, () =>
+      Effect.gen(function* () {
+        const received: Array<{ path: string; body: unknown }> = []
+        const reason = status === 403 ? "Region unavailable" : "Model unavailable"
+        const server = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            Bun.serve({
+              hostname: "127.0.0.1",
+              port: 0,
+              async fetch(request) {
+                received.push({ path: new URL(request.url).pathname, body: await request.json() })
+                if (status !== 200) return Response.json({ error: { message: reason } }, { status })
+                return new Response('data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}\n\n', {
+                  headers: { "content-type": "text/event-stream" },
+                })
+              },
+            }),
+          ),
+          (server) => Effect.sync(() => server.stop(true)),
+        )
+        const catalog = model({
+          type: "aisdk",
+          package: "@ai-sdk/openai-compatible",
+          url: `http://127.0.0.1:${server.port}/east/v1`,
+        })
+        const resolved = yield* SessionRunnerModel.fromCatalogModel(
+          ModelV2.Info.make({
+            ...catalog,
+            id: ModelV2.ID.make("provider-5.6"),
+            api: { ...catalog.api, id: ModelV2.ID.make("east-5.6") },
+            request: { headers: {}, body: {} },
+          }),
+          { type: "key", key: "test-only" },
+        )
+        const request = LLMClient.generate(LLM.request({ model: resolved, prompt: "Hello" })).pipe(
+          Effect.provide(
+            LLMClient.layer.pipe(Layer.provide(RequestExecutor.layer.pipe(Layer.provide(FetchHttpClient.layer)))),
+          ),
+        )
+        if (status === 200) expect((yield* request).text).toBe("OK")
+        else {
+          const error = yield* request.pipe(Effect.flip)
+          expect(error.reason).toMatchObject({ retryable: false })
+          expect(error.reason.message).toContain(reason)
+        }
+        expect(received).toHaveLength(1)
+        expect(received[0]).toMatchObject({ path: "/east/v1/chat/completions", body: { model: "east-5.6" } })
+        for (const field of ["reasoning", "reasoning_effort", "thinking", "persistent"]) {
+          expect(received[0].body).not.toHaveProperty(field)
+        }
+      }),
+    )
+  }
+
   for (const pkg of ["@ai-sdk/openai-compatible", "@openrouter/ai-sdk-provider", "@ai-sdk/anthropic"]) {
     it.effect(`sends catalog generation settings through real local HTTP for ${pkg}`, () =>
       Effect.gen(function* () {

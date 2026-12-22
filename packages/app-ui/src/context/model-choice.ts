@@ -37,11 +37,13 @@ export function resolveModelSelection<T extends Choice>(input: {
   valid: (key: { providerID: string; modelID: string }) => boolean
   find: (key: { providerID: string; modelID: string }) => T | undefined
 }) {
-  if (input.selected) {
-    const key = resolveModelKey(input.selected, input.models, input.valid)
+  // A fixed route also fixes the billing source when its model leaves the catalog.
+  const pinned = input.selected ?? (input.agent?.modelID ? input.agent : input.configured)
+  if (pinned?.modelID) {
+    const key = resolveModelKey(pinned, input.models, input.valid)
     return key ? input.find(key) : undefined
   }
-  for (const candidate of [input.agent, input.configured, ...input.recent]) {
+  for (const candidate of input.recent) {
     if (!candidate?.modelID) continue
     const key = resolveModelKey(candidate, input.models, input.valid)
     if (key) return input.find(key)
