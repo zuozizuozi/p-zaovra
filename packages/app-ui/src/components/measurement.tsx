@@ -14,10 +14,19 @@ export function Measurement(props: { banner?: boolean }) {
   const language = useLanguage()
   const zh = () => language.locale().startsWith("zh")
   const t = (cn: string, en: string) => (zh() ? cn : en)
-  const [view, set] = createStore<{ data?: MeasurementStatus; ready: boolean; pending: boolean; failed: boolean }>({
+  const [view, set] = createStore<{
+    data?: MeasurementStatus
+    ready: boolean
+    pending: boolean
+    failed: boolean
+    compact: boolean
+    expanded: boolean
+  }>({
     ready: !props.banner,
     pending: false,
     failed: false,
+    compact: false,
+    expanded: false,
   })
   let closed = false
   let sequence = 0
@@ -31,6 +40,10 @@ export function Measurement(props: { banner?: boolean }) {
   onMount(() => {
     const stop = api.subscribe(() => void refresh())
     void refresh()
+    const small = props.banner ? window.matchMedia("(max-width: 1100px), (max-height: 780px)") : undefined
+    const resize = () => set("compact", !!small?.matches)
+    resize()
+    small?.addEventListener("change", resize)
     let timeout: number | undefined
     if (props.banner)
       void Promise.resolve(startup)
@@ -41,6 +54,7 @@ export function Measurement(props: { banner?: boolean }) {
     onCleanup(() => {
       closed = true
       stop()
+      small?.removeEventListener("change", resize)
       window.clearTimeout(timeout)
       if (props.banner) submissions.configure(undefined)
     })
@@ -75,47 +89,80 @@ export function Measurement(props: { banner?: boolean }) {
             : {}
         }
       >
-        <h3 class="text-14-medium text-text-strong">{t("帮助改进造物", "Help improve Zaovra")}</h3>
-        <p class="text-12-regular leading-5">
-          {t(
-            "统计默认关闭。允许后，造物用随机安装编号统计参与和回访，仅记录版本、平台、日期及当天是否有你主动发起的任务被 Agent 接收。不会收集代码、对话、文件路径或密钥。",
-            "Off by default. We measure use and return visits with a random installation ID, version, platform, dates and whether the Agent accepted a task you started that day. No code, chats, file paths or keys.",
-          )}
-        </p>
-        <p class="text-12-regular leading-5">
-          {t(
-            "数据经美国 Vercel 处理，在美国东部 Neon 保存 60 天。随时可在「设置 → 通用」关闭并删除。拒绝不影响使用。",
-            "Processed by Vercel in the US and stored in Neon (US East) for 60 days. Withdraw and delete under Settings → General. Your choice never limits access.",
-          )}{" "}
-          <button
-            class="underline cursor-pointer"
-            type="button"
-            onClick={() =>
-              platform.openLink("https://zaovra.com" + (zh() ? "/zh" : "") + "/legal/privacy-policy#measurement")
-            }
-          >
-            {t("查看详情", "Details")}
-          </button>
-        </p>
-        <div class="flex flex-wrap items-center gap-2 pt-1">
-          <Show
-            when={!active()}
-            fallback={
-              <Button size="small" variant="secondary" disabled={view.pending} onClick={() => void choose(false)}>
-                {t("关闭并删除统计记录", "Turn off and delete records")}
-              </Button>
-            }
-          >
-            <Show when={view.data?.choice === "undecided"}>
-              <Button size="small" variant="secondary" disabled={view.pending} onClick={() => void choose(false)}>
-                {t("暂不参与", "No thanks")}
-              </Button>
-            </Show>
-            <Button size="small" variant="secondary" disabled={view.pending} onClick={() => void choose(true)}>
-              {t("同意统计并传输至美国", "Allow measurement and US transfer")}
-            </Button>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-14-medium text-text-strong">{t("帮助改进造物", "Help improve Zaovra")}</h3>
+          <Show when={view.compact && view.expanded}>
+            <button
+              type="button"
+              class="text-12-regular underline cursor-pointer"
+              onClick={() => set("expanded", false)}
+            >
+              {t("收起", "Collapse")}
+            </button>
           </Show>
         </div>
+        <Show
+          when={!view.compact || view.expanded}
+          fallback={
+            <>
+              <p class="text-12-regular leading-5">
+                {t(
+                  "使用统计默认关闭，不参与也能使用全部功能。",
+                  "Usage statistics are off by default. All features work with them off.",
+                )}
+              </p>
+              <div class="flex flex-wrap items-center gap-2 pt-1">
+                <Button size="small" variant="secondary" disabled={view.pending} onClick={() => void choose(false)}>
+                  {t("暂不参与", "No thanks")}
+                </Button>
+                <Button size="small" variant="secondary" disabled={view.pending} onClick={() => set("expanded", true)}>
+                  {t("查看统计选项", "Review options")}
+                </Button>
+              </div>
+            </>
+          }
+        >
+          <p class="text-12-regular leading-5">
+            {t(
+              "统计默认关闭。允许后，造物用随机安装编号统计参与和回访，仅记录版本、平台、日期及当天是否有你主动发起的任务被 Agent 接收。不会收集代码、对话、文件路径或密钥。",
+              "Off by default. We measure use and return visits with a random installation ID, version, platform, dates and whether the Agent accepted a task you started that day. No code, chats, file paths or keys.",
+            )}
+          </p>
+          <p class="text-12-regular leading-5">
+            {t(
+              "数据经美国 Vercel 处理，在美国东部 Neon 保存 60 天。随时可在「设置 → 通用」关闭并删除。拒绝不影响使用。",
+              "Processed by Vercel in the US and stored in Neon (US East) for 60 days. Withdraw and delete under Settings → General. Your choice never limits access.",
+            )}{" "}
+            <button
+              class="underline cursor-pointer"
+              type="button"
+              onClick={() =>
+                platform.openLink("https://zaovra.com" + (zh() ? "/zh" : "") + "/legal/privacy-policy#measurement")
+              }
+            >
+              {t("查看详情", "Details")}
+            </button>
+          </p>
+          <div class="flex flex-wrap items-center gap-2 pt-1">
+            <Show
+              when={!active()}
+              fallback={
+                <Button size="small" variant="secondary" disabled={view.pending} onClick={() => void choose(false)}>
+                  {t("关闭并删除统计记录", "Turn off and delete records")}
+                </Button>
+              }
+            >
+              <Show when={view.data?.choice === "undecided"}>
+                <Button size="small" variant="secondary" disabled={view.pending} onClick={() => void choose(false)}>
+                  {t("暂不参与", "No thanks")}
+                </Button>
+              </Show>
+              <Button size="small" variant="secondary" disabled={view.pending} onClick={() => void choose(true)}>
+                {t("同意统计并传输至美国", "Allow measurement and US transfer")}
+              </Button>
+            </Show>
+          </div>
+        </Show>
         <Show when={!props.banner}>
           <p class="text-12-regular text-text-weak" role="status">
             {active() ? t("使用统计已开启", "Measurement is on") : t("使用统计已关闭", "Measurement is off")}
