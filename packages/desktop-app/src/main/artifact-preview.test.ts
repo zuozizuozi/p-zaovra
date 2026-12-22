@@ -41,6 +41,11 @@ class PreviewView {
 }
 
 class PreviewSession extends EventEmitter {
+  webRequest = {
+    onBeforeRequest: mock(
+      (_listener: (request: { url: string }, respond: (result: { cancel: boolean }) => void) => void) => {},
+    ),
+  }
   handlers = new Map<string, (request: Request & { initiatorOrigin?: string }) => Promise<Response>>()
   protocol = {
     isProtocolHandled: (scheme: string) => this.handlers.has(scheme),
@@ -61,7 +66,12 @@ const sessions = new Map<string, PreviewSession>()
 const owners: EventEmitter[] = []
 const directories: string[] = []
 mock.module("electron", () => ({
-  BrowserWindow: { fromWebContents: () => ({ contentView: { addChildView() {}, removeChildView() {} } }) },
+  BrowserWindow: {
+    fromWebContents(owner: WebContents) {
+      if (owner.isDestroyed()) throw new Error("Object has been destroyed")
+      return { contentView: { addChildView() {}, removeChildView() {} } }
+    },
+  },
   WebContentsView: PreviewView,
   session: {
     fromPartition(partition: string) {
@@ -73,11 +83,11 @@ mock.module("electron", () => ({
 const { createArtifactPreview } = await import("./artifact-preview")
 
 function preview() {
-  const owner = Object.assign(new EventEmitter(), {
+  const owner = Object.assign(new PreviewContents(), {
     id: owners.length + 1,
-    isDestroyed: () => false,
     getZoomFactor: () => 1,
   })
+  owner.once("destroyed", () => owner.close())
   owners.push(owner)
   return createArtifactPreview(owner as unknown as WebContents)
 }
@@ -116,6 +126,38 @@ function download(view: PreviewView, gesture = true) {
   sessions.get(view.options.webPreferences.partition)!.emit("will-download", event, item, view.webContents)
   return { event, item }
 }
+
+test("automatic results cannot execute scripts, use network or visit an interactive project's storage", async () => {
+  const api = preview()
+  const directory = await mkdtemp(path.join(tmpdir(), "passive-preview-"))
+  directories.push(directory)
+  const target = "report.html"
+  await writeFile(path.join(directory, target), "<script>throw new Error()</script>")
+  await api.open({ id: "auto", directory, target, passive: true })
+  await loaded(api, "auto")
+  const [view] = views
+  expect(view.options.webPreferences).toMatchObject({ javascript: false, sandbox: true, nodeIntegration: false })
+  expect(view.webContents.executeJavaScript).not.toHaveBeenCalled()
+  expect(view.webContents.loads).toHaveLength(1)
+  const isolated = sessions.get(view.options.webPreferences.partition)!
+  const check = isolated.webRequest.onBeforeRequest.mock.calls[0][0]
+  const respond = mock((_result: { cancel: boolean }) => {})
+  check({ url: "https://example.com/tracking.png" }, respond)
+  check({ url: view.webContents.url }, respond)
+  expect(respond.mock.calls).toEqual([[{ cancel: true }], [{ cancel: false }]])
+  const local = await isolated.handlers.get("oc")!(new Request(view.webContents.url))
+  expect(local.headers.get("Content-Security-Policy")).toContain("default-src 'none'")
+  for (const event of ["will-navigate", "will-redirect"]) {
+    const preventDefault = mock(() => {})
+    view.webContents.emit(event, { preventDefault }, "https://example.com/")
+    expect(preventDefault).toHaveBeenCalledTimes(1)
+  }
+  await api.open({ id: "manual", directory, target })
+  await loaded(api, "manual")
+  expect(views[1].options.webPreferences.partition).not.toBe(view.options.webPreferences.partition)
+  expect(views[1].webContents.executeJavaScript).toHaveBeenCalledTimes(1)
+  await expect(api.open({ id: "remote", directory, target: "https://example.com", passive: true })).rejects.toThrow()
+})
 
 test("819 user downloads use the native save dialog without fixed paths; cancellation is not a failure", async () => {
   const api = preview()

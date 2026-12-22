@@ -76,7 +76,7 @@ export function previewURL(target: string) {
   throw new Error("请使用 HTTPS 网站或本机开发服务地址")
 }
 
-export async function artifactSource(target: string, directory: string) {
+export async function artifactSource(target: string, directory: string, passive = false) {
   const root = await realpath(directory)
   const file = await realpath(path.resolve(root, target))
   const relative = path.relative(root, file)
@@ -95,7 +95,7 @@ export async function artifactSource(target: string, directory: string) {
   return {
     url: `${origin}/${relative.split(path.sep).map(encodeURIComponent).join("/")}`,
     storageURL: `${origin}/.zaovra-preview-storage`,
-    partition: `persist:${host}`,
+    partition: passive ? `static-${host}` : `persist:${host}`,
     accepts,
     async respond(request: Pick<Request, "url" | "method"> & { initiatorOrigin?: string }) {
       try {
@@ -121,6 +121,12 @@ export async function artifactSource(target: string, directory: string) {
         return new Response(request.method === "HEAD" ? null : new Uint8Array(await readFile(resolved)), {
           headers: {
             "Content-Type": mime,
+            ...(passive
+              ? {
+                  "Content-Security-Policy":
+                    "default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'",
+                }
+              : {}),
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "no-store",
           },

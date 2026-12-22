@@ -1,4 +1,6 @@
 import { ArtifactView } from "@/components/artifact-view"
+import { markdownPath } from "@/utils/artifact-path"
+import { MarkdownDocument } from "./markdown-document"
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
 import { createEffect, createMemo, createSignal, Match, on, onCleanup, Show, Switch } from "solid-js"
@@ -216,24 +218,39 @@ export function SessionFileView(props: { tab: string; active?: boolean }) {
   const platform = usePlatform()
   const file = useFile()
   const sdk = useSDK()
-  const [mode, setMode] = createStore({ source: false })
-  const preview = () => !!platform.artifactPreview && /\.(html?|pdf)$/i.test(file.pathFromTab(props.tab) ?? "")
+  const path = createMemo(() => file.pathFromTab(props.tab) ?? "")
+  const markdown = () => markdownPath(path())
+  const state = () => file.get(path())
+  const [mode, setMode] = createStore<{ source?: boolean }>({})
+  createEffect(on(path, () => setMode("source", undefined)))
+  const source = () => mode.source ?? (markdown() && file.ready() && !!file.selectedLines(path()))
+  const preview = () => markdown() || (!!platform.artifactPreview && /\.(html?|pdf)$/i.test(path()))
 
   return (
     <div class="flex h-full min-h-0 flex-col">
       <Show when={preview()}>
         <div class="flex h-10 shrink-0 items-center gap-2 border-b border-border-weak-base px-3">
-          <button class="h-10 px-2 text-xs" aria-pressed={!mode.source} onClick={() => setMode("source", false)}>
+          <button
+            type="button"
+            class="h-8 rounded-md px-2.5 text-xs aria-pressed:bg-background-stronger aria-pressed:text-text-strong"
+            aria-pressed={!source()}
+            onClick={() => setMode("source", false)}
+          >
             {language.t("artifact.preview")}
           </button>
-          <button class="h-10 px-2 text-xs" aria-pressed={mode.source} onClick={() => setMode("source", true)}>
+          <button
+            type="button"
+            class="h-8 rounded-md px-2.5 text-xs aria-pressed:bg-background-stronger aria-pressed:text-text-strong"
+            aria-pressed={source()}
+            onClick={() => setMode("source", true)}
+          >
             {language.t("artifact.source")}
           </button>
         </div>
       </Show>
       <div class="min-h-0 flex-1">
         <Show
-          when={preview() && !mode.source}
+          when={preview() && !source()}
           fallback={
             <Show when={settings.general.newLayoutDesigns()} fallback={<SessionFileViewV1 tab={props.tab} />}>
               <SessionFileViewV2 tab={props.tab} />
@@ -241,7 +258,20 @@ export function SessionFileView(props: { tab: string; active?: boolean }) {
           }
         >
           <Show when={props.active !== false}>
-            <ArtifactView target={file.pathFromTab(props.tab)!} directory={sdk().directory} />
+            <Show when={markdown()} fallback={<ArtifactView target={path()} directory={sdk().directory} />}>
+              <Switch fallback={<div class="px-6 py-4 text-text-weak">{language.t("common.loading")}…</div>}>
+                <Match when={state()?.error}>
+                  {(error) => (
+                    <p role="alert" class="px-6 py-4 text-text-weak">
+                      {error()}
+                    </p>
+                  )}
+                </Match>
+                <Match when={state()?.loaded && !state()?.loading}>
+                  <MarkdownDocument path={path()} text={state()?.content?.content ?? ""} />
+                </Match>
+              </Switch>
+            </Show>
           </Show>
         </Show>
       </div>

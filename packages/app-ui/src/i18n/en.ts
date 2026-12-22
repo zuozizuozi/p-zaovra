@@ -265,6 +265,7 @@ export const dict = {
   "app.exportLogs": "Export logs",
   "artifact.address": "Artifact address or project file",
   "artifact.open": "Open",
+  "artifact.interactive": "Enable interaction",
   "artifact.retry": "Retry",
   "artifact.tabs": "Open artifacts",
   "artifact.pdf": "PDF preview",

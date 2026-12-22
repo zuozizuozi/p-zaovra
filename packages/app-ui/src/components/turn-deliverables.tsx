@@ -1,21 +1,34 @@
-import { createMemo, createResource, For, Show } from "solid-js"
+import { createEffect, createMemo, createResource, For, Show, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Icon } from "@zaovra-ai/ui/icon"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
-import { artifactPreviewable } from "@/utils/artifact-path"
-import { inspectTurnDeliverables, type TurnDeliverable } from "@/utils/turn-deliverables"
+import { artifactPreviewable, markdownPath } from "@/utils/artifact-path"
+import {
+  createTurnPreview,
+  inspectTurnDeliverables,
+  type TurnDeliverable,
+  type TurnResults,
+} from "@/utils/turn-deliverables"
+
+// Keep only recent message IDs in this window, across temporary session switches.
+const seen = new Set<string>()
 
 export function TurnDeliverables(props: {
-  items: TurnDeliverable[]
+  turnID?: string
+  working: boolean
+  available: boolean
+  results: TurnResults
   directory: string
   onPreview: (target: string) => void
+  onAutomatic: (target: string) => void
   onOpenFile: (target: string) => void
 }) {
   const language = useLanguage()
   const platform = usePlatform()
   const sdk = useSDK()
+  const choose = createTurnPreview(seen)
   const [state, setState] = createStore({ pending: "", error: "", saved: "" })
   const inspect = async (target: string) => {
     const directory = props.directory
@@ -28,7 +41,12 @@ export function TurnDeliverables(props: {
     return undefined
   }
   const [availability, { refetch }] = createResource(
-    () => ({ directory: props.directory, items: props.items }),
+    () =>
+      props.results.items.length > 0 && {
+        directory: props.directory,
+        turnID: props.turnID,
+        items: props.results.items,
+      },
     async (input) => ({ ...input, files: await inspectTurnDeliverables(input.items, inspect) }),
   )
   // Do not carry a previous turn's file verification into a new turn or directory.
@@ -36,13 +54,28 @@ export function TurnDeliverables(props: {
     // File inspection must not suspend the surrounding transcript or composer.
     if (availability.loading) return undefined
     const value = availability()
-    return value?.directory === props.directory && value.items === props.items ? value.files : undefined
+    return value?.directory === props.directory && value.turnID === props.turnID && value.items === props.results.items
+      ? value.files
+      : undefined
   }
-  const items = createMemo(() => props.items.filter((item) => item.after === undefined || files()?.[item.target]))
+  const items = createMemo(() =>
+    props.results.items.filter((item) => item.after === undefined || files()?.[item.target]),
+  )
+  createEffect(() => {
+    const target = choose({
+      id: props.turnID,
+      working: props.working,
+      available: props.available && !state.pending && document.visibilityState === "visible",
+      previews: props.results.previews.filter((path) => markdownPath(path) || platform.artifactPreview?.open),
+      files: files(),
+    })
+    if (target) untrack(() => props.onAutomatic(target))
+  })
   const perform = async (item: TurnDeliverable, action: "preview" | "open" | "save") => {
     if (state.pending) return
     setState({ pending: item.target, error: "", saved: "" })
     const directory = props.directory
+    const turnID = props.turnID
     try {
       if (item.kind === "link") {
         if (action === "preview") props.onPreview(item.target)
@@ -50,6 +83,7 @@ export function TurnDeliverables(props: {
         return
       }
       await inspect(item.target)
+      if (turnID !== props.turnID || directory !== props.directory) return
       if (action === "preview") return props.onPreview(item.target)
       if (action === "open") {
         if (!platform.artifactPreview?.fileAction) return props.onOpenFile(item.target)
@@ -69,18 +103,23 @@ export function TurnDeliverables(props: {
       <section
         data-component="turn-deliverables"
         aria-label={language.t("artifact.delivery.title")}
-        class="mb-3 max-h-60 w-[calc(100%-24px)] max-w-200 shrink-0 self-center overflow-auto rounded-xl border border-border-weak-base bg-background-base p-3 text-xs"
+        class="mb-2 max-h-32 w-[calc(100%-24px)] max-w-200 shrink-0 self-center overflow-auto px-1 text-xs"
       >
-        <strong class="block pb-2 text-text-strong">{language.t("artifact.delivery.title")}</strong>
-        <Show when={items().some((item) => item.kind === "file") && !platform.artifactPreview?.saveFile}>
+        <strong class="sr-only">{language.t("artifact.delivery.title")}</strong>
+        <Show
+          when={
+            items().some((item) => item.kind === "file" && !markdownPath(item.target)) &&
+            !platform.artifactPreview?.saveFile
+          }
+        >
           <p class="pb-2 text-text-weak">{language.t("artifact.delivery.desktopActions")}</p>
         </Show>
-        <ul class="flex flex-col gap-2">
+        <ul class="flex flex-col gap-1">
           <For each={items()}>
             {(item) => {
               const unavailable = () => item.kind === "file" && files()?.[item.target] !== true
               return (
-                <li class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-background-weak px-3 py-2">
+                <li class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-2 text-text-weak">
                   <Icon name={item.kind === "link" ? "square-arrow-top-right" : "open-file"} />
                   <div class="min-w-0 flex-1 basis-32">
                     <span class="block break-all font-medium text-text-strong">{item.target}</span>
@@ -93,13 +132,19 @@ export function TurnDeliverables(props: {
                     </Show>
                   </div>
                   <div class="flex shrink-0 flex-wrap items-center gap-1">
-                    <Show when={item.kind === "link" || artifactPreviewable(item.target)}>
+                    <Show when={item.kind === "link" || artifactPreviewable(item.target) || markdownPath(item.target)}>
                       <button
                         type="button"
                         class="min-h-11 rounded-md px-2 enabled:hover:bg-background-stronger disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-border-active"
-                        disabled={unavailable() || !!state.pending || !platform.artifactPreview?.open}
+                        disabled={
+                          unavailable() ||
+                          !!state.pending ||
+                          (!markdownPath(item.target) && !platform.artifactPreview?.open)
+                        }
                         title={
-                          !platform.artifactPreview?.open ? language.t("artifact.delivery.desktopActions") : undefined
+                          !markdownPath(item.target) && !platform.artifactPreview?.open
+                            ? language.t("artifact.delivery.desktopActions")
+                            : undefined
                         }
                         onClick={() => void perform(item, "preview")}
                       >
@@ -114,7 +159,7 @@ export function TurnDeliverables(props: {
                     >
                       {language.t(item.kind === "link" ? "artifact.external" : "artifact.open")}
                     </button>
-                    <Show when={item.kind === "file"}>
+                    <Show when={item.kind === "file" && platform.artifactPreview?.saveFile}>
                       <button
                         type="button"
                         class="min-h-11 rounded-md px-2 enabled:hover:bg-background-stronger disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-border-active"

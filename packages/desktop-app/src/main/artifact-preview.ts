@@ -28,7 +28,7 @@ export function createArtifactPreview(owner: WebContents) {
     const task = current
     current = undefined
     if (!task) return
-    BrowserWindow.fromWebContents(owner)?.contentView.removeChildView(task.view)
+    if (!owner.isDestroyed()) BrowserWindow.fromWebContents(owner)?.contentView.removeChildView(task.view)
     if (!task.view.webContents.isDestroyed()) task.view.webContents.close()
   }
   owner.once("destroyed", () => {
@@ -45,7 +45,10 @@ export function createArtifactPreview(owner: WebContents) {
       opening = request
       requested = input.id
       close()
-      const local = /^https?:\/\//i.test(input.target) ? undefined : await artifactSource(input.target, input.directory)
+      const local = /^https?:\/\//i.test(input.target)
+        ? undefined
+        : await artifactSource(input.target, input.directory, input.passive)
+      if (input.passive && !local) throw new Error("自动预览仅支持本地成果")
       if (opening !== request || requested !== input.id || owner.isDestroyed()) {
         return
       }
@@ -57,6 +60,13 @@ export function createArtifactPreview(owner: WebContents) {
       const partition = local?.partition ?? `artifact-${owner.id}`
       const browsing = session.fromPartition(partition)
       if (!sessions.has(browsing)) {
+        if (input.passive && local) {
+          // A generated document can be shown before review. Do not give it
+          // scripts, network access, or the interactive project's storage.
+          browsing.webRequest.onBeforeRequest(({ url }, respond) => {
+            respond({ cancel: !local.accepts(url) && !url.startsWith("data:") })
+          })
+        }
         browsing.setSpellCheckerEnabled(false)
         browsing.setSpellCheckerLanguages([])
         browsing.setSpellCheckerDictionaryDownloadURL("http://127.0.0.1:9/dictionaries/")
@@ -70,6 +80,7 @@ export function createArtifactPreview(owner: WebContents) {
         webPreferences: {
           spellcheck: false,
           sandbox: true,
+          javascript: !input.passive,
           backgroundThrottling: false,
           contextIsolation: true,
           nodeIntegration: false,
@@ -81,12 +92,13 @@ export function createArtifactPreview(owner: WebContents) {
       owned.add(contents)
       const state: ArtifactState = { url, title: input.target, loading: true, zoom: 1 }
       current = { id: input.id, view, state }
-      let initializingStorage = Boolean(local)
+      let initializingStorage = Boolean(local) && !input.passive
       contents.setWindowOpenHandler(() => {
         state.error = "该链接需要新窗口，请在外部浏览器中打开"
         return { action: "deny" }
       })
       contents.on("will-navigate", (event, next) => {
+        if (input.passive) return event.preventDefault()
         try {
           if (local?.accepts(next)) return
           previewURL(next)
@@ -96,6 +108,7 @@ export function createArtifactPreview(owner: WebContents) {
         }
       })
       contents.on("will-redirect", (event, next) => {
+        if (input.passive) return event.preventDefault()
         try {
           if (local?.accepts(next)) return
           previewURL(next)
@@ -129,7 +142,7 @@ export function createArtifactPreview(owner: WebContents) {
       view.setVisible(false)
       window.contentView.addChildView(view)
       const load = async () => {
-        if (local) {
+        if (local && !input.passive) {
           // Electron 42 can cache an empty localStorage area when a custom-scheme
           // page reads it during parsing. Prime the unchanged project origin in a
           // script-free document before any user code runs; never copy or reset data.

@@ -40,3 +40,19 @@ export function artifactPath(input: string, directory: string, encoded = false) 
 
 export const artifactPreviewable = (path: string) =>
   /\.(?:html?|png|jpe?g|gif|webp|svg|ico|pdf|mp4|webm|mp3|wav)$/i.test(path)
+
+export const markdownPath = (path: string) => /\.(?:md|markdown)$/i.test(path)
+
+// Only present finished, user-facing local files automatically.
+export function resultPreviewable(path: string) {
+  if (!/\.(?:md|markdown|html?|pdf|png|jpe?g|webp|gif|svg)$/i.test(path)) return false
+  if (/(?:^|\/)(?:\.|node_modules\/|(?:tmp|temp|scratch|cache|logs?|__snapshots__?|coverage)\/)/i.test(path))
+    return false
+  const name = path.split("/").at(-1)!
+  if (/草稿|临时稿|调试日志|备份(?=\.)/.test(name)) return false
+  if (/^(?:readme|changelog|license|agents?|claude|contributing|code_of_conduct)\.(?:md|markdown)$/i.test(name))
+    return false
+  return !/(?:^|[._ -])(?:tmp|temp|draft|scratch|log|partial|candidate|backup|bak|debug|草稿|临时)(?:[._ -]|\d)/i.test(
+    name,
+  )
+}

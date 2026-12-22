@@ -248,6 +248,7 @@ export const dict = {
   "app.exportLogs": "导出日志",
   "artifact.address": "成果地址或项目文件",
   "artifact.open": "打开",
+  "artifact.interactive": "启用交互",
   "artifact.retry": "重试",
   "artifact.tabs": "已打开的成果",
   "artifact.pdf": "PDF 成果预览",

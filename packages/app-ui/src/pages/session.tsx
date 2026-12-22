@@ -3,10 +3,10 @@ import { FeedbackScene } from "@/components/feedback-scene"
 import { getFilename } from "@zaovra-ai/core/util/path"
 import { useDialog } from "@zaovra-ai/ui/context/dialog"
 import { FileLinkContext } from "@zaovra-ai/session-ui/context/file-link"
-import { artifactPath, artifactPreviewable } from "@/utils/artifact-path"
-import { turnDeliverables } from "@/utils/turn-deliverables"
+import { artifactPath, artifactPreviewable, markdownPath } from "@/utils/artifact-path"
+import { turnDeliverables, type TurnResults } from "@/utils/turn-deliverables"
 import { newestMessage } from "@/context/newest-message"
-import { isContinuation } from "@zaovra-ai/session-ui/turn-ownership"
+import { compareTranscript, isContinuation } from "@zaovra-ai/session-ui/turn-ownership"
 import { TurnDeliverables } from "@/components/turn-deliverables"
 import { SessionPanelControls } from "@/components/session/session-panel-controls"
 import { createQuery, skipToken, useMutation, useQueryClient } from "@tanstack/solid-query"
@@ -415,9 +415,8 @@ export default function Page() {
   const location = useLocation()
   const navigate = useNavigate()
   const { params, sessionKey, workspaceKey, tabs, view } = useSessionLayout()
-  const [artifactTarget, setArtifactTarget] = createSignal<{ path: string; request: string }>()
-  createEffect(on(sessionKey, () => setArtifactTarget(undefined)))
-  const openResultFile = (input: string, encoded = false) => {
+  const [artifactTarget, setArtifactTarget] = createSignal<{ path: string; request: string; passive?: boolean }>()
+  const openResultFile = (input: string, encoded = false, automatic = false) => {
     if (/^https?:\/\//i.test(input)) {
       const url = URL.canParse(input) ? new URL(input) : undefined
       if (!url || url.username || url.password) {
@@ -447,18 +446,20 @@ export default function Page() {
       artifactPreviewable(target.path) ||
       /\.(?:docx?|xlsx?|pptx?|odt|ods|odp|zip|7z|rar|tar|gz|exe|dll|bin)$/i.test(target.path)
     ) {
-      setArtifactTarget({ path: target.path, request: crypto.randomUUID() })
+      setArtifactTarget({ path: target.path, request: crypto.randomUUID(), passive: automatic })
       tabs().open("artifacts")
       tabs().setActive("artifacts")
       view().reviewPanel.open()
       return
     }
     const tab = file.tab(target.path)
-    void file.load(target.path)
+    void file.load(target.path, { force: automatic })
+    if (markdownPath(target.path) && !target.line) file.setSelectedLines(target.path, null)
     if (target.line) file.setSelectedLines(target.path, { start: target.line, end: target.line })
     tabs().open(tab)
     tabs().setActive(tab)
     view().reviewPanel.open()
+    if (automatic && markdownPath(target.path)) setUi("readingTab", tab)
   }
   const reviewMode = () => view().review.mode() ?? "git"
   const reviewFile = () => view().review.file()
@@ -478,6 +479,7 @@ export default function Page() {
 
   const [ui, setUi] = createStore({
     pendingMessage: undefined as string | undefined,
+    readingTab: undefined as string | undefined,
     reviewSnap: false,
     followupRemoving: undefined as { sessionID: string; id: string } | undefined,
     scrollGesture: 0,
@@ -487,6 +489,17 @@ export default function Page() {
       jump: false,
     },
   })
+
+  createEffect(() => {
+    if (ui.readingTab && (!view().reviewPanel.opened() || tabs().active() !== ui.readingTab))
+      setUi("readingTab", undefined)
+  })
+  createEffect(
+    on(sessionKey, () => {
+      setArtifactTarget(undefined)
+      setUi("readingTab", undefined)
+    }),
+  )
 
   const composer = createSessionComposerController()
   const inputController = createPromptInputController({
@@ -808,11 +821,39 @@ export default function Page() {
     ),
   )
   const turnMessageID = createMemo(() => prompts().at(-1)?.id)
-  const delivered = createMemo(() => {
-    const messageID = turnMessageID()
-    if (!params.id || !messageID || info()?.revert || sync().data.session_working(params.id)) return []
-    return turnDeliverables({ messages: messages(), parts: sync().data.part, messageID, directory: sdk().directory })
+  // The transcript changes much less often than the streamed parts. Keep the
+  // current turn separate so text updates don't rescan or sort older turns.
+  const deliveryMessages = createMemo(() => {
+    const owner = prompts().at(-1)
+    if (!owner) return []
+    return messages().filter((message) => compareTranscript(message, owner) >= 0)
   })
+  const working = createMemo(() => !!params.id && sync().data.session_working(params.id))
+  const emptyResults: TurnResults = { items: [], previews: [] }
+  const delivered = createMemo((previous: TurnResults) => {
+    const messageID = turnMessageID()
+    if (!params.id || !messageID || !messagesReady() || info()?.revert) return emptyResults
+    const results = turnDeliverables({
+      messages: deliveryMessages(),
+      parts: sync().data.part,
+      messageID,
+      directory: sdk().directory,
+      working: working(),
+    })
+    if (!results.items.length) return emptyResults
+    // Do not repeat the same file inspection on each streaming update.
+    if (
+      working() &&
+      results.items.length === previous.items.length &&
+      results.items.every(
+        (item, index) => item.target === previous.items[index].target && previous.items[index].source === "tool",
+      ) &&
+      results.previews.length === previous.previews.length &&
+      results.previews.every((path, index) => path === previous.previews[index])
+    )
+      return previous
+    return results
+  }, emptyResults)
   const turnQuery = createQuery(() => {
     const sessionID = params.id
     // Shell and synthetic history rows render as users, but do not own a turn diff.
@@ -1396,6 +1437,16 @@ export default function Page() {
   )
 
   const reviewV2State = createReviewPanelV2State()
+  // Reading an automatic result does not change the saved file tree preference.
+  const browserV2State = {
+    ...reviewV2State,
+    sidebarOpened: () => !ui.readingTab && reviewV2State.sidebarOpened(),
+    toggleSidebar: () => {
+      const reveal = ui.readingTab && reviewV2State.sidebarOpened()
+      setUi("readingTab", undefined)
+      if (!reveal) reviewV2State.toggleSidebar()
+    },
+  }
 
   // Getters defer reactive reads to the consuming scope. Eager reads here ran inside
   // the side panel's Show children and remounted the whole review panel on unrelated
@@ -2449,9 +2500,13 @@ export default function Page() {
         <Show when={sessionKey()} keyed>
           {(_) => (
             <TurnDeliverables
-              items={delivered()}
+              turnID={turnMessageID()}
+              working={working()}
+              available={isDesktop() && !view().reviewPanel.opened() && !info()?.revert && !dialog.active}
+              results={delivered()}
               directory={sdk().directory}
               onPreview={openResultFile}
+              onAutomatic={(target) => openResultFile(target, false, true)}
               onOpenFile={(target) => {
                 const tab = file.tab(target)
                 void file.load(target)
@@ -2633,12 +2688,12 @@ export default function Page() {
                 reviewPanel={newSessionDesign() ? reviewPanelV2 : reviewPanel}
                 reviewSidebarToggle={(disabled) => (
                   <SessionReviewV2SidebarToggle
-                    opened={reviewV2State.sidebarOpened()}
+                    opened={browserV2State.sidebarOpened()}
                     disabled={disabled}
-                    onToggle={reviewV2State.toggleSidebar}
+                    onToggle={browserV2State.toggleSidebar}
                   />
                 )}
-                fileBrowserState={reviewV2State}
+                fileBrowserState={browserV2State}
                 activeDiff={activeReviewFile()}
                 focusReviewDiff={focusReviewDiff}
                 reviewSnap={false}
@@ -2742,12 +2797,12 @@ export default function Page() {
                       reviewPanel={reviewPanelV2}
                       reviewSidebarToggle={(disabled) => (
                         <SessionReviewV2SidebarToggle
-                          opened={reviewV2State.sidebarOpened()}
+                          opened={browserV2State.sidebarOpened()}
                           disabled={disabled}
-                          onToggle={reviewV2State.toggleSidebar}
+                          onToggle={browserV2State.toggleSidebar}
                         />
                       )}
-                      fileBrowserState={reviewV2State}
+                      fileBrowserState={browserV2State}
                       activeDiff={activeReviewFile()}
                       focusReviewDiff={focusReviewDiff}
                       reviewSnap={ui.reviewSnap}

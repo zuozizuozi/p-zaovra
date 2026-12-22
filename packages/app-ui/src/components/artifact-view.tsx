@@ -20,6 +20,7 @@ export type ArtifactControls = {
 type Props = {
   target: string
   directory: string
+  passive?: boolean
   active?: boolean
   compact?: boolean
   onControls?: (controls: ArtifactControls | undefined) => void
@@ -116,7 +117,7 @@ function ArtifactBrowserView(props: Props) {
       return
     }
     try {
-      await api.open({ id, target: props.target, directory: props.directory })
+      await api.open({ id, target: props.target, directory: props.directory, passive: props.passive })
       if (disposed) {
         await api.action({ id, action: "close" })
         return

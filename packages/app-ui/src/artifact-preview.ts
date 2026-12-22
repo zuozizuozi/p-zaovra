@@ -17,7 +17,7 @@ export type ArtifactPreviewAPI = {
   }): Promise<{ path: string; bytes: number; sha256: string } | undefined>
   fileAction?(input: { target: string; directory: string; action: "open" | "reveal" }): Promise<void>
   readPDF(input: { target: string; directory: string }): Promise<ArrayBuffer>
-  open(input: { id: string; target: string; directory: string }): Promise<void>
+  open(input: { id: string; target: string; directory: string; passive?: boolean }): Promise<void>
   bounds(input: { id: string; bounds: ArtifactBounds; visible: boolean }): Promise<void>
   action(input: { id: string; action: "reload" | "close" | "zoom-in" | "zoom-out" | "reset" }): Promise<void>
   state(id: string): Promise<ArtifactState | undefined>

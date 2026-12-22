@@ -179,7 +179,7 @@ export async function setupTimeline(
   }
   await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
   await transport.waitForConnection()
-  await expectSessionTitle(page, title)
+  await expectSessionTitle(page, sessions.find((item) => item.id === sessionID)?.title ?? title)
   if (input.cpuRate && input.cpuRate > 1) {
     const devtools = await page.context().newCDPSession(page)
     await devtools.send("Emulation.setCPUThrottlingRate", { rate: input.cpuRate })

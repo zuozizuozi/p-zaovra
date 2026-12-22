@@ -64,7 +64,7 @@ function renderDiff(value: SnapshotFileDiff | VcsFileDiff): value is RenderDiff 
 }
 
 export function SessionSidePanel(props: {
-  artifactTarget?: { path: string; request: string }
+  artifactTarget?: { path: string; request: string; passive?: boolean }
   canReview: () => boolean
   diffs: () => (SnapshotFileDiff | VcsFileDiff)[]
   diffsReady: () => boolean

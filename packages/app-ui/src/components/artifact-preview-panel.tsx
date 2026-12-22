@@ -8,15 +8,25 @@ import { useSessionLayout } from "@/pages/session/session-layout"
 import { ArtifactView } from "./artifact-view"
 import { useFileLink } from "@zaovra-ai/session-ui/context/file-link"
 
-// A preview of explicitly opened results. File discovery belongs to the file browser.
-export function ArtifactPreviewPanel(props: { active: boolean; target?: { path: string; request: string } }) {
+// A preview of this turn's results. File discovery belongs to the file browser.
+export function ArtifactPreviewPanel(props: {
+  active: boolean
+  target?: { path: string; request: string; passive?: boolean }
+}) {
   const language = useLanguage()
   const sdk = useSDK()
   const openFile = useFileLink()
   const { sessionKey, tabs, view } = useSessionLayout()
   const [state, setState, , ready] = persisted(
     Persist.window(`artifacts:${sessionKey()}`),
-    createStore({ targets: [] as string[], active: "", request: "", input: "", maximized: false }),
+    createStore({
+      targets: [] as string[],
+      passive: [] as string[],
+      active: "",
+      request: "",
+      input: "",
+      maximized: false,
+    }),
   )
   createEffect(
     on(
@@ -24,8 +34,16 @@ export function ArtifactPreviewPanel(props: { active: boolean; target?: { path: 
       ([loaded, target]) => {
         if (!loaded) return
         if (target && target.request !== untrack(() => state.request)) {
+          const targets = [...untrack(() => state.targets).filter((item) => item !== target.path), target.path].slice(
+            -8,
+          )
+          const passive = untrack(() => state.passive ?? []).filter(
+            (item) => item !== target.path && targets.includes(item),
+          )
+          if (target.passive) passive.push(target.path)
           setState({
-            targets: [...untrack(() => state.targets).filter((item) => item !== target.path), target.path].slice(-8),
+            targets,
+            passive,
             active: target.path,
             input: target.path,
             request: target.request,
@@ -46,6 +64,7 @@ export function ArtifactPreviewPanel(props: { active: boolean; target?: { path: 
       view().reviewPanel.close()
     }
   }
+  const passive = () => !!state.passive?.includes(state.active)
   return (
     <section
       data-component="artifact-preview-panel"
@@ -121,12 +140,23 @@ export function ArtifactPreviewPanel(props: { active: boolean; target?: { path: 
           class="min-h-10 shrink-0 rounded-md px-3 text-xs"
           disabled={!state.input.trim() || !openFile}
         >
-          {language.t("artifact.open")}
+          {language.t(
+            passive() && state.input === state.active && /\.(?:html?|svg)$/i.test(state.active)
+              ? "artifact.interactive"
+              : "artifact.open",
+          )}
         </button>
       </form>
       <div class="min-h-0 flex-1 overflow-hidden">
-        <Show when={props.active && state.active} keyed>
-          {(target) => <ArtifactView target={target} directory={sdk().directory} />}
+        <Show
+          when={ready() && (!props.target || props.target.request === state.request) && props.active && state.active}
+          keyed
+        >
+          {(target) => (
+            <Show when={passive()} fallback={<ArtifactView target={target} directory={sdk().directory} />}>
+              <ArtifactView target={target} directory={sdk().directory} passive />
+            </Show>
+          )}
         </Show>
       </div>
     </section>
