@@ -1,3 +1,4 @@
+import type { MeasurementAPI } from "@zaovra-ai/app/measurement"
 import type { ArtifactPreviewAPI } from "@zaovra-ai/app/artifact-preview"
 import type { Feedback } from "@zaovra-ai/schema/feedback"
 import type { DesktopMenuAction } from "@zaovra-ai/app/desktop-menu"
@@ -129,6 +130,7 @@ export type ElectronAPI = {
   runDesktopMenuAction: (action: DesktopMenuAction) => Promise<void>
   setBackgroundColor: (color: string) => Promise<void>
   exportDebugLogs: () => Promise<string>
+  measurement: MeasurementAPI
   feedbackDiagnostics: () => Promise<Feedback.Context>
   submitFeedback: (snapshot: Feedback.Snapshot) => Promise<{ receipt: string; submitted: true }>
   captureFeedbackScreenshot: () => Promise<string>

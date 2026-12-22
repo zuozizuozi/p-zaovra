@@ -151,6 +151,18 @@ const api: ElectronAPI = {
   runDesktopMenuAction: (action) => ipcRenderer.invoke("run-desktop-menu-action", action),
   setBackgroundColor: (color: string) => ipcRenderer.invoke("set-background-color", color),
   exportDebugLogs: () => ipcRenderer.invoke("export-debug-logs"),
+  measurement: {
+    status: () => ipcRenderer.invoke("measurement-status"),
+    choose: (allow) => ipcRenderer.invoke("measurement-choose", allow),
+    accepted: (revision) => ipcRenderer.invoke("measurement-accepted", revision),
+    subscribe: (listener) => {
+      const changed = () => listener()
+      ipcRenderer.on("measurement-changed", changed)
+      return () => {
+        ipcRenderer.removeListener("measurement-changed", changed)
+      }
+    },
+  },
   feedbackDiagnostics: () => ipcRenderer.invoke("feedback-diagnostics"),
   submitFeedback: (snapshot) => ipcRenderer.invoke("feedback-submit", snapshot),
   captureFeedbackScreenshot: () => ipcRenderer.invoke("feedback-capture"),

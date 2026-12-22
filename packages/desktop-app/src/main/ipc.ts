@@ -1,3 +1,4 @@
+import { measurementHost, measurementStore } from "./measurement-host"
 import { createArtifactPreview } from "./artifact-preview"
 import { artifactFileAction } from "./artifact-server"
 import { inspectArtifactFile, saveArtifactFile } from "./artifact-save"
@@ -109,6 +110,12 @@ export function registerIpcHandlers(deps: Deps) {
   ) =>
     ipcMain.handle(channel, (event, ...args) => {
       if (!isTrustedIpcSender(event)) throw new Error("Untrusted IPC sender")
+      if (
+        channel.startsWith("store-") &&
+        typeof args[0] === "string" &&
+        args[0].toLowerCase().includes(measurementStore)
+      )
+        throw new Error("Reserved store")
       return listener(event, ...(args as Args))
     })
   const on = <Args extends unknown[]>(channel: string, listener: (event: IpcMainEvent, ...args: Args) => void) =>
@@ -116,6 +123,10 @@ export function registerIpcHandlers(deps: Deps) {
       if (!isTrustedIpcSender(event)) return
       listener(event, ...(args as Args))
     })
+  const meter = measurementHost()
+  handle("measurement-status", () => meter?.status())
+  handle("measurement-choose", (_event, allow: boolean) => meter?.choose(allow))
+  handle("measurement-accepted", (_event, revision: number) => meter?.accepted(revision))
   const previews = new Map<number, ArtifactPreviewAPI>()
   const preview = (event: IpcMainInvokeEvent) => {
     const existing = previews.get(event.sender.id)

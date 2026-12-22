@@ -255,6 +255,7 @@ const createPlatform = (windowState: DesktopWindowState, localServerExited: () =
         },
 
     exportDebugLogs: () => window.api.exportDebugLogs(),
+    measurement: window.api.measurement,
     feedbackDiagnostics: () => window.api.feedbackDiagnostics(),
     submitFeedback: (snapshot) => window.api.submitFeedback(feedbackIpcSnapshot(snapshot)),
     captureFeedbackScreenshot: () => window.api.captureFeedbackScreenshot(),

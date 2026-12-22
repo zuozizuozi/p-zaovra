@@ -1,3 +1,4 @@
+import { submissions } from "@/measurement"
 import type { Message, Session, SessionInputAdmitted, CommandView } from "@zaovra-ai/sdk/v2/client"
 import { openFeedbackSlash } from "@/feedback"
 import { showToast } from "@/utils/toast"
@@ -278,6 +279,8 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
       return false
     }
 
+    // The ACK can mean queued. Only a matching, promoted user prompt marks the day active.
+    if (input.resume !== false) submissions.start(messageID)
     const admitted = await input.client.v2.session.prompt({
       sessionID: input.draft.sessionID,
       id: messageID,
@@ -286,10 +289,12 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
       resume: input.resume,
     })
     if (admitted.data?.data.cancelledSeq !== undefined) throw new CancelledFollowupInput()
+    if (!admitted.data) submissions.forget(messageID)
     if (input.resume !== false && input.delivery !== "queue")
       void input.serverSync.session.watchExecution(input.draft.sessionID).catch(() => {})
     return true
   } catch (err) {
+    submissions.forget(messageID)
     batch(() => {
       setIdle()
       remove()
@@ -317,6 +322,7 @@ export async function cancelFollowupDraft(input: {
     { sessionID: input.sessionID, messageID: input.messageID, ifMissing: input.admitted ? undefined : "reserve" },
     { throwOnError: true },
   )
+  submissions.forget(input.messageID)
 }
 
 type PromptSubmitInput = {

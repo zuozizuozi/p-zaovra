@@ -1,3 +1,5 @@
+import { Measurement } from "@/components/measurement"
+import { submissions } from "@/measurement"
 import { StartupContext } from "@/context/startup"
 import "@/index.css"
 import { FeedbackHost } from "./components/feedback-host"
@@ -129,9 +131,9 @@ function TargetServerRoute(props: ParentProps) {
     <Show when={requireServerKey(params.serverKey)} keyed>
       <Show when={conn()} fallback={<UnavailableServer serverKey={requireServerKey(params.serverKey)} />}>
         <ServerSDKProvider server={conn}>
-          <AccountGate>
+          <StartupGate>
             <ServerSyncProvider server={conn}>{props.children}</ServerSyncProvider>
-          </AccountGate>
+          </StartupGate>
         </ServerSDKProvider>
       </Show>
     </Show>
@@ -192,9 +194,9 @@ function SelectedServerProviders(props: ParentProps) {
   return (
     <ServerKey>
       <ServerSDKProvider>
-        <AccountGate>
+        <StartupGate>
           <ServerSyncProvider>{props.children}</ServerSyncProvider>
-        </AccountGate>
+        </StartupGate>
       </ServerSDKProvider>
     </ServerKey>
   )
@@ -246,7 +248,7 @@ function ResolvedDraftRoute(props: { draft: DraftTab }) {
     <Show when={`${props.draft.server}\0${props.draft.directory}`} keyed>
       <Show when={conn()} fallback={<UnavailableServer serverKey={props.draft.server} />}>
         <ServerSDKProvider server={conn}>
-          <AccountGate>
+          <StartupGate>
             <ServerSyncProvider server={conn}>
               <ModelsProvider directory={directory}>
                 <SDKProvider directory={directory}>
@@ -258,7 +260,7 @@ function ResolvedDraftRoute(props: { draft: DraftTab }) {
                 </SDKProvider>
               </ModelsProvider>
             </ServerSyncProvider>
-          </AccountGate>
+          </StartupGate>
         </ServerSDKProvider>
       </Show>
     </Show>
@@ -320,16 +322,16 @@ function SharedProviders(props: ParentProps) {
       <BodyDesignClass />
       <CommandProvider>
         <DesktopCommands />
+        <Measurement banner />
         <HighlightsProvider>{props.children}</HighlightsProvider>
       </CommandProvider>
     </>
   )
 }
 
-function AccountGate(props: ParentProps) {
+function StartupGate(props: ParentProps) {
   const serverSDK = useServerSDK()
   const platform = usePlatform()
-  const accountEnabled = import.meta.env.ZAOVRA_ACCOUNT_ENABLED === true
   const startup = useContext(StartupContext)
   const [startupReady] = createResource(async () => {
     await startup?.catch((error) => {
@@ -337,121 +339,15 @@ function AccountGate(props: ParentProps) {
     })
     return true
   })
-  const [state, setState] = createSignal<
-    | { status: "idle" | "starting" | "error"; message?: string }
-    | {
-        status: "authorizing"
-        login: {
-          deviceCode: string
-          userCode: string
-          verificationUrl: string
-          server: string
-          expiresInMs: number
-          intervalMs: number
-        }
-      }
-  >({ status: "idle" })
-  const [account, { refetch }] = createResource(
-    () => accountEnabled && serverSDK().scope,
-    () =>
-      serverSDK()
-        .client.experimental.console.get({}, { throwOnError: true })
-        .then((result) => result.data),
-  )
-  const authorization = createMemo(() => {
-    const current = state()
-    return current.status === "authorizing" ? current.login : undefined
+  createEffect(() => {
+    if (!platform.measurement) return
+    const sdk = serverSDK()
+    onCleanup(sdk.event.listen((event) => submissions.observe(event.details)))
+    onCleanup(sdk.event.ordered(submissions.observe))
   })
-  const error = createMemo(() => {
-    const current = state()
-    return current.status === "error" ? current.message : undefined
-  })
-  let stopped = false
-  onCleanup(() => {
-    stopped = true
-  })
-
-  const begin = async () => {
-    setState({ status: "starting" })
-    const result = await serverSDK()
-      .client.experimental.consoleLogin({}, { throwOnError: true })
-      .then((response) => response.data)
-      .catch(() => undefined)
-    if (!result) {
-      setState({ status: "error", message: "Could not start Zaovra sign-in. Check your connection and try again." })
-      return
-    }
-
-    setState({ status: "authorizing", login: result })
-    platform.openLink(result.verificationUrl)
-    const poll = async () => {
-      if (stopped) return
-      const response = await serverSDK()
-        .client.experimental.consoleLoginPoll(result, { throwOnError: true })
-        .then((value) => value.data)
-        .catch(() => undefined)
-      if (!response) {
-        setState({ status: "error", message: "Sign-in status could not be checked. Please try again." })
-        return
-      }
-      if (response.status === "success") {
-        await refetch()
-        return
-      }
-      if (response.status === "expired" || response.status === "denied" || response.status === "error") {
-        setState({ status: "error", message: `Sign-in ${response.status}. Please start again.` })
-        return
-      }
-      window.setTimeout(poll, response.status === "slow" ? result.intervalMs + 5_000 : result.intervalMs)
-    }
-    window.setTimeout(poll, result.intervalMs)
-  }
-
   return (
-    <Show
-      when={!accountEnabled || account()?.activeOrgName}
-      fallback={
-        <div class="min-h-screen w-full bg-surface-base flex items-center justify-center p-6">
-          <div class="w-full max-w-md border border-border-weak-base rounded-xl bg-surface-raised-base p-8 shadow-xl">
-            <div class="text-12-medium tracking-[0.12em] uppercase text-text-weak mb-5">Zaovra account</div>
-            <h1 class="text-24-semibold text-text-strong mb-3">Sign in before you start coding.</h1>
-            <p class="text-14-regular text-text-base leading-6 mb-6">
-              A Zaovra account is required for every desktop session. You can still use your own model keys without a
-              paid membership.
-            </p>
-            <Show when={account.loading}>
-              <p class="text-14-regular text-text-weak">Checking account…</p>
-            </Show>
-            <Show when={!account.loading && state().status === "authorizing"}>
-              <div class="rounded-lg border border-border-weak-base bg-surface-base p-4 mb-4">
-                <p class="text-12-regular text-text-weak mb-2">Enter this code in the browser</p>
-                <p class="font-mono text-20-semibold tracking-[0.18em] text-text-strong">{authorization()?.userCode}</p>
-              </div>
-              <button
-                class="w-full rounded-md bg-text-strong text-surface-base px-4 py-3"
-                onClick={() => authorization() && platform.openLink(authorization()!.verificationUrl)}
-              >
-                Reopen sign-in page
-              </button>
-            </Show>
-            <Show when={!account.loading && state().status !== "authorizing"}>
-              <Show when={state().status === "error"}>
-                <p class="text-13-regular text-icon-critical-base mb-4">{error()}</p>
-              </Show>
-              <button
-                class="w-full rounded-md bg-text-strong text-surface-base px-4 py-3 disabled:opacity-50"
-                disabled={state().status === "starting"}
-                onClick={begin}
-              >
-                {state().status === "starting" ? "Starting sign-in…" : "Continue to sign in"}
-              </button>
-            </Show>
-          </div>
-        </div>
-      }
-    >
+    <>
       {props.children}
-      {/* Onboarding mounts behind this account gate, so its splash must not cover sign-in. */}
       <Show when={startup && !startupReady()}>
         <div class="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-background-base">
           <Show when={platform.platform !== "desktop"} fallback={<p role="status">正在启动…</p>}>
@@ -459,7 +355,7 @@ function AccountGate(props: ParentProps) {
           </Show>
         </div>
       </Show>
-    </Show>
+    </>
   )
 }
 

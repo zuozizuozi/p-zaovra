@@ -1,3 +1,4 @@
+import type { MeasurementAPI } from "@/measurement"
 import type { ArtifactPreviewAPI } from "../artifact-preview"
 import type { Feedback } from "@zaovra-ai/schema/feedback"
 import { createSimpleContext } from "@zaovra-ai/ui/context"
@@ -131,6 +132,7 @@ type PlatformBase = {
 
   /** Export collected diagnostic logs (desktop only) */
   exportDebugLogs?(): Promise<string>
+  measurement?: MeasurementAPI
   feedbackDiagnostics?(): Promise<Feedback.Context>
   submitFeedback?(snapshot: Feedback.Snapshot): Promise<{ receipt: string; submitted: true }>
   captureFeedbackScreenshot?(): Promise<string>

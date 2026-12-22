@@ -1,3 +1,4 @@
+import { Measurement } from "@/components/measurement"
 import { formatVersion } from "@/updater"
 import { ConversationViewSelect } from "@/components/conversation-view-select"
 import { SettingsSessionBudget } from "@/components/settings-session-budget"
@@ -788,6 +789,8 @@ export const SettingsGeneral: Component = () => {
         <NotificationsSection />
 
         <SoundsSection />
+
+        <Measurement />
 
         <UpdatesSection />
 
