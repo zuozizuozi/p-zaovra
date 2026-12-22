@@ -1,30 +1,30 @@
 {
   "zh": [
     {
-      "title": "免登录，直接打开工作台",
-      "description": "用自己的模型密钥即可开始工作。已有项目和聊天记录仍保存在本机。"
+      "title": "在对话旁查看成果",
+      "description": "生成报告等主要文件时，右侧可以直接显示内容。Markdown 支持表格阅读和源码切换。关闭预览或选择其他文件后，本轮会保留你的选择。"
     },
     {
-      "title": "自愿参与使用统计",
-      "description": "默认关闭。你可以在「设置 → 通用」选择是否参与，随时关闭并删除已提交的统计。"
+      "title": "长任务更容易接着做",
+      "description": "整理长对话期间补充的即时指令会随下一次执行一起发送。遇到模型没有给出正文就结束的情况，可以手动继续。"
     },
     {
-      "title": "预约 Zaovra One",
-      "description": "官网已开放邮件预约。为本地推理而设计的 Zaovra One 正在准备中。"
+      "title": "工具与模型连接更稳",
+      "description": "改进并行工具调用的识别。工具清单遇到短暂连接故障时会尝试恢复。模型目录刷新异常时保留上次可用的数据，并尊重你指定的服务商。"
     }
   ],
   "en": [
     {
-      "title": "Open your workspace without signing in",
-      "description": "Bring your own model key. Your existing projects and conversations remain on this computer."
+      "title": "Review results beside the conversation",
+      "description": "Main outputs such as reports can open in the side pane as they become available. View Markdown tables or switch to source. If you close the preview or choose another file, your choice stays in place for the rest of the turn."
     },
     {
-      "title": "Optional usage measurement",
-      "description": "Off by default. Visit Settings → General to opt in, turn it off, or delete prior records."
+      "title": "Keep long tasks on track",
+      "description": "Corrections sent while a long conversation is being condensed are included in the next execution request. If a model finishes without a visible response, you can choose to continue."
     },
     {
-      "title": "Join the Zaovra One waitlist",
-      "description": "Sign up on our website to hear when Zaovra One is ready for local inference."
+      "title": "More reliable tools and model selection",
+      "description": "Parallel tool calls are easier to distinguish. The app can recover the tool list after a brief connection failure, retain the last usable model catalog after an invalid update, and respect your chosen provider."
     }
   ]
 }
