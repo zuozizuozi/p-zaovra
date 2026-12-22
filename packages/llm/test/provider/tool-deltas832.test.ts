@@ -154,4 +154,90 @@ for (const route of [OpenAIChat.route, OpenAICompatibleChat.route]) {
       expect(response.events.filter(LLMEvent.is.finish)).toHaveLength(1)
     }),
   )
+
+  const tool = (index: number, id: string | undefined, input: string, name?: string) =>
+    deltaChunk({ tool_calls: [{ index, id, function: { name, arguments: input } }] })
+  const readCalls = (...chunks: ReturnType<typeof tool>[]) =>
+    LLMClient.generate(request).pipe(
+      Effect.provide(
+        fixedResponse(
+          sseEvents(
+            ...chunks,
+            deltaChunk({}, "tool_calls"),
+            usageChunk({ prompt_tokens: 7, completion_tokens: 3, total_tokens: 10 }),
+          ),
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        ),
+      ),
+    )
+
+  it.effect(route.id + " keeps both call ids when a gateway reuses index zero", () =>
+    Effect.gen(function* () {
+      const result = yield* readCalls(
+        tool(0, "a", '{"city":"Paris"}', "lookup"),
+        tool(0, "b", '{"city":"', "lookup"),
+        tool(0, undefined, 'London"}'),
+      )
+      expect(result.toolCalls.map((call) => [call.id, call.input])).toEqual([
+        ["a", { city: "Paris" }],
+        ["b", { city: "London" }],
+      ])
+      expect(result.events.filter(LLMEvent.is.toolInputStart).map((e) => e.id)).toEqual(["a", "b"])
+      expect(result.events.filter(LLMEvent.is.toolInputEnd).map((e) => e.id)).toEqual(["a", "b"])
+      expect(result.events.filter(LLMEvent.is.finish)).toHaveLength(1)
+      expect(result.usage?.totalTokens).toBe(10)
+    }),
+  )
+
+  it.effect(route.id + " routes explicit interleaved continuations by id without stealing the next index", () =>
+    Effect.gen(function* () {
+      const result = yield* readCalls(
+        tool(0, "a", '{"n":', "lookup"),
+        tool(0, "b", '{"n":', "lookup"),
+        tool(1, "c", '{"n":', "lookup"),
+        tool(0, "b", "2}"),
+        tool(1, undefined, "3}"),
+        tool(0, "a", "1}"),
+      )
+      expect(result.toolCalls.map((call) => [call.id, call.input])).toEqual([
+        ["a", { n: 1 }],
+        ["b", { n: 2 }],
+        ["c", { n: 3 }],
+      ])
+    }),
+  )
+
+  for (const fixture of [
+    {
+      name: "ambiguous anonymous continuation",
+      chunks: [tool(0, "a", '{"n":', "lookup"), tool(0, "b", '{"n":', "lookup"), tool(0, undefined, "4}")],
+      rejected: ["a", "b"],
+    },
+    {
+      name: "id reused on a different index",
+      chunks: [tool(0, "a", "{}", "lookup"), tool(2, "a", "{}", "lookup")],
+      rejected: ["a"],
+    },
+    {
+      name: "id changing its name",
+      chunks: [tool(0, "a", '{"n":', "lookup"), tool(0, "a", "3}", "another")],
+      rejected: ["a"],
+    },
+    {
+      name: "a broken sibling on a reused index",
+      chunks: [tool(1, "a", "{", "lookup")],
+      rejected: ["a"],
+    },
+  ]) {
+    it.effect(route.id + " rejects " + fixture.name + " without losing valid siblings or usage", () =>
+      Effect.gen(function* () {
+        const result = yield* readCalls(tool(1, "ok", "{}", "lookup"), ...fixture.chunks)
+        expect(result.toolCalls.map((call) => call.id)).toEqual(["ok"])
+        expect(result.events.filter(LLMEvent.is.toolError).map((e) => [e.id, e.inputRejected])).toEqual(
+          fixture.rejected.map((id) => [id, true]),
+        )
+        expect(result.usage?.totalTokens).toBe(10)
+      }),
+    )
+  }
 }

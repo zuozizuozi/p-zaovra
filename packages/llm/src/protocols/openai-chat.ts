@@ -184,6 +184,8 @@ interface ParserState {
   readonly model?: string
   readonly systemFingerprint?: string
   readonly tools: ToolStream.State<number>
+  readonly indexes: readonly number[]
+  readonly rejected: ReadonlySet<string>
   readonly toolCallEvents: ReadonlyArray<LLMEvent>
   readonly usage?: Usage
   readonly finishReason?: FinishReason
@@ -519,6 +521,37 @@ const mapUsage = (usage: OpenAIChatEvent["usage"]): Usage | undefined => {
   })
 }
 
+// Some Chat gateways give parallel calls the same wire index. Keep the slot
+// assigned at first sight of a call ID for the lifetime of this choice.
+function toolSlot(
+  indexes: readonly number[],
+  tools: ToolStream.State<number>,
+  delta: typeof OpenAIChatToolCallDelta.Type,
+) {
+  const index = delta.index
+  const name = delta.function?.name
+  const siblings = indexes.flatMap((value, slot) => (value === index ? [slot] : []))
+  if (delta.id) {
+    const known = indexes.findIndex((_, slot) => tools[slot]?.id === delta.id)
+    if (known < 0) return indexes.length
+    if (indexes[known] !== index) return [known, ...siblings]
+    return name && name !== tools[known]?.name ? [known] : known
+  }
+  if (siblings.length === 0) return indexes.length
+  if (siblings.length > 1) {
+    // With no ID, only a single unfinished object can accept a continuation.
+    // Never guess between two prefixes, even if a concatenation would parse.
+    if (!name && !delta.function?.arguments) return []
+    const pending = siblings.filter((slot) => {
+      const raw = tools[slot]?.input.trimEnd()
+      return !raw?.endsWith("}") || Option.isNone(decodeFrame(raw))
+    })
+    if (pending.length !== 1) return pending.length ? pending : siblings
+    return name && name !== tools[pending[0]]?.name ? pending : pending[0]
+  }
+  return name && name !== tools[siblings[0]]?.name ? siblings : siblings[0]
+}
+
 const step = (state: ParserState, event: OpenAIChatEvent) =>
   Effect.gen(function* () {
     if (state.failed) return [state, []] as const
@@ -547,8 +580,12 @@ const step = (state: ParserState, event: OpenAIChatEvent) =>
         : (state.encryptedContent ?? "") + delta.encrypted_content
     const metadata =
       encryptedContent === undefined ? undefined : { openaiCompatible: { encrypted_content: encryptedContent } }
-    const toolDeltas = delta?.tool_calls ?? []
+    // A gateway may leave the stream open for usage or reasoning metadata.
+    // Once calls have settled, late tool frames cannot start another operation.
+    const toolDeltas = state.finishReason === undefined ? (delta?.tool_calls ?? []) : []
     let tools = state.tools
+    let indexes = state.indexes
+    let rejected = state.rejected
 
     let lifecycle = state.lifecycle
 
@@ -566,15 +603,21 @@ const step = (state: ParserState, event: OpenAIChatEvent) =>
     if (toolDeltas.length) lifecycle = Lifecycle.reasoningEnd(lifecycle, events, "reasoning-0", metadata)
 
     for (const tool of toolDeltas) {
+      const slot = toolSlot(indexes, tools, tool)
+      if (Array.isArray(slot)) {
+        if (slot.length) rejected = new Set([...rejected, ...slot.map((key) => tools[key]!.id)])
+        continue
+      }
       // Compatible providers may repeat empty identity placeholders on later indexed deltas.
       const result = ToolStream.appendOrStart(
         ADAPTER,
         tools,
-        tool.index,
+        slot,
         { id: tool.id || undefined, name: tool.function?.name || undefined, text: tool.function?.arguments ?? "" },
         "OpenAI Chat tool call delta is missing id or name",
       )
       if (ToolStream.isError(result)) return yield* result
+      if (slot === indexes.length) indexes = [...indexes, tool.index]
       tools = result.tools
       if (result.events.length) lifecycle = Lifecycle.stepStart(lifecycle, events)
       events.push(...result.events)
@@ -607,7 +650,19 @@ const step = (state: ParserState, event: OpenAIChatEvent) =>
     return [
       {
         tools: finished?.tools ?? tools,
-        toolCallEvents: finished?.events ?? state.toolCallEvents,
+        indexes,
+        rejected,
+        toolCallEvents:
+          finished?.events.map((call) =>
+            LLMEvent.is.toolCall(call) && rejected.has(call.id)
+              ? LLMEvent.toolError({
+                  id: call.id,
+                  name: call.name,
+                  inputRejected: true,
+                  message: "Conflicting Chat tool identity or ambiguous arguments. This call was not executed.",
+                })
+              : call,
+          ) ?? state.toolCallEvents,
         usage,
         finishReason,
         rawFinishReason: choice?.finish_reason ?? state.rawFinishReason,
@@ -702,6 +757,8 @@ export const protocol = Protocol.make({
       const thinking = request.providerOptions?.deepseek?.thinking
       return {
         tools: ToolStream.empty<number>(),
+        indexes: [],
+        rejected: new Set<string>(),
         toolCallEvents: [],
         lifecycle: Lifecycle.initial(),
         reasoningOrigin:

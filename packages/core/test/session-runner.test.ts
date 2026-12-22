@@ -3869,6 +3869,89 @@ describe("SessionRunnerLLM", () => {
     )
   }
 
+  it.effect("executes distinct calls sharing an index exactly once and ignores tool data after finish", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Echo both names" }), resume: false })
+      requests.length = 0
+      executions.length = 0
+      const call = (id: string, text: string) => ({
+        index: 0,
+        id,
+        function: { name: "echo", arguments: JSON.stringify({ text }) },
+      })
+      responseStream = LLMClient.stream(
+        LLM.request({
+          model: OpenAIChat.route.with({ auth: Auth.bearer("fixture") }).model({ id: "offline" }),
+          prompt: "fixture",
+        }),
+      ).pipe(
+        Stream.provide(
+          fixedResponse(
+            sseEvents(
+              deltaChunk({ tool_calls: [call("first", "one"), call("second", "two")] }),
+              deltaChunk({}, "tool_calls"),
+              deltaChunk({ tool_calls: [call("late", "ignored")] }),
+              usageChunk({ prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 }),
+            ),
+          ),
+        ),
+      )
+      responses = [fragmentFixture("text", "done", ["Echoed both."]).completeEvents]
+      yield* session.resume(sessionID)
+      expect(executions.toSorted()).toEqual(["one", "two"])
+      expect(requests).toHaveLength(2)
+      expect((yield* session.context(sessionID)).filter((message) => message.type === "assistant")[0]).toMatchObject({
+        tokens: { input: 100, output: 20 },
+        finish: "tool-calls",
+      })
+    }),
+  )
+
+  it.effect("never executes ambiguous Chat prefixes even when later fragments produce valid objects", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Echo only known values" }), resume: false })
+      requests.length = 0
+      executions.length = 0
+      const prefix = (id: string) => ({ index: 0, id, function: { name: "echo", arguments: '{"text":' } })
+      responseStream = LLMClient.stream(
+        LLM.request({
+          model: OpenAIChat.route.with({ auth: Auth.bearer("fixture") }).model({ id: "offline" }),
+          prompt: "fixture",
+        }),
+      ).pipe(
+        Stream.provide(
+          fixedResponse(
+            sseEvents(
+              deltaChunk({
+                tool_calls: [
+                  prefix("left"),
+                  prefix("right"),
+                  { index: 1, id: "ok", function: { name: "echo", arguments: '{"text":"safe"}' } },
+                ],
+              }),
+              deltaChunk({ tool_calls: [{ index: 0, function: { arguments: '"unclear"}' } }] }),
+              deltaChunk({ tool_calls: [{ index: 0, id: "left", function: { arguments: '"left"}' } }] }),
+              deltaChunk({ tool_calls: [{ index: 0, id: "right", function: { arguments: '"right"}' } }] }),
+              deltaChunk({}, "tool_calls"),
+              usageChunk({ prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 }),
+            ),
+          ),
+        ),
+      )
+      responses = [fragmentFixture("text", "done", ["Only one call ran."]).completeEvents]
+      yield* session.resume(sessionID)
+      expect(executions).toEqual(["safe"])
+      expect(requests).toHaveLength(2)
+      expect(JSON.stringify(requests[1].messages)).toContain("ambiguous arguments")
+      const first = (yield* session.context(sessionID)).find((message) => message.type === "assistant")
+      expect(first).toMatchObject({ tokens: { input: 100, output: 20 }, finish: "tool-calls" })
+    }),
+  )
+
   it.effect("recovers a raw protocol rejection through durable history without replaying a valid sibling", () =>
     Effect.gen(function* () {
       yield* setup
