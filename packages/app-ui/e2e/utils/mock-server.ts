@@ -127,6 +127,16 @@ export async function mockZaovraServer(page: Page, config: MockServerConfig) {
     if (path === "/question")
       return json(route, typeof config.questions === "function" ? config.questions() : (config.questions ?? []))
     if (path === "/session/status") return json(route, config.sessionStatus ?? {})
+    // Review visibility is driven by status before the first patch is requested.
+    if (path === "/vcs/status" && config.vcsDiff)
+      return json(
+        route,
+        config.vcsDiff.map((item) => {
+          if (!item || typeof item !== "object" || !("patch" in item)) return item
+          const { patch, ...status } = item
+          return status
+        }),
+      )
     if (path === "/vcs/diff" && config.vcsDiff) return json(route, config.vcsDiff)
     if (path === "/file" && config.fileList)
       return json(route, await config.fileList(url.searchParams.get("path") ?? ""))
