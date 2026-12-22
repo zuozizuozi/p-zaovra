@@ -9,8 +9,16 @@ import { DEEP_LINK_PROTOCOLS } from "@zaovra-ai/app/deep-link-protocol"
 const execFileAsync = promisify(execFile)
 const packageDir = path.dirname(fileURLToPath(import.meta.url))
 const rootDir = path.resolve(packageDir, "../..")
-const signScript = path.join(rootDir, "script", "sign-windows.ps1")
-const publisherName = process.env.WINDOWS_SIGNING_PUBLISHER_NAME?.trim()
+const certum = process.env.ZAOVRA_LOCAL_CERTUM === "true"
+if (
+  certum &&
+  (process.platform !== "win32" || process.env.GITHUB_ACTIONS === "true" || process.env.ZAOVRA_ALLOW_UNSIGNED_BETA === "true")
+)
+  throw new Error("Certum requires a local signed Windows build")
+const signScript = path.join(rootDir, "script", certum ? "sign-certum.ps1" : "sign-windows.ps1")
+const publisherName = certum
+  ? "Guangzhou Guangzhan Intelligent Technology Co., Ltd."
+  : process.env.WINDOWS_SIGNING_PUBLISHER_NAME?.trim()
 // Keep the short desktop entry as an installation compatibility alias so existing
 // GNOME/KDE pins continue to resolve alongside the canonical Zaovra app id.
 const legacyDesktopEntry = path.join(packageDir, "resources", "linux", "zaovra-desktop.desktop")
@@ -19,12 +27,12 @@ const legacyDesktopEntryFpm = `${legacyDesktopEntry.replaceAll("\\", "/")}=/usr/
 async function signWindows(configuration: { path: string }) {
   if (process.platform !== "win32") return
   if (unsignedBeta) return
-  if (process.env.GITHUB_ACTIONS !== "true") return
+  if (!certum && process.env.GITHUB_ACTIONS !== "true") return
   if (!publisherName) throw new Error("WINDOWS_SIGNING_PUBLISHER_NAME is required for signed Windows releases")
 
   await execFileAsync(
     "pwsh",
-    ["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", signScript, configuration.path],
+    ["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", signScript, configuration.path, ...(certum ? [publisherName] : [])],
     { cwd: rootDir },
   )
 }
@@ -94,6 +102,7 @@ const getBase = (appId: string): Configuration => ({
     icon: `resources/icons/icon.ico`,
     signtoolOptions: {
       sign: signWindows,
+      ...(certum ? { signingHashAlgorithms: ["sha256" as const] } : {}),
       ...(publisherName && !unsignedBeta ? { publisherName } : {}),
     },
     target: ["nsis"],

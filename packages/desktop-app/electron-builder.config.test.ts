@@ -222,3 +222,29 @@ test("690 NSIS has no folder, install-mode or finish page and keeps distinct cha
   expect(isolation).toMatch(/!macro customInstall\s[\s\S]*?SetAutoClose true[\s\S]*?ExecShellAsUser[\s\S]*?!macroend/)
   expect(isolation).toMatch(/!macro customInit\s+!insertmacro channelDirectoryGuard/)
 })
+
+test.skipIf(process.platform !== "win32")("local Certum builds pin the publisher and require signed updates", async () => {
+  const child = Bun.spawn(
+    [process.execPath, "-e", 'console.log(JSON.stringify((await import("./electron-builder.config.ts")).default.win))'],
+    { cwd: import.meta.dir, env: { ZAOVRA_LOCAL_CERTUM: "true", ZAOVRA_CHANNEL: "beta" }, stdout: "pipe" },
+  )
+  const win = await new Response(child.stdout).json()
+  expect(await child.exited).toBe(0)
+  expect(win.verifyUpdateCodeSignature).toBe(true)
+  expect(win.signtoolOptions).toMatchObject({
+    publisherName: "Guangzhou Guangzhan Intelligent Technology Co., Ltd.",
+    signingHashAlgorithms: ["sha256"],
+  })
+})
+
+for (const flag of ["GITHUB_ACTIONS", "ZAOVRA_ALLOW_UNSIGNED_BETA"]) {
+  test(`local Certum signing rejects ${flag}`, async () => {
+    const child = Bun.spawn([process.execPath, "-e", 'await import("./electron-builder.config.ts")'], {
+      cwd: import.meta.dir,
+      env: { ZAOVRA_LOCAL_CERTUM: "true", ZAOVRA_CHANNEL: "beta", [flag]: "true" },
+      stderr: "pipe",
+    })
+    expect(await child.exited).not.toBe(0)
+    expect(await new Response(child.stderr).text()).toContain("Certum requires a local signed Windows build")
+  })
+}
