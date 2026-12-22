@@ -5618,6 +5618,53 @@ describe("SessionRunnerLLM", () => {
     }),
   )
 
+  for (const mode of ["automatic", "overflow"]) {
+    it.effect("honors a steer admitted during " + mode + " compaction before the next execution request", () =>
+      Effect.gen(function* () {
+        const session = yield* setupOverflowRecovery
+        if (mode === "automatic") currentModel = compactModel
+        const steer = "Inspect only, do not change any files."
+        const queued = "Later, list the test cases."
+        responses = [
+          fragmentFixture("text", "summary", [handoff("Inspect existing changes")]).completeEvents,
+          fragmentFixture("text", "answer", ["Inspected"]).completeEvents,
+          fragmentFixture("text", "later", ["Test cases"]).completeEvents,
+        ]
+        if (mode === "overflow")
+          responses.unshift([
+            LLMEvent.stepStart({ index: 0 }),
+            LLMEvent.providerError({ message: "prompt too long", classification: "context-overflow" }),
+          ])
+        streamSubscribed = (request) => {
+          if (!JSON.stringify(request.system).includes("conversation summarizer")) return Effect.void
+          return Effect.gen(function* () {
+            currentModel = model
+            yield* session.prompt({
+              sessionID,
+              prompt: Prompt.make({ text: queued }),
+              delivery: "queue",
+              resume: false,
+            })
+            yield* session.prompt({ sessionID, prompt: Prompt.make({ text: steer }), delivery: "steer", resume: false })
+          }).pipe(Effect.orDie)
+        }
+        yield* session.prompt({
+          sessionID,
+          prompt: Prompt.make({ text: "Review changes ".repeat(180) }),
+          resume: false,
+        })
+        yield* session.resume(sessionID)
+        const summary = mode === "overflow" ? 1 : 0
+        expect(JSON.stringify(requests[summary].system)).toContain("conversation summarizer")
+        expect(userTexts(requests[summary + 1]).filter((text) => text === steer)).toHaveLength(1)
+        expect(userTexts(requests[summary + 1])).not.toContain(queued)
+        expect(userTexts(requests[summary + 2]).filter((text) => text === queued)).toHaveLength(1)
+        expect(requests).toHaveLength(summary + 3)
+        expect(yield* session.pendingInputs(sessionID)).toEqual([])
+      }),
+    )
+  }
+
   it.effect("forces one compaction and retries after provider context overflow", () =>
     Effect.gen(function* () {
       const session = yield* setupOverflowRecovery
@@ -5858,6 +5905,58 @@ describe("SessionRunnerLLM", () => {
         expect(requests).toHaveLength(2)
       }),
     )
+
+  it.effect("ends compaction on an explicit error even if the provider keeps the stream open", () =>
+    Effect.gen(function* () {
+      const session = yield* setupOverflowRecovery
+      const before = yield* session.context(sessionID)
+      const runner = yield* SessionRunner.Service
+      const received = yield* Deferred.make<void>()
+      responseStream = Stream.concat(
+        Stream.make(
+          LLMEvent.stepStart({ index: 0 }),
+          LLMEvent.textStart({ id: "summary" }),
+          LLMEvent.textDelta({ id: "summary", text: "truncated summary" }),
+          LLMEvent.providerError({ message: "summary failed", status: 503 }),
+        ),
+        Stream.fromEffect(Deferred.succeed(received, undefined).pipe(Effect.andThen(Effect.never))),
+      )
+      const run = yield* runner.compact(sessionID).pipe(Effect.forkChild)
+      yield* Deferred.await(received)
+      yield* adjust("2 seconds")
+      expect(run.pollUnsafe()).toBeDefined()
+      expect(yield* Fiber.join(run)).toBe(false)
+      expect(requests).toHaveLength(1)
+      expect(yield* session.context(sessionID)).toEqual(before)
+    }),
+  )
+
+  it.effect("recovers from an explicit overflow even if the provider keeps the stream open", () =>
+    Effect.gen(function* () {
+      const session = yield* setupOverflowRecovery
+      const received = yield* Deferred.make<void>()
+      const closed = yield* Deferred.make<void>()
+      responseStream = Stream.concat(
+        Stream.fromEffect(
+          Deferred.succeed(received, undefined).pipe(
+            Effect.as(LLMEvent.providerError({ message: "prompt too long", classification: "context-overflow" })),
+          ),
+        ),
+        Stream.never,
+      ).pipe(Stream.ensuring(Deferred.succeed(closed, undefined)))
+      responses = [
+        fragmentFixture("text", "summary", [handoff("Continue")]).completeEvents,
+        fragmentFixture("text", "final", ["Recovered"]).completeEvents,
+      ]
+      const run = yield* session.resume(sessionID).pipe(Effect.forkChild)
+      yield* Deferred.await(received)
+      yield* adjust("2 seconds")
+      expect(yield* Deferred.isDone(closed)).toBe(true)
+      yield* Fiber.join(run)
+      expect(requests).toHaveLength(3)
+      expect((yield* session.context(sessionID))[0]?.type).toBe("compaction")
+    }),
+  )
 
   it.effect("751 a partial summary cannot be replayed by a later overload event", () =>
     Effect.gen(function* () {
@@ -10361,6 +10460,70 @@ describe("SessionRunnerLLM", () => {
       yield* session.resume(sessionID)
       expect((yield* session.outcome(sessionID)).state).toBe("stopped")
       expect(requests).toHaveLength(1)
+    }),
+  )
+
+  for (const kind of ["reasoning", "whitespace", "empty"] as const) {
+    it.effect("surfaces a normal stop with no visible answer without replaying " + kind, () =>
+      Effect.gen(function* () {
+        yield* setup
+        const session = yield* SessionV2.Service
+        yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Explain the results" }), resume: false })
+        requests.length = 0
+        const events =
+          kind === "reasoning"
+            ? reasoningLimitResponse().slice(1, 4)
+            : kind === "whitespace"
+              ? [
+                  LLMEvent.textStart({ id: "blank" }),
+                  LLMEvent.textDelta({ id: "blank", text: " \n\t" }),
+                  LLMEvent.textEnd({ id: "blank" }),
+                ]
+              : []
+        response = [
+          LLMEvent.stepStart({ index: 0 }),
+          ...events,
+          LLMEvent.stepFinish({
+            index: 0,
+            reason: "stop",
+            usage: { inputTokens: 21, nonCachedInputTokens: 21, outputTokens: 6 },
+          }),
+          LLMEvent.finish({ reason: "stop" }),
+        ]
+        yield* session.resume(sessionID)
+        expect(requests).toHaveLength(1)
+        expect(yield* session.outcome(sessionID)).toMatchObject({
+          state: "stopped",
+          termination: { category: "output-exhausted", message: expect.stringContaining("可见") },
+        })
+        expect((yield* session.context(sessionID)).at(-1)).toMatchObject({ tokens: { input: 21, output: 6 } })
+      }),
+    )
+  }
+
+  it.effect("keeps a real tool result after blank text and a normal stop", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Echo a name" }), resume: false })
+      requests.length = 0
+      executions.length = 0
+      responses = [
+        [
+          LLMEvent.stepStart({ index: 0 }),
+          LLMEvent.textStart({ id: "blank" }),
+          LLMEvent.textDelta({ id: "blank", text: " \n" }),
+          LLMEvent.textEnd({ id: "blank" }),
+          LLMEvent.toolCall({ id: "call", name: "echo", input: { text: "once" } }),
+          LLMEvent.stepFinish({ index: 0, reason: "stop" }),
+          LLMEvent.finish({ reason: "stop" }),
+        ],
+        fragmentFixture("text", "final", ["Echoed."]).completeEvents,
+      ]
+      yield* session.resume(sessionID)
+      expect(executions).toEqual(["once"])
+      expect(requests).toHaveLength(2)
+      expect((yield* session.outcome(sessionID)).state).toBe("completed_unverified")
     }),
   )
 

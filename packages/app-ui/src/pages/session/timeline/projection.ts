@@ -19,7 +19,7 @@ export { reuseTimelineRows } from "./row-reconciliation"
 const emptyAssistantMessages: AssistantMessage[] = []
 
 // Older timelines and sessions without a delivery receipt can end at a
-// normal assistant stop. Only use tool evidence to decide whether to query
+// normal assistant stop. Use missing output and tool evidence to decide whether to query
 // the host. Its receipt determines which checks and requirements are current.
 function checkRecorded(part: Part) {
   if (part.type !== "tool" || (part.tool !== "bash" && part.tool !== "bash_job")) return false
@@ -42,6 +42,10 @@ function checkRecorded(part: Part) {
 // the new answer only reads files or a duplicate command was blocked.
 function continuesTask(part: Part) {
   return part.type === "text" && !part.synthetic && SessionRequest.continuationText(part.text) !== undefined
+}
+
+function hasAnswer(part: Part) {
+  return part.type === "tool" || part.type === "file" || (part.type === "text" && !part.synthetic && !!part.text.trim())
 }
 
 export function createTimelineProjection(input: {
@@ -221,7 +225,8 @@ export function createTimelineProjection(input: {
               (last.time.completed === undefined ||
                 last.finish === "tool-calls" ||
                 (last.finish === "stop" &&
-                  (input.parts(last.parentID).some(continuesTask) ||
+                  (!input.parts(last.id).some(hasAnswer) ||
+                    input.parts(last.parentID).some(continuesTask) ||
                     assistantMessagesByTurn()
                       .get(owner)
                       ?.some((message) => input.parts(message.id).some(checkRecorded)))))) ||

@@ -120,6 +120,7 @@ export function SessionRecovery(props: {
   const budgetStop = () => terminal()?.termination?.category === "budget" && !repairTimeout()
   const compactionStop = () => terminal()?.state === "stopped" && terminal()?.termination?.phase === "compaction"
   const toolStop = () => terminal()?.state === "stopped" && terminal()?.termination?.category === "provider_output"
+  const outputStop = () => terminal()?.state === "stopped" && terminal()?.termination?.category === "output-exhausted"
   const interrupted = () => {
     const current = terminal()
     if (current?.state !== "interrupted") return false
@@ -249,6 +250,7 @@ export function SessionRecovery(props: {
         budgetStop() ||
         repairTimeout() ||
         compactionStop() ||
+        outputStop() ||
         toolStop() ||
         failed() ||
         interrupted() ||
@@ -290,6 +292,11 @@ export function SessionRecovery(props: {
           <Match when={compactionStop()}>
             <p role="alert" class="text-text-strong">
               {language.t("session.recovery.compactionStopped")}
+            </p>
+          </Match>
+          <Match when={outputStop() && !checkIssue()}>
+            <p role="alert" class="text-text-strong">
+              {terminal()?.termination?.message}
             </p>
           </Match>
           <Match when={checkIssue()}>

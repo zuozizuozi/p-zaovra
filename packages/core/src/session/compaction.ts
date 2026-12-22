@@ -19,7 +19,7 @@ import {
 } from "@zaovra-ai/llm"
 import { usageTokens, usageReported } from "./usage-tokens"
 import { RequestExecutor } from "@zaovra-ai/llm/route"
-import { Clock, DateTime, Effect, Stream, Schema } from "effect"
+import { Cause, Clock, DateTime, Effect, Stream, Schema } from "effect"
 import type { Config } from "../config"
 import type { Database } from "../database/database"
 import { EventV2 } from "../event"
@@ -454,6 +454,7 @@ export const make = <E = never>(dependencies: Dependencies<E>) => {
         const request = dependencies.prepare ? yield* dependencies.prepare(input.sessionID, baseRequest) : baseRequest
         preparedRequest = true
         const stream = dependencies.llm.stream(request)
+        let drained = false
         return yield* SessionCache.track(
           (dependencies.wrap ? dependencies.wrap(input.sessionID, request, stream) : stream).pipe(
             Stream.provideService(RequestExecutor.AutomaticRetries, false),
@@ -471,13 +472,34 @@ export const make = <E = never>(dependencies: Dependencies<E>) => {
             events: dependencies.events,
           },
         ).pipe(
+          // Some gateways report usage just after an error, then never close.
+          // Allow only the next pull, bounded by the original deadline too.
+          (source) =>
+            Stream.transformPull(source, (pull) =>
+              Effect.succeed(
+                Effect.suspend(() => {
+                  if (failure === undefined) return pull
+                  if (drained || usage) return Cause.done()
+                  drained = true
+                  return pull.pipe(Effect.timeoutOrElse({ duration: 250, orElse: () => Cause.done() }))
+                }),
+              ),
+            ),
           Stream.runForEach((event) => {
+            if (failure !== undefined) {
+              if ((LLMEvent.is.stepFinish(event) || LLMEvent.is.finish(event)) && event.usage) {
+                usage = event.usage
+                responseStarted = true
+              }
+              return Effect.void
+            }
             if (LLMEvent.is.providerError(event)) {
-              failure = event.message
+              failure = event.message || "Compaction provider error"
               retryAfter =
                 event.retryable !== false && SessionRetry.rejected(event.reason, event.status)
                   ? ((event.reason && "retryAfterMs" in event.reason ? event.reason.retryAfterMs : undefined) ?? 0)
                   : undefined
+              return Effect.void
             }
             if (LLMEvent.is.toolCall(event) || LLMEvent.is.toolInputStart(event)) toolCall = true
             if (

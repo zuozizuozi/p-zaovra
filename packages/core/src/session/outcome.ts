@@ -1104,6 +1104,8 @@ export function derive(
   if (!last)
     return { ...base, state: start >= 0 ? "interrupted" : "idle", runtime: start >= 0 ? "interrupted" : "idle" }
   if (last.error || last.finish !== "stop") return { ...base, state: "failed", runtime: "failed" }
+  if (last.termination?.category === "output-exhausted")
+    return { ...base, state: "stopped", runtime: "stopped", termination: last.termination }
   // Advisory checks describe the workspace, not whether the runner finished.
   if (!verificationEnabled) return { ...base, state: "completed", runtime: "completed" }
   if ([...checks.values()].some((check) => check.exit !== 0 && !check.supersededBy && !check.execution))

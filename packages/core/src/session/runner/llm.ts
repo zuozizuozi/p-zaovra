@@ -1463,6 +1463,7 @@ const layer = Layer.effect(
       ) => withPublication(publisher.publish(event, outputPaths, errorMetadata))
       let overflowFailure: ProviderErrorEvent | undefined
       let receivedText = false
+      let visibleText = false
       let receivedReasoning = false
       let receivedTool = false
       let receivedHostedTool = false
@@ -1522,10 +1523,14 @@ const layer = Layer.effect(
             })
       ).pipe(
         (stream) => providerProgress(stream, 180_000, model.localFirstEventTimeoutMs),
+        Stream.takeUntil(LLMEvent.is.providerError),
         Stream.runForEach((event) =>
           Effect.gen(function* () {
             if (overflowFailure || publisher.hasProviderError()) return
-            if (event.type === "text-delta" && event.text.length > 0) receivedText = true
+            if (event.type === "text-delta" && event.text.length > 0) {
+              receivedText = true
+              if (!visibleText && event.text.trim()) visibleText = true
+            }
             if (event.type === "reasoning-delta" && event.text.length > 0) receivedReasoning = true
             if (event.type.startsWith("tool-")) receivedTool = true
             if (event.type === "tool-call" && event.providerExecuted) receivedHostedTool = true
@@ -2067,6 +2072,15 @@ const layer = Layer.effect(
           }
           const stepSettlement = publisher.stepSettlement()
           if (stepSettlement && !publisher.hasProviderError() && !publisher.failureMessage()) {
+            const noAnswer = !isLastStep && stepSettlement.finish === "stop" && !receivedTool && !visibleText
+            const termination = stopReason
+              ? { category: "provider-turn-limit" as const, message: stopReason }
+              : noAnswer
+                ? {
+                    category: "output-exhausted" as const,
+                    message: "模型结束了本轮请求，但没有返回可见回答。已保留之前的工作，未自动重试。",
+                  }
+                : undefined
             const endSnapshot = yield* snapshots.capture({ sessionID: session.id })
             const files =
               startSnapshot && endSnapshot
@@ -2080,14 +2094,7 @@ const layer = Layer.effect(
                 timestamp: yield* DateTime.now,
                 assistantMessageID: yield* publisher.startAssistant(),
                 finish: isLastStep ? "stopped" : stepSettlement.finish,
-                ...(stopReason
-                  ? {
-                      termination: {
-                        category: "provider-turn-limit" as const,
-                        message: stopReason,
-                      },
-                    }
-                  : {}),
+                termination,
                 cost: 0,
                 tokens: stepSettlement.tokens,
                 usageReported: stepSettlement.usageReported,
@@ -2097,6 +2104,9 @@ const layer = Layer.effect(
                 files,
               }),
             )
+            // Preserve the provider's finish and the user's queued work. An
+            // empty answer alone must not trigger a further billable request.
+            if (noAnswer) return { needsContinuation: false, step: currentStep }
           }
           if (publisher.hasProviderError())
             yield* withPublication(publisher.failUnsettledTools("Tool execution interrupted"))
@@ -2813,9 +2823,12 @@ const layer = Layer.effect(
                 Effect.fnUntraced(function* (defect) {
                   if (!(defect instanceof TurnTransitionError)) return yield* Effect.die(defect)
                   yield* Effect.yieldNow
+                  // A successful summary is a provider boundary. A correction
+                  // received while summarizing must precede the rebuilt request.
+                  // Ordinary queued work still waits for an idle session.
                   return yield* runTurnAttempt(
                     sessionID,
-                    undefined,
+                    "steer",
                     defect.transition.step,
                     toolCallAttempts,
                     contextWindow,
