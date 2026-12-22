@@ -267,6 +267,83 @@ describe("ModelsDev Service", () => {
     }),
   )
 
+  for (const body of [
+    "{}",
+    '{"error":"unavailable"}',
+    "{",
+    "[]",
+    JSON.stringify({ acme: { ...fixture.acme, models: {} } }),
+    JSON.stringify({ acme: { ...fixture.acme, models: { invalid: { id: "bad" } } } }),
+  ]) {
+    it.live("keeps the last catalog on HTTP 200 with invalid content: " + body, () =>
+      Effect.gen(function* () {
+        yield* writeCache(fixture)
+        const state = yield* Ref.make({ ...initialState, body })
+        yield* provided(
+          state,
+          Effect.gen(function* () {
+            const service = yield* ModelsDev.Service
+            const before = yield* service.get()
+            yield* service.refresh(true)
+            expect(yield* service.get()).toBe(before)
+            expect(yield* Effect.promise(() => readFile(cacheFile, "utf8"))).toBe(JSON.stringify(fixture))
+          }),
+        )
+        expect(
+          yield* provided(
+            state,
+            ModelsDev.Service.use((service) => service.get()),
+          ),
+        ).toEqual(fixture)
+        expect((yield* Ref.get(state)).calls.length).toBe(1)
+      }),
+    )
+  }
+
+  it.live("a valid refresh after an unusable response survives reload, including deprecated models", () =>
+    Effect.gen(function* () {
+      yield* writeCache(fixture)
+      const state = yield* Ref.make({ ...initialState, body: "{}" })
+      const model = { ...fixture2.beta.models["beta-1"], status: "deprecated" as const }
+      const valid = { beta: { ...fixture2.beta, models: { "beta-1": model } } }
+      yield* provided(
+        state,
+        Effect.gen(function* () {
+          const service = yield* ModelsDev.Service
+          yield* service.refresh(true)
+          expect(yield* service.get()).toEqual(fixture)
+          yield* Ref.update(state, (current) => ({
+            ...current,
+            body: JSON.stringify({ beta: { ...valid.beta, models: { ...valid.beta.models, broken: {} } }, bad: null }),
+          }))
+          yield* service.refresh(true)
+          expect(yield* service.get()).toEqual(valid)
+        }),
+      )
+      expect(
+        yield* provided(
+          state,
+          ModelsDev.Service.use((service) => service.get()),
+        ),
+      ).toEqual(valid)
+      expect((yield* Ref.get(state)).calls.length).toBe(2)
+    }),
+  )
+
+  it.live("treats an error envelope left on disk by an older version as unavailable", () =>
+    Effect.gen(function* () {
+      yield* writeCache({ error: "unavailable" })
+      const state = yield* Ref.make(initialState)
+      expect(
+        yield* provided(
+          state,
+          ModelsDev.Service.use((service) => service.get()),
+        ),
+      ).toEqual({})
+      expect((yield* Ref.get(state)).calls).toEqual([])
+    }),
+  )
+
   it.live("refresh swallows HTTP errors and leaves cache intact", () =>
     Effect.gen(function* () {
       yield* writeCache(fixture)

@@ -66,7 +66,7 @@ export const Model = Schema.Struct({
   release_date: Schema.String,
   attachment: Schema.Boolean,
   reasoning: Schema.Boolean,
-  temperature: Schema.Boolean,
+  temperature: Schema.optional(Schema.Boolean),
   tool_call: Schema.Boolean,
   reasoning_options: Schema.optional(Schema.Array(ReasoningOption)),
   interleaved: Schema.optional(
@@ -124,6 +124,28 @@ export const Provider = Schema.Struct({
 })
 
 export type Provider = Schema.Schema.Type<typeof Provider>
+
+const parseCatalog = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)
+const isProvider = Schema.is(
+  Schema.Struct({ ...Provider.fields, models: Schema.Record(Schema.String, Schema.Unknown) }),
+)
+const isModel = Schema.is(Model)
+
+// A 2xx response can contain an error envelope. Keep extensions and deprecated
+// entries, but never publish an unusable catalog or pass a malformed row to a plugin.
+function catalog(data: unknown): Record<string, Provider> | undefined {
+  if (typeof data !== "object" || !data || Array.isArray(data)) return
+  const entries: [string, Provider][] = []
+  for (const [key, provider] of Object.entries(data)) {
+    if (!isProvider(provider) || !provider.id.trim() || !provider.name.trim() || Array.isArray(provider.models))
+      continue
+    const models = Object.entries(provider.models).filter(
+      (item): item is [string, Model] => isModel(item[1]) && !!item[1].id.trim() && !!item[1].name.trim(),
+    )
+    if (models.length) entries.push([key, { ...provider, models: Object.fromEntries(models) }])
+  }
+  if (entries.length) return Object.fromEntries(entries)
+}
 
 export const Event = ModelsDev.Event
 
@@ -202,13 +224,19 @@ const layer = Layer.effect(
         }
         return Effect.succeed(undefined)
       }),
-      Effect.map((v) => v as Record<string, Provider> | undefined),
+      // Explicit local files may intentionally define integrations without any models.
+      Effect.map((value) =>
+        Flag.ZAOVRA_MODELS_PATH === undefined ? catalog(value) : (value as Record<string, Provider> | undefined),
+      ),
     )
 
     const loadSnapshot = Effect.sync(() => (typeof ZAOVRA_MODELS_DEV === "undefined" ? undefined : ZAOVRA_MODELS_DEV))
 
     const fetchAndWrite = Effect.fn("ModelsDev.fetchAndWrite")(function* () {
-      const text = yield* fetchApi()
+      const parsed = parseCatalog(yield* fetchApi())
+      const next = Option.isSome(parsed) ? catalog(parsed.value) : undefined
+      if (!next) return yield* Effect.fail(new Error("Invalid models.dev catalog. Keeping the previous model list."))
+      const text = JSON.stringify(next)
       const tempfile = `${filepath}.${process.pid}.${Date.now()}.tmp`
       yield* fs.writeWithDirs(tempfile, text).pipe(
         Effect.andThen(fs.rename(tempfile, filepath)),
@@ -219,7 +247,6 @@ const layer = Layer.effect(
           }),
         ),
       )
-      return text
     })
 
     const populate = Effect.gen(function* () {
