@@ -55,6 +55,7 @@ export type FollowupDraft = {
 }
 
 type FollowupSendInput = {
+  measurementRevision?: number
   client: DirectorySDK["client"]
   serverSync: ServerSync
   sync: DirectorySync
@@ -203,6 +204,7 @@ export async function resolveSlashCommand(input: {
 }
 
 export async function sendFollowupDraft(input: FollowupSendInput) {
+  const revision = input.measurementRevision ?? submissions.capture()
   const draft =
     input.draft.admission || input.draft.resolvedCommand
       ? input.draft
@@ -280,7 +282,7 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
     }
 
     // The ACK can mean queued. Only a matching, promoted user prompt marks the day active.
-    if (input.resume !== false) submissions.start(messageID)
+    if (input.resume !== false) submissions.start(messageID, revision)
     const admitted = await input.client.v2.session.prompt({
       sessionID: input.draft.sessionID,
       id: messageID,
@@ -465,6 +467,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     draftID: string | undefined,
     draftServer: ReturnType<typeof tabs.draft>["server"] | undefined,
   ) => {
+    const measurementRevision = submissions.capture()
     const target = prompt.capture()
     const submission = createPromptSubmissionState({
       target,
@@ -791,6 +794,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
 
     await sendFollowupDraft({
+      measurementRevision,
       client,
       sync: sync(),
       serverSync: serverSync(),

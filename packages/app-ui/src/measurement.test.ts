@@ -49,8 +49,11 @@ test("cancellations, unacknowledged submissions, automatic completions and unrel
 })
 test("later consent never counts older submissions or pending work after withdrawal", () => {
   const f = fixture()
+  const before = f.queue.capture()
   f.queue.start("before")
   f.opt()
+  f.queue.start("slow-preparation", before)
+  f.event("prompted", "slow-preparation")
   f.event("prompted", "before")
   f.queue.start("request")
   f.opt(false, 2)

@@ -11,6 +11,7 @@ const platform: Platform = {
   os: "windows",
   version: "1.18.3",
   windowID: "qa550",
+  measurement: (window as Window & { testMeasurement?: Platform["measurement"] }).testMeasurement,
   openLink: () => {},
   restart: async () => {},
   back: () => history.back(),

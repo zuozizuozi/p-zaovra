@@ -20,8 +20,9 @@ export function createSubmissions() {
     if (state?.choice !== "allowed" || !api || current?.revision !== state.revision) pending.clear()
     current = state?.choice === "allowed" && api ? { revision: state.revision, accepted: api.accepted } : undefined
   }
-  function start(id: string) {
-    if (!current) return
+  const capture = () => current?.revision ?? -1
+  function start(id: string, submitted = capture()) {
+    if (!current || submitted !== current.revision) return
     if (pending.size >= 512) pending.delete(pending.values().next().value!)
     pending.add(id)
   }
@@ -35,6 +36,6 @@ export function createSubmissions() {
     if (!data?.messageID || !pending.delete(data.messageID) || data.completion || kind.includes("cancelled")) return
     void current.accepted(current.revision).catch(() => {})
   }
-  return { configure, start, observe, forget: (id: string) => pending.delete(id) }
+  return { configure, capture, start, observe, forget: (id: string) => pending.delete(id) }
 }
 export const submissions = createSubmissions()

@@ -1,6 +1,7 @@
 import { formatVersion } from "@/updater"
 import { ConversationViewSelect } from "@/components/conversation-view-select"
 import { SettingsSessionBudget } from "@/components/settings-session-budget"
+import { Measurement } from "@/components/measurement"
 import { createSettingsShells } from "@/utils/settings-shells"
 import { ShellStatus } from "@/components/shell-status"
 import type { ServerConnection } from "@/context/server"
@@ -794,8 +795,12 @@ export const SettingsGeneralV2: Component<{
 
           <SettingsSessionBudget />
           <GeneralSection />
+          <Measurement />
         </Show>
         <Show when={visible("privacy")}>
+          <Show when={props.section === "privacy"}>
+            <Measurement />
+          </Show>
           <div class="settings-v2-section">
             <h3 class="settings-v2-section-title">{language.t("settings.network.privacy")}</h3>
             <SettingsListV2>
