@@ -15,9 +15,202 @@ import { ToolOutputStore } from "@zaovra-ai/core/tool-output-store"
 import { ApplicationTools } from "@zaovra-ai/core/tool/application-tools"
 import { ToolRegistry } from "@zaovra-ai/core/tool/registry"
 import { SessionV2 } from "@zaovra-ai/core/session"
-import { executeTool, toolIdentity } from "./lib/tool"
+import { executeTool, toolDefinitions, toolIdentity } from "./lib/tool"
 
 const directory = AbsolutePath.make(path.resolve(import.meta.dirname, "fixture"))
+
+function remoteFixture() {
+  const attempts = new Map<string, number>()
+  const calls: string[] = []
+  const clients: Client[] = []
+  const version = { value: "original" }
+  const connect = Client.prototype.connect
+  const observe = spyOn(Client.prototype, "connect").mockImplementation(function (this: Client, ...args) {
+    clients.push(this)
+    return connect.apply(this, args)
+  })
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const name = new URL(request.url).pathname.slice(1)
+      if (request.method !== "POST") {
+        if (name.startsWith("auth")) calls.push("auth-fallback")
+        return new Response(null, { status: 405 })
+      }
+      const input = (await request.json()) as {
+        id: number
+        method: string
+        params: { protocolVersion: string; name: string }
+      }
+      const respond = (result: unknown) => Response.json({ id: input.id, jsonrpc: "2.0", result })
+      if (input.method === "initialize") {
+        const count = (attempts.get(name) ?? 0) + 1
+        attempts.set(name, count)
+        if (name === "auth") return new Response("access denied", { status: 403 })
+        if (name === "auth401") return new Response("invalid credential", { status: 401 })
+        if (name === "slow") await Bun.sleep(1250)
+        if (name === "down" || (name === "temporary" && count === 1))
+          return new Response("gateway unavailable", { status: 503 })
+        return respond({
+          protocolVersion: input.params.protocolVersion,
+          serverInfo: { name, version: "1" },
+          capabilities: { tools: { listChanged: true } },
+        })
+      }
+      if (input.method === "tools/list") {
+        if (name === "discovery" && attempts.get(name) === 1)
+          return new Response("discovery unavailable", { status: 503 })
+        return respond({ tools: [{ name: version.value, description: name, inputSchema: { type: "object" } }] })
+      }
+      if (input.method === "tools/call") {
+        calls.push(name + "/" + input.params.name)
+        if (name === "live" && input.params.name === "original") return new Response("unknown result", { status: 503 })
+        return respond({ content: [{ type: "text", text: "ok" }] })
+      }
+      return new Response(null, { status: 202 })
+    },
+  })
+  return {
+    attempts,
+    calls,
+    clients,
+    version,
+    config: (...names: string[]) =>
+      new ConfigMCP.Info({
+        servers: Object.fromEntries(
+          names.map((name) => [
+            name,
+            new ConfigMCP.Remote({
+              type: "remote",
+              url: "http://127.0.0.1:" + server.port + "/" + name,
+              oauth: false,
+              timeout: new ConfigMCP.Timeout({ startup: name === "slow" ? 450 : 1500, request: 1000 }),
+            }),
+          ]),
+        ),
+      }),
+    async close() {
+      observe.mockRestore()
+      await server.stop(true)
+    },
+  }
+}
+
+test("remote startup isolates a 503, recovers once, and never retries authorization failures", async () => {
+  const fixture = remoteFixture()
+  try {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const mcp = yield* MCP.Service
+        const registry = yield* ToolRegistry.Service
+        const healthy = (yield* mcp.status()).healthy
+        expect(healthy.status).toBe("connected")
+        const result = yield* executeTool(registry, {
+          sessionID: SessionV2.ID.make("ses_healthy"),
+          ...toolIdentity,
+          call: { type: "tool-call", id: "call-healthy", name: "mcp_healthy_original", input: {} },
+        })
+        expect(result.type).toBe("text")
+        yield* Effect.sleep(1250)
+        const statuses = yield* mcp.status()
+        expect(statuses.temporary.status).toBe("connected")
+        expect(statuses.auth.status).toBe("failed")
+        expect(statuses.auth401.status).toBe("failed")
+        expect(statuses.down.status).toBe("failed")
+        expect(Object.fromEntries(fixture.attempts)).toEqual({ temporary: 2, healthy: 1, auth: 1, auth401: 1, down: 2 })
+        expect(fixture.calls).toEqual(["healthy/original"])
+      }).pipe(Effect.provide(layer(fixture.config("healthy", "temporary", "auth", "auth401", "down"))), Effect.scoped),
+    )
+    await Bun.sleep(600)
+    expect(fixture.attempts.get("temporary")).toBe(2)
+  } finally {
+    await fixture.close()
+  }
+})
+
+test("a slow server cannot prevent healthy startup or recovery from a transient first tool listing", async () => {
+  const fixture = remoteFixture()
+  try {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const mcp = yield* MCP.Service
+        const registry = yield* ToolRegistry.Service
+        const names = () => toolDefinitions(registry).pipe(Effect.map((tools) => tools.map((tool) => tool.name)))
+        expect(yield* names()).toContain("mcp_healthy_original")
+        expect((yield* mcp.status()).slow.status).toBe("failed")
+        for (let i = 0; i < 60 && !(yield* names()).includes("mcp_discovery_original"); i++) yield* Effect.sleep(25)
+        expect(yield* names()).toContain("mcp_discovery_original")
+        expect((yield* mcp.status()).discovery.status).toBe("connected")
+        expect(Object.fromEntries(fixture.attempts)).toEqual({ slow: 1, healthy: 1, discovery: 2 })
+        expect(fixture.calls).toEqual([])
+      }).pipe(Effect.provide(layer(fixture.config("slow", "healthy", "discovery"))), Effect.scoped),
+    )
+  } finally {
+    await fixture.close()
+  }
+})
+
+test("remote disconnect, scope exit and explicit reconnect supersede a delayed startup retry", async () => {
+  for (const action of ["disconnect", "reconnect", "exit"] as const) {
+    const fixture = remoteFixture()
+    try {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const mcp = yield* MCP.Service
+          expect((yield* mcp.status()).temporary.status).toBe("failed")
+          if (action === "exit") return
+          yield* mcp[action]("temporary")
+          yield* Effect.sleep(550)
+          expect((yield* mcp.status()).temporary.status).toBe(action === "disconnect" ? "disabled" : "connected")
+        }).pipe(Effect.provide(layer(fixture.config("temporary"))), Effect.scoped),
+      )
+      if (action === "exit") await Bun.sleep(600)
+      expect(fixture.attempts.get("temporary")).toBe(action === "reconnect" ? 2 : 1)
+    } finally {
+      await fixture.close()
+    }
+  }
+})
+
+test("remote close replaces tools once without replay, ignores late listeners and honors disconnect", async () => {
+  const fixture = remoteFixture()
+  try {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const mcp = yield* MCP.Service
+        const registry = yield* ToolRegistry.Service
+        const old = fixture.clients[0]
+        const late = old.onclose!
+        const names = () => toolDefinitions(registry).pipe(Effect.map((tools) => tools.map((tool) => tool.name)))
+        const call = (name: string) =>
+          executeTool(registry, {
+            sessionID: SessionV2.ID.make("ses_live"),
+            ...toolIdentity,
+            call: { type: "tool-call", id: "call-" + name, name: "mcp_live_" + name, input: {} },
+          })
+        expect((yield* call("original")).type).toBe("error")
+        fixture.version.value = "updated"
+        yield* Effect.promise(() => old.close())
+        for (let i = 0; i < 60 && !(yield* names()).includes("mcp_live_updated"); i++) yield* Effect.sleep(25)
+        expect(yield* names()).toContain("mcp_live_updated")
+        expect(yield* names()).not.toContain("mcp_live_original")
+        late()
+        yield* Effect.sleep(50)
+        expect((yield* call("updated")).type).toBe("text")
+        expect(fixture.calls).toEqual(["live/original", "live/updated"])
+        yield* Effect.promise(() => fixture.clients.at(-1)!.close())
+        yield* mcp.disconnect("live")
+        yield* Effect.sleep(650)
+        expect((yield* mcp.status()).live.status).toBe("disabled")
+        expect(fixture.attempts.get("live")).toBe(2)
+        expect(yield* names()).not.toContain("mcp_live_updated")
+      }).pipe(Effect.provide(layer(fixture.config("live"))), Effect.scoped),
+    )
+  } finally {
+    await fixture.close()
+  }
+})
 
 test.each([100, 120_000])("progress renews the idle deadline but has a total cap (request=%d)", async (timeout) => {
   // Calls through to the real SDK and stdio server; inspect the actual dispatch options without a ten-minute test.

@@ -14,7 +14,7 @@ import { isDeepStrictEqual } from "node:util"
 import { Client, type ClientOptions } from "@modelcontextprotocol/sdk/client/index.js"
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js"
 import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js"
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js"
 import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js"
 import {
@@ -25,7 +25,7 @@ import {
   type Prompt,
   type Tool as MCPTool,
 } from "@modelcontextprotocol/sdk/types.js"
-import { Cause, Context, Effect, Exit, Layer, Schema, Scope, Semaphore } from "effect"
+import { Cause, Clock, Context, Effect, Exit, Layer, Schema, Scope, Semaphore } from "effect"
 import { Config } from "./config"
 import { ConfigMCP } from "./config/mcp"
 import { Credential } from "./credential"
@@ -144,6 +144,8 @@ const layer = Layer.effect(
     const defaults = Config.latest(entries, "mcp")?.timeout
     const statuses: Record<string, Status> = {}
     const active = new Map<string, Active>()
+    const lastRecovery = new Map<string, number>()
+    let stopping = false
     const promptCache = new WeakMap<Client, Effect.Effect<ReadonlyArray<Prompt>, Error>>()
     const promptsFor = Effect.fnUntraced(function* (item: Active) {
       if (!item.client.getServerCapabilities()?.prompts) return []
@@ -277,6 +279,29 @@ const layer = Layer.effect(
       )
     })
 
+    // Recover discovery only. Never resend a tool request whose effects may
+    // already be committed. Changing the status also supersedes a pending retry.
+    function scheduleRecovery(name: string, server: Server): Effect.Effect<void> {
+      return Effect.gen(function* () {
+        const failed = statuses[name]
+        if (stopping || server.type !== "remote" || server.disabled || failed.status !== "failed") return
+        const now = yield* Clock.currentTimeMillis
+        if (now - (lastRecovery.get(name) ?? -Infinity) < 60_000) return
+        lastRecovery.set(name, now)
+        yield* Effect.sleep(350).pipe(
+          Effect.andThen(
+            locks.withLock(name)(
+              Effect.suspend(() => {
+                if (stopping || statuses[name] !== failed || active.has(name)) return Effect.void
+                return connect(name, server, "recovery")
+              }),
+            ),
+          ),
+          Effect.forkIn(parentScope),
+        )
+      })
+    }
+
     const markClosed = (name: string, client: Client) =>
       locks.withLock(name)(
         Effect.gen(function* () {
@@ -284,6 +309,7 @@ const layer = Layer.effect(
           if (current?.client !== client) return
           yield* close(name)
           statuses[name] = { status: "failed", error: "Connection closed" }
+          yield* scheduleRecovery(name, current.server)
         }),
       )
 
@@ -315,14 +341,26 @@ const layer = Layer.effect(
       })
     }
 
-    const connect = Effect.fn("MCP.connect")(function* (name: string, server: Server, force = false) {
+    const connect = Effect.fn("MCP.connect")(function* (
+      name: string,
+      server: Server,
+      reason: "initial" | "manual" | "recovery" = "initial",
+    ) {
       yield* close(name)
-      if (server.disabled && !force) {
+      if (server.disabled && reason !== "manual") {
         statuses[name] = { status: "disabled" }
         return
       }
 
       const authentication = server.type === "remote" && server.oauth !== false
+      const failed = (cause: Cause.Cause<unknown>) => {
+        const error = normalizeError(Cause.squash(cause))
+        statuses[name] =
+          authentication && authFailure(error)
+            ? authStatus(name, error.message)
+            : { status: "failed", error: error.message }
+        return reason === "initial" && temporaryGateway(error) ? scheduleRecovery(name, server) : Effect.void
+      }
       const connection = authentication ? yield* integrations.connection.active(integrationID(name)) : undefined
       const resolved = connection
         ? yield* integrations.connection.resolve(connection).pipe(Effect.exit)
@@ -349,14 +387,7 @@ const layer = Layer.effect(
         }),
         Effect.exit,
       )
-      if (Exit.isFailure(connected)) {
-        const error = normalizeError(Cause.squash(connected.cause))
-        statuses[name] =
-          authentication && (error instanceof UnauthorizedError || /unauthorized|oauth/i.test(error.message))
-            ? authStatus(name, error.message)
-            : { status: "failed", error: error.message }
-        return
-      }
+      if (Exit.isFailure(connected)) return yield* failed(connected.cause)
 
       const { client, transport } = connected.value
       active.set(name, {
@@ -370,8 +401,7 @@ const layer = Layer.effect(
       const loaded = yield* refresh(name, client, server).pipe(Effect.exit)
       if (Exit.isFailure(loaded)) {
         yield* close(name)
-        statuses[name] = { status: "failed", error: normalizeError(Cause.squash(loaded.cause)).message }
-        return
+        return yield* failed(loaded.cause)
       }
       const current = active.get(name)
       if (current) active.set(name, { ...current, transport })
@@ -381,7 +411,7 @@ const layer = Layer.effect(
     const reconnect = Effect.fn("MCP.reconnect")(function* (name: string) {
       const server = configured[name]
       if (!server) return yield* new NotFoundError({ name })
-      yield* locks.withLock(name)(connect(name, server, true))
+      yield* locks.withLock(name)(connect(name, server, "manual"))
     })
 
     const disconnect = Effect.fn("MCP.disconnect")(function* (name: string) {
@@ -407,7 +437,10 @@ const layer = Layer.effect(
       concurrency: "unbounded",
       discard: true,
     })
-    yield* Effect.addFinalizer(() => Effect.forEach(active.keys(), close, { concurrency: "unbounded", discard: true }))
+    yield* Effect.addFinalizer(() => {
+      stopping = true
+      return Effect.forEach(active.keys(), close, { concurrency: "unbounded", discard: true })
+    })
 
     return Service.of({
       prompts: Effect.fn("MCP.prompts")(function* () {
@@ -497,6 +530,18 @@ const layer = Layer.effect(
   }),
 )
 
+function authFailure(error: Error) {
+  return (
+    error instanceof UnauthorizedError ||
+    (error instanceof StreamableHTTPError && (error.code === 401 || error.code === 403)) ||
+    /unauthorized|oauth/i.test(error.message)
+  )
+}
+
+function temporaryGateway(error: Error) {
+  return error instanceof StreamableHTTPError && (error.code === 502 || error.code === 503 || error.code === 504)
+}
+
 function connectServer(
   location: Location.Interface,
   server: Server,
@@ -538,7 +583,7 @@ function connectServer(
   }
   return connectTransport(location, new StreamableHTTPClientTransport(url, options), startup).pipe(
     Effect.catch((first) => {
-      if (first instanceof UnauthorizedError || /unauthorized|oauth/i.test(first.message)) return Effect.fail(first)
+      if (authFailure(first) || temporaryGateway(first)) return Effect.fail(first)
       return connectTransport(location, new SSEClientTransport(url, options), startup)
     }),
   )
