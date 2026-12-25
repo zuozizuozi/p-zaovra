@@ -74,6 +74,7 @@ type V2ToolCall = {
   tool: string
   input: Dict
   started: number
+  rejected?: boolean
 }
 
 export type SessionData = {
@@ -279,14 +280,13 @@ function upsert<T extends { id: string }>(list: T[], item: T) {
   list[idx] = item
 }
 
-function remove(list: Array<{ id: string }>, id: string): boolean {
+function remove<T extends { id: string }>(list: T[], id: string): T | undefined {
   const idx = list.findIndex((entry) => entry.id === id)
   if (idx === -1) {
-    return false
+    return undefined
   }
 
-  list.splice(idx, 1)
-  return true
+  return list.splice(idx, 1)[0]
 }
 
 export function bootstrapSessionData(input: {
@@ -999,7 +999,10 @@ export function reduceSessionData(input: SessionDataInput): SessionDataOutput {
         : {
             status: "error" as const,
             input: call.input,
-            error: content,
+            error:
+              call.rejected && event.properties.settlement === "interrupted"
+                ? `Permission rejected. ${content}`
+                : content,
             time: { start: call.started, end: event.properties.timestamp },
           }
     return reduceSessionData({
@@ -1057,8 +1060,19 @@ export function reduceSessionData(input: SessionDataInput): SessionDataOutput {
   }
 
   if (event.type === "permission.v2.replied") {
-    if (event.properties.sessionID !== input.sessionID || !remove(data.permissions, event.properties.requestID)) {
+    if (event.properties.sessionID !== input.sessionID) {
       return out(data, commits)
+    }
+
+    const request = remove(data.permissions, event.properties.requestID)
+    if (!request) {
+      return out(data, commits)
+    }
+
+    // A single rejection may interrupt other calls in the same turn.
+    if (event.properties.reply === "reject" && request.permission === "bash" && request.tool) {
+      const call = data.v2Tools.get(request.tool.callID)
+      if (call?.tool === "bash" && call.messageID === request.tool.messageID) call.rejected = true
     }
 
     return queueOut(data, commits)

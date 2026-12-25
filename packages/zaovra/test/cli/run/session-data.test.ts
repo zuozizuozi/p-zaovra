@@ -706,6 +706,65 @@ describe("run session data", () => {
     ])
   })
 
+  test("identifies the rejected Bash call without relabeling a parallel interruption", () => {
+    const data = createSessionData()
+    const sessionID = "session-1"
+    const messageID = "msg-1"
+    const provider = { executed: false }
+    const interrupted = "Tool execution interrupted"
+    const correction = "Command not executed: the permission request was corrected. Run the tests first."
+    for (const callID of ["rejected", "parallel", "corrected", "allowed"]) {
+      reduce(data, {
+        type: "session.next.tool.called",
+        properties: {
+          sessionID,
+          assistantMessageID: messageID,
+          callID,
+          provider,
+          tool: "bash",
+          input: { command: "git status" },
+          timestamp: 1,
+        },
+      })
+      if (callID === "parallel") continue
+      const requestID = `permission-${callID}`
+      reduce(data, {
+        type: "permission.v2.asked",
+        properties: {
+          sessionID,
+          id: requestID,
+          action: "bash",
+          resources: ["git status"],
+          source: { type: "tool", callID, messageID },
+        },
+      })
+      reduce(data, {
+        type: "permission.v2.replied",
+        properties: { sessionID, requestID, reply: callID === "allowed" ? "once" : "reject" },
+      })
+    }
+
+    function failure(callID: string, message = interrupted) {
+      return reduce(data, {
+        type: "session.next.tool.failed",
+        properties: {
+          sessionID,
+          assistantMessageID: messageID,
+          callID,
+          provider,
+          timestamp: 2,
+          settlement: message === interrupted ? "interrupted" : undefined,
+          error: { type: "unknown", message },
+        },
+      }).commits.at(-1)?.toolError
+    }
+
+    expect(failure("parallel")).toBe(interrupted)
+    expect(failure("allowed")).toBe(interrupted)
+    expect(failure("corrected", correction)).toBe(correction)
+    expect(failure("rejected")).toBe("Permission rejected. Tool execution interrupted")
+  })
+
   test("queues and releases native V2 permission requests", () => {
     const asked = reduce(createSessionData(), {
       id: "permission-event",
