@@ -169,7 +169,8 @@ for (const item of targets) {
     conditions: ["bun", "node"],
     tsconfig: "./tsconfig.json",
     plugins: [plugin],
-    external: ["node-gyp"],
+    // On Windows the browser tool requires the desktop Node runtime and stops before importing Playwright in Bun.
+    external: item.os === "win32" ? ["node-gyp", "playwright-core"] : ["node-gyp"],
     format: "esm",
     minify: true,
     sourcemap: sourcemapsFlag ? "linked" : "none",
