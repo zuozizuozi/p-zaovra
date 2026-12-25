@@ -355,6 +355,60 @@ describe("run entry body", () => {
     })
   })
 
+  for (const item of [
+    { name: "permission denial", error: "permission rejected", metadata: {} },
+    { name: "timeout", error: "Command timed out before completion.", metadata: { timeout: true } },
+    { name: "execution error with an exit code", error: "Command exited with code 7.", metadata: { exit: 7 } },
+    { name: "missing error message", error: "", metadata: {} },
+  ]) {
+    test(`renders a bash failure for ${item.name} instead of a completion`, () => {
+      expect(
+        entryBody(
+          toolCommit({
+            tool: "bash",
+            toolState: "error",
+            state: {
+              status: "error",
+              input: { command: "git status" },
+              error: item.error,
+              metadata: item.metadata,
+              time: { start: 1, end: 251 },
+            },
+          }),
+        ),
+      ).toEqual({
+        type: "text",
+        content: item.error ? `✖ bash failed: ${item.error}` : "✖ bash failed",
+      })
+    })
+  }
+
+  for (const item of [
+    { output: "Command timed out before completion.", metadata: { timeout: true } },
+    { output: "Command exited with code 7.", metadata: { exit: 7 } },
+    { output: "Command exited with code 0.", metadata: { exit: 0 } },
+  ]) {
+    test(`preserves bash output when the tool returns "${item.output}"`, () => {
+      expect(
+        entryBody(
+          toolCommit({
+            tool: "bash",
+            phase: "progress",
+            text: item.output,
+            state: {
+              status: "completed",
+              input: { command: "git status" },
+              output: item.output,
+              title: "git status",
+              metadata: item.metadata,
+              time: { start: 1, end: 251 },
+            },
+          }),
+        ),
+      ).toEqual({ type: "text", content: `\n${item.output}` })
+    })
+  }
+
   test("renders command-only bash starts without the shell header", () => {
     expect(
       entryBody(
