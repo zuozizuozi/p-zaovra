@@ -1,30 +1,14 @@
 {
   "zh": [
     {
-      "title": "在对话旁查看成果",
-      "description": "生成报告等主要文件时，右侧可以直接显示内容。Markdown 支持表格阅读和源码切换。关闭预览或选择其他文件后，本轮会保留你的选择。"
-    },
-    {
-      "title": "长任务更容易接着做",
-      "description": "整理长对话期间补充的即时指令会随下一次执行一起发送。遇到模型没有给出正文就结束的情况，可以手动继续。"
-    },
-    {
-      "title": "工具与模型连接更稳",
-      "description": "改进并行工具调用的识别。工具清单遇到短暂连接故障时会尝试恢复。模型目录刷新异常时保留上次可用的数据，并尊重你指定的服务商。"
+      "title": "精简终端会说明命令失败原因",
+      "description": "在命令行使用 --mini 时，拒绝执行或执行失败的 Bash 命令曾被误报为已完成。现在终端会标明失败，并显示工具返回的原因。"
     }
   ],
   "en": [
     {
-      "title": "Review results beside the conversation",
-      "description": "Main outputs such as reports can open in the side pane as they become available. View Markdown tables or switch to source. If you close the preview or choose another file, your choice stays in place for the rest of the turn."
-    },
-    {
-      "title": "Keep long tasks on track",
-      "description": "Corrections sent while a long conversation is being condensed are included in the next execution request. If a model finishes without a visible response, you can choose to continue."
-    },
-    {
-      "title": "More reliable tools and model selection",
-      "description": "Parallel tool calls are easier to distinguish. The app can recover the tool list after a brief connection failure, retain the last usable model catalog after an invalid update, and respect your chosen provider."
+      "title": "Clearer Bash failures in the mini terminal",
+      "description": "In --mini mode, the terminal now shows when a Bash command was rejected or failed, along with any reason the tool provided. These commands previously appeared as completed."
     }
   ]
 }
