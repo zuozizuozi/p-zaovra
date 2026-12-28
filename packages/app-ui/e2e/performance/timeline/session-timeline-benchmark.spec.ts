@@ -114,6 +114,8 @@ async function runTimelineStreamBenchmark(page: Page, options: TimelineStreamOpt
   expect(Number.isInteger(eventBatch) && eventBatch > 0).toBe(true)
   const transport = await installSseTransport<ReturnType<typeof buildInitialStreamEvent>>(page, {
     server: `http://${process.env.PLAYWRIGHT_SERVER_HOST ?? "127.0.0.1"}:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}`,
+    // /global/event continues to send comments during long paints and after the last delta.
+    heartbeatMs: 10_000,
   })
   const diffs = options.reviewDiffs || options.reviewPane ? createReviewDiffs() : undefined
   const fixture = await setupTimelineBenchmark(page, {
@@ -127,7 +129,8 @@ async function runTimelineStreamBenchmark(page: Page, options: TimelineStreamOpt
   })
 
   const connection = await transport.waitForConnection()
-  await transport.send(buildInitialStreamEvent(deltaCount))
+  const initial = buildInitialStreamEvent(deltaCount)
+  await transport.send(initial)
   const contentStart = performance.now()
   await expect(fixture.text).toBeVisible()
   await expect(fixture.text).toContainText("Implementation plan")
@@ -168,6 +171,10 @@ async function runTimelineStreamBenchmark(page: Page, options: TimelineStreamOpt
     deltaCount,
     { timeout: completionTimeoutMs },
   )
+  // The legacy session store can refresh a quiet view while geometry is
+  // being measured. Only publish the final snapshot AFTER the renderer has
+  // observed the last SSE delta, so a page fetch cannot satisfy that check.
+  fixture.persistText(initial.payload.properties.part.text + deltas.map((d) => d.payload.properties.delta).join(""))
   await expect(fixture.text).toContainText("benchmark-complete")
   await expect(fixture.text).toContainText("Streaming")
   await fixture.waitForStableGeometry()
@@ -201,6 +208,9 @@ async function runTimelineStreamBenchmark(page: Page, options: TimelineStreamOpt
   }
 
   await profile.reset()
+  const connections = await transport.connections()
+  expect(connections.map((entry) => entry.id)).toEqual([connection.id])
+  expect(connections[0]?.endedAt).toBeUndefined()
   return result
 }
 

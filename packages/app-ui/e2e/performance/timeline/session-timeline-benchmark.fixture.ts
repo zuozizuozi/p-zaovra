@@ -106,6 +106,7 @@ export async function setupTimelineBenchmark(
 ) {
   const events: EventPayload[] = []
   let eventBatch = options.eventBatch
+  let persisted: typeof streamedTextPart | undefined
   const currentUserMessage = options.turnDiffs
     ? { ...userMessage, info: { ...userMessage.info, summary: { diffs: options.turnDiffs } } }
     : userMessage
@@ -120,7 +121,9 @@ export async function setupTimelineBenchmark(
       items: [
         ...Array.from({ length: options.historyTurns }, (_, index) => performanceTurn(index)).flat(),
         currentUserMessage,
-        ...(options.awaitingProvider ? [] : [assistantMessage]),
+        ...(options.awaitingProvider
+          ? []
+          : [persisted ? { ...assistantMessage, parts: [editPart, persisted] } : assistantMessage]),
       ],
     }),
     events: () => events.splice(0, eventBatch),
@@ -151,6 +154,9 @@ export async function setupTimelineBenchmark(
   return {
     scroller,
     text,
+    persistText(value: string) {
+      persisted = { ...streamedTextPart, text: value }
+    },
     transport: {
       enqueue(payload: EventPayload | EventPayload[]) {
         events.push(...(Array.isArray(payload) ? payload : [payload]))
@@ -197,7 +203,7 @@ export async function setupTimelineBenchmark(
   }
 }
 
-export function buildInitialStreamEvent(deltaCount: number): EventPayload {
+export function buildInitialStreamEvent(deltaCount: number) {
   return {
     directory,
     payload: {
@@ -214,7 +220,7 @@ export function buildInitialStreamEvent(deltaCount: number): EventPayload {
   }
 }
 
-export function buildStreamDeltaEvents(deltaCount: number): EventPayload[] {
+export function buildStreamDeltaEvents(deltaCount: number) {
   return Array.from({ length: deltaCount }, (_, index) => ({
     directory,
     payload: {

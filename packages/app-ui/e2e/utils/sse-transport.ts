@@ -57,11 +57,11 @@ type BrowserTransport = Window & {
 
 export async function installSseTransport<T>(
   page: Page,
-  options: { server: string; retry?: number },
+  options: { server: string; retry?: number; heartbeatMs?: number },
 ): Promise<SseTransport<T>> {
   const server = new URL(options.server).origin
   await page.addInitScript(
-    ({ server, retry }) => {
+    ({ server, retry, heartbeatMs }) => {
       type Connection = SseConnectionRecord & { controller: ReadableStreamDefaultController<Uint8Array> }
       type ProbeWindow = Window & {
         __visualStabilityProbe?: { startedAt: number; markers: { at: number; label: string }[] }
@@ -74,6 +74,11 @@ export async function installSseTransport<T>(
       let nextDeliveryID = 0
 
       const current = () => connections.findLast((connection) => connection.endedAt === undefined)
+      // Optional comment frames mirror the server without generating any
+      // application event or changing the event delivery acknowledgements.
+      if (heartbeatMs && heartbeatMs > 0) {
+        window.setInterval(() => current()?.controller.enqueue(encoder.encode(": heartbeat\n\n")), heartbeatMs)
+      }
       const chunks = (bytes: Uint8Array, cuts?: readonly number[]) => {
         const boundaries = [...new Set(cuts ?? [])]
           .filter((cut) => Number.isInteger(cut) && cut > 0 && cut < bytes.byteLength)
@@ -206,7 +211,7 @@ export async function installSseTransport<T>(
       }
       Object.defineProperty(window, "fetch", { configurable: true, writable: true, value: fetch })
     },
-    { server, retry: options.retry },
+    { server, retry: options.retry, heartbeatMs: options.heartbeatMs },
   )
 
   const command = <Result>(input: BrowserCommand<T>) =>
