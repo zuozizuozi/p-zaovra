@@ -15,11 +15,14 @@ import {
   HttpResponseDetails,
   LLMError,
   type LLMEvent,
+  type ProtocolID,
   TransportReason,
   type LLMRequest,
   type Usage,
 } from "../schema"
 import { isQuotaExceeded, reasoningParameterConstraint, providerFailure } from "../provider-error"
+import { geminiQuota } from "../protocols/utils/gemini-quota"
+import { isRecord } from "../utils/record"
 
 export interface Interface {
   readonly execute: (
@@ -27,6 +30,7 @@ export interface Interface {
   ) => Effect.Effect<HttpClientResponse.HttpClientResponse, LLMError>
   readonly executeAttempt: (
     request: HttpClientRequest.HttpClientRequest,
+    protocol?: ProtocolID,
   ) => Effect.Effect<{ readonly id: string; readonly response: HttpClientResponse.HttpClientResponse }, LLMError>
 }
 
@@ -286,14 +290,22 @@ const responseBody = (body: string | void, request: HttpClientRequest.HttpClient
   return { body: redacted.slice(0, BODY_LIMIT), bodyTruncated: true }
 }
 
-const providerMessage = (status: number, body: string | void, request: HttpClientRequest.HttpClientRequest) => {
+const providerFields = (body: string | void, gemini: boolean) => {
   const parsed = body
     ? Option.getOrUndefined(Schema.decodeUnknownOption(Schema.UnknownFromJsonString)(body))
     : undefined
-  const record = (value: unknown): Record<string, unknown> =>
-    typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
-  const root = record(parsed)
-  const error = record(root.error)
+  const value = gemini && Array.isArray(parsed) && parsed.length === 1 ? parsed[0] : parsed
+  const root = isRecord(value) ? value : {}
+  return { root, error: isRecord(root.error) ? root.error : {} }
+}
+
+const providerMessage = (
+  status: number,
+  body: string | void,
+  request: HttpClientRequest.HttpClientRequest,
+  fields: ReturnType<typeof providerFields>,
+) => {
+  const { root, error } = fields
   // Extract before the diagnostic body is truncated, then redact decoded strings
   // before limiting them so an escaped/partially clipped credential cannot leak.
   const detail = [
@@ -354,13 +366,9 @@ const responseHttp = (input: {
     rateLimit: input.rateLimit,
   })
 
-const providerEvidence = (body: string | void) => {
+const providerEvidence = (body: string | void, fields: ReturnType<typeof providerFields>) => {
   // Diagnostics may be truncated JSON; classify the complete response instead.
-  const decoded = body
-    ? Option.getOrUndefined(Schema.decodeUnknownOption(Schema.UnknownFromJsonString)(body))
-    : undefined
-  const root = decoded !== null && typeof decoded === "object" ? (decoded as Record<string, unknown>) : {}
-  const error = root.error !== null && typeof root.error === "object" ? (root.error as Record<string, unknown>) : {}
+  const { root, error } = fields
   const metadata = [error.metadata, root.metadata].flatMap((value) =>
     value !== null && typeof value === "object" && "limit_source" in value ? [value.limit_source] : [],
   )
@@ -378,7 +386,11 @@ const providerEvidence = (body: string | void) => {
 }
 
 const statusError =
-  (request: HttpClientRequest.HttpClientRequest, redactedNames: ReadonlyArray<string | RegExp>) =>
+  (
+    request: HttpClientRequest.HttpClientRequest,
+    redactedNames: ReadonlyArray<string | RegExp>,
+    protocol?: ProtocolID,
+  ) =>
   (response: HttpClientResponse.HttpClientResponse) =>
     Effect.gen(function* () {
       if (response.status < 400) return response
@@ -387,9 +399,13 @@ const statusError =
         Effect.catch(() => Effect.void),
       )
       const headers = normalizedHeaders(response.headers)
-      const retryAfter = retryAfterMs(headers)
+      const gemini = response.status === 429 && protocol === "gemini"
+      const fields = providerFields(body, gemini)
+      const quota = gemini ? geminiQuota(fields.error) : undefined
+      const retryAfter = retryAfterMs(headers) ?? quota?.retryAfterMs
       const rateLimit = rateLimitDetails(headers, retryAfter)
-      const evidence = providerEvidence(body)
+      const evidence = providerEvidence(body, fields)
+      const diagnostic = providerMessage(response.status, body, request, fields)
       const details = responseBody(body, request)
       return yield* new LLMError({
         module: "RequestExecutor",
@@ -397,7 +413,11 @@ const statusError =
         reason: providerFailure({
           ...evidence,
           status: response.status,
-          ...providerMessage(response.status, body, request),
+          ...diagnostic,
+          quota: quota ? !quota.short : evidence.quota,
+          message: quota?.short
+            ? `Gemini 暂时限流（HTTP 429），请${retryAfter ? Math.ceil(retryAfter / 1000) + " 秒" : "稍"}后重试。`
+            : diagnostic.message,
           retryAfterMs: retryAfter,
           http: responseHttp({
             request,
@@ -535,7 +555,7 @@ export const layer: Layer.Layer<Service, never, HttpClient.HttpClient> = Layer.e
   Service,
   Effect.gen(function* () {
     const http = yield* HttpClient.HttpClient
-    const executeOnce = (request: HttpClientRequest.HttpClientRequest) =>
+    const executeOnce = (request: HttpClientRequest.HttpClientRequest, protocol?: ProtocolID) =>
       Effect.gen(function* () {
         const redactedNames = yield* Headers.CurrentRedactedNames
         const started = Date.now()
@@ -557,7 +577,7 @@ export const layer: Layer.Layer<Service, never, HttpClient.HttpClient> = Layer.e
             }),
           ),
           Effect.tap((response) => observe({ id, phase: "headers", status: response.status })),
-          Effect.flatMap(statusError(request, redactedNames)),
+          Effect.flatMap(statusError(request, redactedNames, protocol)),
           Effect.tapError(() => observe({ id, phase: "failed" })),
           Effect.tapError((error) =>
             Effect.logInfo("provider.request.failed", {
@@ -570,10 +590,10 @@ export const layer: Layer.Layer<Service, never, HttpClient.HttpClient> = Layer.e
           Effect.map((response) => ({ id, response })),
         )
       })
-    const executeAttempt = (request: HttpClientRequest.HttpClientRequest) =>
+    const executeAttempt: Interface["executeAttempt"] = (request, protocol) =>
       Effect.gen(function* () {
         const budget = (yield* RetryBudget) ?? { used: 0 }
-        return yield* retryStatusFailures(executeOnce(request), budget)
+        return yield* retryStatusFailures(executeOnce(request, protocol), budget)
       })
     return Service.of({
       execute: (request) => executeAttempt(request).pipe(Effect.map((attempt) => attempt.response)),

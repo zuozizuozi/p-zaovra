@@ -140,7 +140,10 @@ export const httpJson = <Body, Frame>(input: HttpJsonInput<Body, Frame>): HttpJs
 })
 
 function open<Frame>(prepared: HttpPrepared<Frame>, request: LLMRequest, runtime: TransportRuntime) {
-  return Effect.all([runtime.http.executeAttempt(prepared.request), RequestExecutor.LocalFirstEventTimeout]).pipe(
+  return Effect.all([
+    runtime.http.executeAttempt(prepared.request, request.model.route.protocol),
+    RequestExecutor.LocalFirstEventTimeout,
+  ]).pipe(
     Effect.map(([attempt, configured]) => {
       const first = RequestExecutor.localFirstEventTimeout(prepared.request.url, configured)
       const response = attempt.response
