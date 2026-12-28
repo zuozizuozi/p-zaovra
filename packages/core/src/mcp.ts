@@ -313,7 +313,7 @@ const layer = Layer.effect(
         }),
       )
 
-    const watch = (name: string, client: Client, server: Server) => {
+    const watch = (name: string, client: Client, server: Server, watchTools: (refresh: () => void) => void) => {
       client.onclose = () => {
         runFork(markClosed(name, client))
       }
@@ -322,11 +322,11 @@ const layer = Layer.effect(
           promptCache.delete(client)
         })
       if (!client.getServerCapabilities()?.tools) return
-      client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
+      watchTools(() => {
         runFork(
           locks.withLock(name)(
             Effect.gen(function* () {
-              if (active.get(name)?.client !== client) return
+              if (stopping || active.get(name)?.client !== client) return
               yield* refresh(name, client, server)
             }).pipe(
               Effect.catch((error) =>
@@ -405,7 +405,7 @@ const layer = Layer.effect(
       }
       const current = active.get(name)
       if (current) active.set(name, { ...current, transport })
-      watch(name, client, server)
+      watch(name, client, server, connected.value.watchTools)
     })
 
     const reconnect = Effect.fn("MCP.reconnect")(function* (name: string) {
@@ -591,11 +591,23 @@ function connectServer(
 
 function connectTransport(location: Location.Interface, transport: Transport, timeout: number) {
   const client = new Client({ name: "zaovra", version: "1.18.3" }, CLIENT_OPTIONS)
+  // A change can precede the response to the first tools/list, even on the same SSE stream.
+  // Keep the invalidation with this client until its initial registration succeeds.
+  let pending = false
+  let notify: (() => void) | undefined
+  client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
+    if (notify) return notify()
+    pending = true
+  })
+  const watchTools = (refresh: () => void) => {
+    notify = refresh
+    if (pending) refresh()
+  }
   client.setRequestHandler(ListRootsRequestSchema, () =>
     Promise.resolve({ roots: [{ uri: pathToFileURL(location.directory).href }] }),
   )
   return Effect.tryPromise({
-    try: () => client.connect(transport, { timeout }).then(() => ({ client, transport })),
+    try: () => client.connect(transport, { timeout }).then(() => ({ client, transport, watchTools })),
     catch: normalizeError,
   }).pipe(Effect.onError(() => Effect.tryPromise(() => client.close()).pipe(Effect.ignore)))
 }

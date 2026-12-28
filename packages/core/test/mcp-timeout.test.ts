@@ -21,6 +21,7 @@ const directory = AbsolutePath.make(path.resolve(import.meta.dirname, "fixture")
 
 function remoteFixture() {
   const attempts = new Map<string, number>()
+  const lists = new Map<string, number>()
   const calls: string[] = []
   const clients: Client[] = []
   const version = { value: "original" }
@@ -59,6 +60,21 @@ function remoteFixture() {
         })
       }
       if (input.method === "tools/list") {
+        const count = (lists.get(name) ?? 0) + 1
+        lists.set(name, count)
+        if ((name === "early" || name === "broken") && count === 1) {
+          const event = (payload: object) =>
+            "event: message\ndata: " + JSON.stringify({ jsonrpc: "2.0", ...payload }) + "\n\n"
+          const change = event({ method: "notifications/tools/list_changed" })
+          const result = { tools: [{ name: "obsolete", inputSchema: { type: "object" } }] }
+          const error = { code: -32603, message: "discovery failed" }
+          return new Response(
+            change.repeat(3) + event({ id: input.id, ...(name === "early" ? { result } : { error }) }),
+            {
+              headers: { "Content-Type": "text/event-stream" },
+            },
+          )
+        }
         if (name === "discovery" && attempts.get(name) === 1)
           return new Response("discovery unavailable", { status: 503 })
         return respond({ tools: [{ name: version.value, description: name, inputSchema: { type: "object" } }] })
@@ -73,6 +89,7 @@ function remoteFixture() {
   })
   return {
     attempts,
+    lists,
     calls,
     clients,
     version,
@@ -96,6 +113,34 @@ function remoteFixture() {
     },
   }
 }
+
+test("initial tools/list coalesces early changes for its own successful connection only", async () => {
+  const fixture = remoteFixture()
+  try {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const mcp = yield* MCP.Service
+        const registry = yield* ToolRegistry.Service
+        const names = () => toolDefinitions(registry).pipe(Effect.map((tools) => tools.map((tool) => tool.name)))
+        for (let i = 0; i < 60 && !(yield* names()).includes("mcp_early_original"); i++) yield* Effect.sleep(25)
+        expect(yield* names()).toContain("mcp_early_original")
+        expect(yield* names()).not.toContain("mcp_early_obsolete")
+        expect((yield* mcp.status()).broken.status).toBe("failed")
+        yield* mcp.disconnect("early")
+        expect(yield* names()).not.toContain("mcp_early_original")
+        expect(Object.fromEntries(fixture.lists)).toEqual({ early: 2, broken: 1, healthy: 1 })
+        fixture.version.value = "replacement"
+        yield* mcp.reconnect("early")
+        expect(yield* names()).toContain("mcp_early_replacement")
+        expect(yield* names()).not.toContain("mcp_early_original")
+        expect(fixture.lists.get("early")).toBe(3)
+        expect(fixture.calls).toEqual([])
+      }).pipe(Effect.provide(layer(fixture.config("early", "broken", "healthy"))), Effect.scoped),
+    )
+  } finally {
+    await fixture.close()
+  }
+})
 
 test("remote startup isolates a 503, recovers once, and never retries authorization failures", async () => {
   const fixture = remoteFixture()
