@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { afterEach, expect, spyOn, test } from "bun:test"
+import { afterEach, expect, mock, spyOn, test } from "bun:test"
 import { createRoot } from "solid-js"
 import { EditorContextProvider, useEditorContext, type EditorIntegration } from "@zaovra-ai/tui/context/editor"
 import { tmpdir } from "../../fixture/fixture"
@@ -13,8 +13,12 @@ const originalClaudePort = process.env.CLAUDE_CODE_SSE_PORT
 const originalZaovraPort = process.env.ZAOVRA_EDITOR_SSE_PORT
 
 afterEach(() => {
-  process.env.CLAUDE_CODE_SSE_PORT = originalClaudePort
-  process.env.ZAOVRA_EDITOR_SSE_PORT = originalZaovraPort
+  // Later CLI tests must not resolve executables relative to a disposed fixture.
+  mock.restore()
+  if (originalClaudePort === undefined) delete process.env.CLAUDE_CODE_SSE_PORT
+  else process.env.CLAUDE_CODE_SSE_PORT = originalClaudePort
+  if (originalZaovraPort === undefined) delete process.env.ZAOVRA_EDITOR_SSE_PORT
+  else process.env.ZAOVRA_EDITOR_SSE_PORT = originalZaovraPort
 })
 
 function nextTick() {
