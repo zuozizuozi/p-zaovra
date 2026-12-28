@@ -10463,8 +10463,10 @@ describe("SessionRunnerLLM", () => {
     }),
   )
 
-  for (const kind of ["reasoning", "whitespace", "empty"] as const) {
-    it.effect("surfaces a normal stop with no visible answer without replaying " + kind, () =>
+  for (const kind of ["reasoning", "whitespace", "empty", "empty-tool-calls"] as const) {
+    const reason = kind === "empty-tool-calls" ? "tool-calls" : "stop"
+    const label = reason === "stop" ? "a normal stop" : "an empty tool finish"
+    it.effect("surfaces " + label + " with no visible answer without replaying " + kind, () =>
       Effect.gen(function* () {
         yield* setup
         const session = yield* SessionV2.Service
@@ -10485,10 +10487,10 @@ describe("SessionRunnerLLM", () => {
           ...events,
           LLMEvent.stepFinish({
             index: 0,
-            reason: "stop",
+            reason,
             usage: { inputTokens: 21, nonCachedInputTokens: 21, outputTokens: 6 },
           }),
-          LLMEvent.finish({ reason: "stop" }),
+          LLMEvent.finish({ reason }),
         ]
         yield* session.resume(sessionID)
         expect(requests).toHaveLength(1)
@@ -10500,6 +10502,37 @@ describe("SessionRunnerLLM", () => {
       }),
     )
   }
+
+  it.effect("an empty tool finish preserves queued work without replaying the empty turn", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "First" }), resume: false })
+      requests.length = 0
+      executions.length = 0
+      responses = [
+        [
+          LLMEvent.stepStart({ index: 0 }),
+          LLMEvent.stepFinish({ index: 0, reason: "tool-calls" }),
+          LLMEvent.finish({ reason: "tool-calls" }),
+        ],
+        fragmentFixture("text", "queued", ["Next item done."]).completeEvents,
+      ]
+      streamGate = yield* Deferred.make<void>()
+      streamStarted = yield* Deferred.make<void>()
+      const first = yield* session.resume(sessionID).pipe(Effect.forkChild)
+      yield* Deferred.await(streamStarted)
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Second" }), delivery: "queue" })
+      yield* Deferred.succeed(streamGate, undefined)
+      yield* Fiber.join(first)
+      streamGate = undefined
+      streamStarted = undefined
+      expect(requests).toHaveLength(2)
+      expect(userTexts(requests[0]!)).toEqual(["First"])
+      expect(userTexts(requests[1]!)).toEqual(["First", "Second"])
+      expect(executions).toEqual([])
+    }),
+  )
 
   it.effect("keeps a real tool result after blank text and a normal stop", () =>
     Effect.gen(function* () {

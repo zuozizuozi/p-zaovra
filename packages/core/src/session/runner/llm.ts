@@ -2072,7 +2072,11 @@ const layer = Layer.effect(
           }
           const stepSettlement = publisher.stepSettlement()
           if (stepSettlement && !publisher.hasProviderError() && !publisher.failureMessage()) {
-            const noAnswer = !isLastStep && stepSettlement.finish === "stop" && !receivedTool && !visibleText
+            const noAnswer =
+              !isLastStep &&
+              (stepSettlement.finish === "stop" || stepSettlement.finish === "tool-calls") &&
+              !receivedTool &&
+              !visibleText
             const termination = stopReason
               ? { category: "provider-turn-limit" as const, message: stopReason }
               : noAnswer
