@@ -5,6 +5,10 @@ import { readFile } from "node:fs/promises"
 import { PreviewProcess } from "../src/preview-process"
 import { tmpdir } from "./fixture/tmpdir"
 
+// Windows runs two different shells and cold-starts the helper for each
+// ownership check. The fixture enforces the individual service deadlines.
+const fixtureTimeout = process.platform === "win32" ? 120_000 : 60_000
+
 test("479 real Node preview launches, queries, refuses stale ownership and cancels", async () => {
   await using tmp = await tmpdir()
   const output = path.join(tmp.path, "preview-node.mjs")
@@ -64,4 +68,4 @@ test("479 real Node preview launches, queries, refuses stale ownership and cance
       jobID: "node-preview",
     })
   }
-}, 60000)
+}, fixtureTimeout)

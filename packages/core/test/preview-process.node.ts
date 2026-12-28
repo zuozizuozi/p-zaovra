@@ -10,6 +10,9 @@ import { ShellIdentity } from "../src/shell-identity"
 
 const root = process.argv[2]
 assert.ok(root, "A parent-owned temporary root is required")
+// On Windows the Node launcher needs two separate Windows PowerShell hosts
+// before admission. Keep the post-admission HTTP and drain deadlines separate.
+const hostDeadline = process.platform === "win32" ? "15 seconds" : "5 seconds"
 // A backend normally keeps the event loop alive; this standalone fixture owns that lifetime.
 const lifetime = setInterval(() => {}, 1000)
 const owner = { root, directory: root, sessionID: "node-session", jobID: "node-preview" }
@@ -101,7 +104,7 @@ try {
             },
           )
           .pipe(Effect.forkChild)
-        yield* Deferred.await(started).pipe(Effect.timeout("5 seconds"))
+        yield* Deferred.await(started).pipe(Effect.timeout(hostDeadline))
         yield* Effect.promise(() => PreviewProcess.cancel(cancelledOwner))
         const exit = yield* Fiber.await(run).pipe(Effect.timeout("1 second"))
         assert.equal(Exit.isFailure(exit), true)
@@ -150,7 +153,7 @@ try {
     ).pipe(
       Effect.provideService(AppProcess.PreviewPlatform, "darwin"),
       Effect.provide(LayerNode.compile(AppProcess.node)),
-      Effect.timeout("5 seconds"),
+      Effect.timeout(hostDeadline),
     ),
   )
   const shells =

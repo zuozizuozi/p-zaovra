@@ -27,6 +27,15 @@ function powershell(script: string, directory?: string, env?: NodeJS.ProcessEnv)
 }
 
 export async function windowsProcess(pid: number, stop?: string, cancelled?: string) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return
+  // The cancellation poll often sees an already exited supervisor. Signal zero
+  // only checks for existence. A live or inaccessible PID still needs the
+  // original creation-time check on the same handle used for termination.
+  try {
+    process.kill(pid, 0)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return
+  }
   const identity = await powershell(
     `$ErrorActionPreference='Stop'; ${PreviewWindows.script}
 $handle=[PreviewNative]::OpenProcess(${0x101000} -bor ${stop ? 1 : 0},$false,${pid})
