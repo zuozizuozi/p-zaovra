@@ -54,6 +54,7 @@ import { cleanupStoreFiles } from "./store-cleanup"
 import { getStore } from "./store"
 import { DISPLAY_BACKEND_KEY } from "./store-keys"
 import { legacyBackend, prepareBackendUpgrade } from "./backend-upgrade"
+import { assertBetaClosed, BetaStillOpen, importBetaHistory } from "./beta-history"
 import { registerSystemProtocol } from "./system-protocol"
 
 const APP_NAMES: Record<string, string> = {
@@ -449,9 +450,23 @@ Effect.runFork(main)
 async function prepareBackendProfile(importLegacy: boolean, explicitProfile: boolean) {
   for (;;) {
     try {
-      return await prepareBackendUpgrade({
+      let projects: string | undefined
+      const result = await prepareBackendUpgrade({
         channel: CHANNEL,
         userDataPath: app.getPath("userData"),
+        importHistory:
+          importLegacy && !explicitProfile && process.platform === "win32" && app.isPackaged && CHANNEL === "prod"
+            ? async (stage) => {
+                const imported = await importBetaHistory({
+                  profile: join(app.getPath("appData"), APP_IDS.beta),
+                  template: join(process.resourcesPath, "history.db"),
+                  stage,
+                  assertClosed: assertBetaClosed,
+                })
+                projects = imported?.projects
+                return !!imported
+              }
+            : undefined,
         legacy: importLegacy
           ? legacyBackend({
               env: process.env,
@@ -476,13 +491,25 @@ async function prepareBackendProfile(importLegacy: boolean, explicitProfile: boo
           return (["import", "empty", "cancel"] as const)[result.response] ?? "cancel"
         },
       })
+      if (projects) {
+        try {
+          const store = getStore("zaovra.global.dat")
+          if (!store.has("server")) store.set("server", projects)
+        } catch (error) {
+          logger.warn("could not restore local project list after history import", error)
+        }
+      }
+      return result
     } catch (error) {
       logger.error("backend upgrade failed before server startup", error)
       const result = await dialog.showMessageBox({
         type: "error",
         title: "数据导入未完成",
-        message: "原文件保持不变，尚未启用新数据目录。",
-        detail: "可以重试导入，或退出后再试。应用不会在导入失败后自动切换为空白数据。",
+        message: error instanceof BetaStillOpen ? "请先退出 Zaovra Beta" : "原文件保持不变，尚未启用新数据目录。",
+        detail:
+          error instanceof BetaStillOpen
+            ? "为保留最新会话，请等正在进行的任务结束，退出 Beta 后点“重试”。原有记录会保留在 Beta 中。"
+            : "可以重试导入，或退出后再试。应用不会在导入失败后自动切换为空白数据。",
         buttons: ["重试", "退出"],
         defaultId: 0,
         cancelId: 1,

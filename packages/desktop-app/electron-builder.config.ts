@@ -80,7 +80,13 @@ const getBase = (appId: string): Configuration => ({
       : {}),
   },
   files: ["out/**/*", "!out/**/notices-inputs.json", "resources/**/*", "!resources/bin/**/*"],
-  extraResources: process.platform === "win32" ? [{ from: "resources/bin", to: "bin" }] : [],
+  extraResources:
+    process.platform === "win32"
+      ? [
+          { from: "resources/bin", to: "bin" },
+          ...(channel === "prod" ? [{ from: "node_modules/.zaovra/history.db", to: "history.db" }] : []),
+        ]
+      : [],
   mac: {
     category: "public.app-category.developer-tools",
     icon: `resources/icons/icon.icns`,

@@ -34,6 +34,7 @@ export async function prepareBackendUpgrade(input: {
   channel: string
   userDataPath: string
   legacy?: ReturnType<typeof legacyBackend>
+  importHistory?: (stage: string) => Promise<boolean>
   choose: () => Promise<"import" | "empty" | "cancel">
 }) {
   const target = join(input.userDataPath, "backend")
@@ -52,8 +53,9 @@ export async function prepareBackendUpgrade(input: {
   // Never merge a partial or unrecognized destination with imported credentials.
   if (await exists(target)) throw new Error("Backend directory exists without a completed upgrade")
   const legacy = input.channel === "beta" ? undefined : input.legacy
-  const available = legacy && ((await exists(legacy.database)) || (await exists(legacy.config)))
-  const action = available ? (input.channel === "prod" ? "import" : await input.choose()) : "empty"
+  const localDatabase = await exists(legacy?.database)
+  const available = localDatabase || (legacy && (await exists(legacy.config)))
+  let action = available ? (input.channel === "prod" ? "import" : await input.choose()) : "empty"
   if (action === "cancel") return action
   await mkdir(input.userDataPath, { recursive: true })
   const stage = await mkdtemp(join(input.userDataPath, ".backend-upgrade-"))
@@ -61,7 +63,11 @@ export async function prepareBackendUpgrade(input: {
   // Leave each leaf to cp; missing sources get an empty leaf instead.
   await mkdir(join(stage, "data"), { recursive: true, mode: 0o700 })
   await mkdir(join(stage, "config"), { recursive: true, mode: 0o700 })
-  const importing = action === "import" ? legacy : undefined
+  // A pre-isolation production database always takes priority. A config file by
+  // itself is not history and must not hide an existing Beta user's conversations.
+  const history = input.channel === "prod" && !localDatabase && (await input.importHistory?.(stage))
+  if (history) action = "import"
+  const importing = action === "import" && !history ? legacy : undefined
   const skipped = await copyTree(importing?.data, join(stage, "data", "zaovra"), true, importing?.database)
   await copyTree(importing?.config, join(stage, "config", "zaovra"), false)
   if (importing?.database && (await exists(importing.database))) {
@@ -90,7 +96,8 @@ export async function prepareBackendUpgrade(input: {
       }
     }
   }
-  await writeFile(join(stage, "upgrade.json"), JSON.stringify({ version: 1, channel: input.channel, action }), {
+  const identity = { version: 1, channel: input.channel, action, ...(history && { sourceChannel: "beta" }) }
+  await writeFile(join(stage, "upgrade.json"), JSON.stringify(identity), {
     flag: "wx",
     mode: 0o600,
   })

@@ -5,9 +5,11 @@ import { mkdtempSync, rmSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
+import { resolveChannel } from "./utils"
 
 const root = path.resolve(import.meta.dir, "..")
 const required = [
+  ...(process.platform === "win32" && resolveChannel() === "prod" ? ["node_modules/.zaovra/history.db"] : []),
   ...(process.platform === "win32"
     ? ["resources/bin/rg.exe", "resources/licenses/ripgrep-LICENSE-MIT.txt", "resources/licenses/ripgrep-UNLICENSE.txt"]
     : []),
