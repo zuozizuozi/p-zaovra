@@ -38,6 +38,8 @@ const history = [
   "todo",
   "session_message",
   "session_input",
+  "event_sequence",
+  "event",
   "memory_note",
   "memory_page",
   "memory_page_tombstone",
@@ -71,7 +73,7 @@ function copyRows(db: DatabaseSync, source: string) {
   )
   for (const table of history) {
     if (!available.has(table)) {
-      if (["project", "session", "message", "part", "session_message"].includes(table))
+      if (["project", "session", "message", "part", "session_message", "event_sequence", "event"].includes(table))
         throw new Error("Incomplete Beta database")
       continue
     }
@@ -88,7 +90,14 @@ function copyRows(db: DatabaseSync, source: string) {
     const names = fields.filter((name) => sourceFields.has(name))
     const columns = names.map((key) => `"${key}"`).join(",")
     const values = names.map((key) => column(table, key)).join(",")
-    const filter = table === "session_input" ? "WHERE s.promoted_seq IS NOT NULL OR s.cancelled_seq IS NOT NULL" : ""
+    // /history reads the durable event stream, and appending uses its last
+    // sequence number. A message projection alone cannot resume a conversation.
+    const filter =
+      table === "event" || table === "event_sequence"
+        ? "WHERE s.aggregate_id IN (SELECT id FROM main.session)"
+        : table === "session_input"
+          ? "WHERE s.promoted_seq IS NOT NULL OR s.cancelled_seq IS NOT NULL"
+          : ""
     db.exec(`INSERT INTO main."${table}" (${columns}) SELECT ${values} FROM beta."${table}" s ${filter}`)
     const counts = db
       .prepare(

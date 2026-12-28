@@ -46,6 +46,11 @@ async function fixture(name: string) {
         VALUES ('v2','s','user',1,1,2,'{"text":"继续之前的工作"}');
       INSERT INTO session_input(id,session_id,prompt,delivery,admitted_seq,time_created)
         VALUES ('pending','s','{}','queue',1,1);
+      INSERT INTO event_sequence(aggregate_id,seq) VALUES ('s',2),('unrelated',1);
+      INSERT INTO event(id,aggregate_id,seq,type,data)
+        VALUES ('e1','s',1,'session.next.created.1','{}'),
+               ('e2','s',2,'session.next.shell.ended.1','{"output":"历史输出"}'),
+               ('e3','unrelated',1,'unrelated.1','{}');
       INSERT INTO memory_note(id,scope,key,kind,text,origin,status,time_observed,time_created,time_updated)
         VALUES ('note','project','p','fact','工作笔记','manual','confirmed',1,1,2);
       INSERT INTO memory_page(id,scope,key,title,summary,body,sources,revision,aliases,time_created,time_updated)
@@ -106,6 +111,10 @@ test("new production profile imports both message formats, notes and only matchi
       assert.equal(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n, 1)
     for (const table of ["credential", "permission", "session_input"])
       assert.equal(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n, 0)
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM event_sequence").get()?.n, 1)
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM event").get()?.n, 2)
+    assert.equal(db.prepare("SELECT data FROM event WHERE aggregate_id='s' AND seq=2").get()?.data, '{"output":"历史输出"}')
+    assert.equal(db.prepare("SELECT seq FROM event_sequence WHERE aggregate_id='s'").get()?.seq, 2)
     assert.equal(db.prepare("SELECT commands FROM project").get()?.commands, null)
     assert.equal(db.prepare("SELECT body FROM memory_page").get()?.body, "内容")
     assert.equal(db.prepare("SELECT text FROM memory_note").get()?.text, "工作笔记")
