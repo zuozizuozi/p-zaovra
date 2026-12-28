@@ -129,7 +129,8 @@ function isPathAction(action: string): action is PathAction {
 }
 
 function expandHome(resource: string, home: string) {
-  if (resource.startsWith("~/")) return home + resource.slice(1)
+  if (resource.startsWith("~/") || (process.platform === "win32" && resource.startsWith("~\\")))
+    return home + resource.slice(1)
   if (resource === "~") return home
   if (resource === "$HOME") return home
   if (resource.startsWith("$HOME/")) return home + resource.slice(5)

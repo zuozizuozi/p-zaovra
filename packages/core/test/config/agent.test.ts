@@ -23,9 +23,7 @@ describe("ConfigAgentPlugin.Plugin", () => {
   it.effect("matches POSIX paths against home-relative permissions", () =>
     Effect.gen(function* () {
       const permissions = yield* loadHomePermissions("/home/test")
-      expect(PermissionV2.evaluate("external_directory", "/home/test/p/zaovra/src/*", permissions).effect).toBe(
-        "allow",
-      )
+      expect(PermissionV2.evaluate("external_directory", "/home/test/p/zaovra/src/*", permissions).effect).toBe("allow")
       expect(PermissionV2.evaluate("external_directory", "/home/test/cache/files/*", permissions).effect).toBe("deny")
       expect(PermissionV2.evaluate("external_directory", "/some/~/path", permissions).effect).toBe("deny")
       expect(PermissionV2.evaluate("external_directory", "$HOMELESS/private/*", permissions).effect).toBe("deny")
@@ -44,6 +42,29 @@ describe("ConfigAgentPlugin.Plugin", () => {
       )
     }),
   )
+
+  for (const action of ["read", "edit", "external_directory"] as const) {
+    it.effect("keeps home-relative " + action + " restrictions after a broad allow", () =>
+      Effect.gen(function* () {
+        const home = process.platform === "win32" ? "C:\\Users\\test" : "/home/test"
+        const rules = yield* loadHomePermissions(home, [
+          { action, resource: "*", effect: "allow" },
+          { action, resource: "~\\private\\**", effect: "deny" },
+          { action, resource: "~/other/**", effect: "deny" },
+          { action, resource: "$HOME\\cache\\**", effect: "deny" },
+          { action, resource: path.join(home, "absolute", "**"), effect: "deny" },
+          { action: "bash", resource: "~\\private\\**", effect: "deny" },
+        ])
+        const decision = (dir: string) => PermissionV2.evaluate(action, path.join(home, dir, "file"), rules).effect
+        expect(decision("private")).toBe(process.platform === "win32" ? "deny" : "allow")
+        for (const dir of ["other", "cache", "absolute"]) expect(decision(dir)).toBe("deny")
+        expect(decision("public")).toBe("allow")
+        expect(rules).toContainEqual({ action: "bash", resource: "~\\private\\**", effect: "deny" })
+        if (process.platform !== "win32")
+          expect(rules).toContainEqual({ action, resource: "~\\private\\**", effect: "deny" })
+      }),
+    )
+  }
 
   it.effect("applies all global permissions before agent-specific permissions", () =>
     Effect.gen(function* () {
@@ -300,7 +321,7 @@ Use native v2 fields.`,
   )
 })
 
-function loadHomePermissions(home: string) {
+function loadHomePermissions(home: string, rules?: PermissionV2.Ruleset) {
   return Effect.gen(function* () {
     const agents = yield* AgentV2.Service
     const build = AgentV2.ID.make("build")
@@ -311,27 +332,29 @@ function loadHomePermissions(home: string) {
           new Config.Document({
             type: "document",
             info: decode(
-              ConfigMigrateV1.migrate({
-                permission: {
-                  external_directory: {
-                    "~/p/**": "allow",
-                    "/some/~/path": "deny",
-                    "$HOMELESS/**": "deny",
-                  },
-                  bash: {
-                    "$HOME/private/**": "deny",
-                  },
-                },
-                agent: {
-                  build: {
+              rules
+                ? { permissions: rules }
+                : ConfigMigrateV1.migrate({
                     permission: {
                       external_directory: {
-                        "$HOME/cache/**": "deny",
+                        "~/p/**": "allow",
+                        "/some/~/path": "deny",
+                        "$HOMELESS/**": "deny",
+                      },
+                      bash: {
+                        "$HOME/private/**": "deny",
                       },
                     },
-                  },
-                },
-              }),
+                    agent: {
+                      build: {
+                        permission: {
+                          external_directory: {
+                            "$HOME/cache/**": "deny",
+                          },
+                        },
+                      },
+                    },
+                  }),
             ),
           }),
         ]),
