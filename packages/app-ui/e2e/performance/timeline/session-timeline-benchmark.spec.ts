@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test"
+import { installSseTransport } from "../../utils/sse-transport"
 import { benchmark, benchmarkDiagnostics, expect } from "../benchmark"
 import {
   buildInitialStreamEvent,
@@ -108,6 +109,12 @@ async function runTimelineStreamBenchmark(page: Page, options: TimelineStreamOpt
   const minimal = process.env.TIMELINE_MINIMAL === "1"
   const profileCPU = process.env.TIMELINE_CPU_PROFILE === "1"
   const profileVisual = !minimal && profileCPU && process.env.TIMELINE_VISUAL_PROFILE !== "0"
+  // Keep one stream open. A finite mock response per delta times reconnection
+  // and history refreshes instead of the actual rendering workload.
+  expect(Number.isInteger(eventBatch) && eventBatch > 0).toBe(true)
+  const transport = await installSseTransport<ReturnType<typeof buildInitialStreamEvent>>(page, {
+    server: `http://${process.env.PLAYWRIGHT_SERVER_HOST ?? "127.0.0.1"}:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}`,
+  })
   const diffs = options.reviewDiffs || options.reviewPane ? createReviewDiffs() : undefined
   const fixture = await setupTimelineBenchmark(page, {
     historyTurns,
@@ -119,7 +126,8 @@ async function runTimelineStreamBenchmark(page: Page, options: TimelineStreamOpt
     vcsDiff: options.reviewPane ? diffs : undefined,
   })
 
-  fixture.transport.enqueue(buildInitialStreamEvent(deltaCount))
+  const connection = await transport.waitForConnection()
+  await transport.send(buildInitialStreamEvent(deltaCount))
   const contentStart = performance.now()
   await expect(fixture.text).toBeVisible()
   await expect(fixture.text).toContainText("Implementation plan")
@@ -134,7 +142,21 @@ async function runTimelineStreamBenchmark(page: Page, options: TimelineStreamOpt
   await installTimelineStreamProbe(page, { textPartID, finalIndex: deltaCount, profileVisual, minimal })
   const deltas = buildStreamDeltaEvents(deltaCount)
   await startTimelineStreamProbe(page)
-  fixture.transport.enqueue(deltas)
+  // Queue the full input without waiting for a browser round trip per event.
+  // Preserve packet boundaries, including when a delta contains non-ASCII text.
+  const cuts: number[] = []
+  let bytes = 0
+  const frames = deltas.map((payload, index) => {
+    if (index && index % eventBatch === 0) cuts.push(bytes)
+    const frame = `data: ${JSON.stringify(payload)}\n\n`
+    bytes += Buffer.byteLength(frame)
+    return frame
+  })
+  const receipt = await transport.writeRaw(frames.join(""), cuts)
+  expect(receipt.connectionID).toBe(connection.id)
+  expect(receipt.bytes).toBe(bytes)
+  expect(receipt.chunkCount).toBe(Math.ceil(deltas.length / eventBatch))
+  const delivered = Math.min(receipt.chunkCount * eventBatch, deltas.length)
 
   await page.waitForFunction(
     (finalIndex) =>
@@ -154,7 +176,6 @@ async function runTimelineStreamBenchmark(page: Page, options: TimelineStreamOpt
     finalIndex: deltaCount,
     navigations: benchmarkDiagnostics(page).navigations,
   })
-  const delivered = deltas.length - fixture.transport.pendingCount()
   await profile.stop()
 
   const result = {
@@ -162,7 +183,7 @@ async function runTimelineStreamBenchmark(page: Page, options: TimelineStreamOpt
       endToEndInitialContentObservedMs: initialContentObservedMs,
       ...metrics,
       deliveredDeltas: delivered,
-      pendingDeltas: fixture.transport.pendingCount(),
+      pendingDeltas: deltas.length - delivered,
       reviewPane: reviewPane ?? null,
     },
     context: {

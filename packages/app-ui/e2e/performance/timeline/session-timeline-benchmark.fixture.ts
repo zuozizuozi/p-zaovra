@@ -2,7 +2,6 @@ import { base64Encode } from "@zaovra-ai/core/util/encode"
 import type { Page } from "@playwright/test"
 import { mockZaovraServer } from "../../utils/mock-server"
 import { expectAppVisible, expectSessionTitle } from "../../utils/waits"
-import { expect } from "../benchmark"
 
 const directory = "C:/Zaovra/TimelineStateRegression"
 const projectID = "proj_timeline_state_regression"
@@ -169,9 +168,17 @@ export async function setupTimelineBenchmark(
       })
     },
     async waitForStableGeometry() {
-      await expect
-        .poll(() => scroller.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop))
-        .toBeLessThanOrEqual(1)
+      // Measure in the renderer. Under CPU throttling a round trip to resolve
+      // the locator can consume the entire assertion budget before any sample.
+      await page.waitForFunction(
+        (partID) => {
+          const part = document.querySelector(`[data-timeline-part-id="${partID}"]`)
+          const root = part?.closest(".scroll-view__viewport")
+          return !!root && root.scrollHeight - root.clientHeight - root.scrollTop <= 1
+        },
+        textPartID,
+        { timeout: 10_000 },
+      )
       await page.waitForFunction((partID) => {
         const root = [...document.querySelectorAll<HTMLElement>(".scroll-view__viewport")].find((element) =>
           element.querySelector(`[data-timeline-part-id="${partID}"]`),
@@ -196,6 +203,8 @@ export function buildInitialStreamEvent(deltaCount: number): EventPayload {
     payload: {
       type: "message.part.updated",
       properties: {
+        sessionID,
+        time: 1700000002000,
         part: {
           ...streamedTextPart,
           text: `Streaming${streamChunk(0, deltaCount + 1)}\n\n\`\`\`ts\nconst initial = true\n\`\`\``,
@@ -211,6 +220,7 @@ export function buildStreamDeltaEvents(deltaCount: number): EventPayload[] {
     payload: {
       type: "message.part.delta",
       properties: {
+        sessionID,
         messageID: assistantMessageID,
         partID: textPartID,
         field: "text",
