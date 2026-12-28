@@ -5,6 +5,7 @@ import {
   observeSseActivity,
   resumeStreamAfterPageShow,
   SSE_HEARTBEAT_TIMEOUT_MS,
+  textBurst,
 } from "./server-sdk"
 import type { Event } from "@zaovra-ai/sdk/v2/client"
 
@@ -39,6 +40,33 @@ describe("coalesceServerEvents", () => {
       type: "message.part.delta",
       properties: { messageID: "msg", partID, field, delta: value },
     } as Event,
+  })
+
+  test("a slow text render allows a bounded burst without extending the deadline", () => {
+    const first = delta("a")
+    expect(textBurst([first], 16)).toBeUndefined()
+    expect(textBurst([first, delta("b", "text", "other")], 500)).toBeUndefined()
+    expect(textBurst([delta("a", "input")], 500)).toBeUndefined()
+    const read = textBurst([first], 1000)
+    expect(read?.(delta("b"), 1, 1000)).toBe(true)
+    expect(read?.(delta("c"), 2, 1127)).toBe(true)
+    expect(read?.(delta("d"), 3, 1128)).toBe(false)
+    expect(textBurst([first], 1000)?.(delta("e"), 32, 1000)).toBe(false)
+  })
+
+  test("a control event, a different part or a change of session ends a burst", () => {
+    const first = delta("a")
+    const read = textBurst([first], 1000)
+    expect(read?.(delta("b", "input"), 1, 0)).toBe(false)
+    expect(read?.(delta("b", "text", "other"), 1, 0)).toBe(false)
+    expect(read?.({ ...delta("b"), directory: "/elsewhere" }, 1, 0)).toBe(false)
+    const status = { directory: "/repo", payload: { type: "session.status" } as Event }
+    expect(read?.(status, 2, 1)).toBe(false)
+    const other = delta("b")
+    if (other.payload.type !== "message.part.delta") throw new Error("expected delta")
+    other.payload.properties.sessionID = "other"
+    expect(read?.(other, 2, 1)).toBe(false)
+    expect(coalesceServerEvents([first, other])).toEqual([first, other])
   })
 
   test("merges adjacent deltas for the same field", () => {

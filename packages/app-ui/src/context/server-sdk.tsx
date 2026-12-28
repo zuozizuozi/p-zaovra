@@ -57,6 +57,7 @@ export function coalesceServerEvents(events: QueuedServerEvent[]) {
       !previous ||
       previous.payload.type !== "message.part.delta" ||
       previous.directory !== event.directory ||
+      previous.payload.properties.sessionID !== props.sessionID ||
       previous.payload.properties.messageID !== props.messageID ||
       previous.payload.properties.partID !== props.partID ||
       previous.payload.properties.field !== props.field
@@ -76,6 +77,27 @@ export function coalesceServerEvents(events: QueuedServerEvent[]) {
     }
   })
   return output
+}
+
+const FLUSH_FRAME_MS = 16
+
+// After an expensive text render, read a bounded burst of already buffered
+// fragments for this part before yielding. The frame timer is unchanged, so
+// sparse input is still painted immediately and never waits for more text.
+export function textBurst(output: QueuedServerEvent[], duration: number) {
+  if (duration < 4 * FLUSH_FRAME_MS || output.length !== 1) return
+  const { directory, payload } = output[0]
+  if (payload.type !== "message.part.delta" || payload.properties.field !== "text") return
+  const { sessionID, messageID, partID } = payload.properties
+  const budget = Math.min(duration / 4, 128)
+  let until: number | undefined
+  return (event: QueuedServerEvent, count: number, now: number) => {
+    if (count >= 32 || event.directory !== directory || event.payload.type !== "message.part.delta") return false
+    const next = event.payload.properties
+    if (next.sessionID !== sessionID || next.messageID !== messageID || next.partID !== partID) return false
+    until ??= now + budget
+    return next.field === "text" && now < until
+  }
 }
 
 export function resumeStreamAfterPageShow(event: PageTransitionEvent, start: () => unknown) {
@@ -109,7 +131,6 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
   }>()
 
   type Queued = QueuedServerEvent
-  const FLUSH_FRAME_MS = 16
   const STREAM_YIELD_MS = 8
   const RECONNECT_DELAY_MS = 250
 
@@ -117,6 +138,7 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
   let buffer: Queued[] = []
   const ordered = new Set<(payload: Event) => void>()
   let timer: ReturnType<typeof setTimeout> | undefined
+  let burst: ReturnType<typeof textBurst>
   let last = 0
 
   const flush = () => {
@@ -139,6 +161,7 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
       })
     })
 
+    burst = textBurst(output, Date.now() - last)
     buffer.length = 0
   }
 
@@ -203,7 +226,7 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
               })
             },
           })
-          let yielded = Date.now()
+          let yielded = performance.now()
           resetHeartbeat()
           for await (const event of events.stream) {
             resetHeartbeat()
@@ -227,8 +250,13 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
               }
             }
 
-            if (Date.now() - yielded < STREAM_YIELD_MS) continue
-            yielded = Date.now()
+            const now = performance.now()
+            if (burst && queue.length) {
+              if (burst(queue[queue.length - 1], queue.length, now)) continue
+              burst = undefined
+            }
+            if (now - yielded < STREAM_YIELD_MS) continue
+            yielded = now
             await wait(0)
           }
         } catch (error) {
