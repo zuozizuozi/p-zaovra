@@ -248,6 +248,11 @@ const AnthropicEvent = Schema.Struct({
 type AnthropicEvent = Schema.Schema.Type<typeof AnthropicEvent>
 
 interface ParserState {
+  readonly open?: ReadonlyArray<number>
+  readonly hosted?: ReadonlyArray<string>
+  readonly toolCall?: boolean
+  readonly ready?: boolean
+  readonly stopped?: boolean
   readonly model?: string
   readonly tools: ToolStream.State<number>
   readonly usage?: Usage
@@ -779,6 +784,7 @@ const onContentBlockStart = (state: ParserState, event: AnthropicEvent): StepRes
       {
         ...state,
         lifecycle,
+        hosted: block.type === "server_tool_use" ? [...(state.hosted ?? []), block.id ?? ""] : state.hosted,
         tools: ToolStream.start(state.tools, event.index, {
           id: block.id ?? String(event.index),
           name: block.name ?? "",
@@ -836,7 +842,8 @@ const onContentBlockStart = (state: ParserState, event: AnthropicEvent): StepRes
   const result = serverToolResultEvent(block)
   if (!result) return [state, NO_EVENTS]
   const events: LLMEvent[] = []
-  return [{ ...state, lifecycle: Lifecycle.stepStart(state.lifecycle, events) }, [...events, result]]
+  const hosted = state.hosted?.filter((id) => !id || id !== block.tool_use_id)
+  return [{ ...state, hosted, lifecycle: Lifecycle.stepStart(state.lifecycle, events) }, [...events, result]]
 }
 
 const onContentBlockDelta = Effect.fn("AnthropicMessages.onContentBlockDelta")(function* (
@@ -913,21 +920,35 @@ const onContentBlockStop = Effect.fn("AnthropicMessages.onContentBlockStop")(fun
         state.signatures?.[event.index] ? anthropicMetadata({ signature: state.signatures[event.index] }) : undefined,
       )
   events.push(...resultEvents)
-  return [{ ...state, lifecycle, tools: result.tools }, events] satisfies StepResult
+  const open = state.open?.filter((index) => index !== event.index)
+  const toolCall = state.toolCall || resultEvents.some((item) => item.type === "tool-call")
+  return [{ ...state, lifecycle, tools: result.tools, open, toolCall }, events] satisfies StepResult
 })
 
 const onMessageDelta = (state: ParserState, event: AnthropicEvent): StepResult => {
   const usage = mergeUsage(state.usage, mapUsage(event.usage))
   const events: LLMEvent[] = []
+  const reason = mapFinishReason(event.delta?.stop_reason)
+  // Lifecycle.finish closes implicit text blocks. Only trust an abnormal HTTP
+  // tail if the provider actually closed its blocks and supplied final counts.
+  const ready =
+    reason !== "unknown" &&
+    (reason !== "tool-calls" || !!state.toolCall) &&
+    !state.open?.length &&
+    !state.hosted?.length &&
+    !state.lifecycle.text.size &&
+    !state.lifecycle.reasoning.size &&
+    !Object.keys(state.tools).length &&
+    [usage?.inputTokens, event.usage?.output_tokens].every((n) => n !== undefined && Number.isSafeInteger(n) && n >= 0)
   const lifecycle = Lifecycle.finish(state.lifecycle, events, {
-    reason: mapFinishReason(event.delta?.stop_reason),
+    reason,
     usage,
     providerMetadata:
       event.delta?.stop_sequence || state.model
         ? anthropicMetadata({ stopSequence: event.delta?.stop_sequence, model: state.model })
         : undefined,
   })
-  return [{ ...state, lifecycle, usage }, events]
+  return [{ ...state, lifecycle, usage, ready }, events]
 }
 
 // Prefix `error.type` so overloads, rate limits, and quota errors are visible
@@ -952,12 +973,20 @@ const onError = (state: ParserState, event: AnthropicEvent): StepResult => [
 ]
 
 const step = (state: ParserState, event: AnthropicEvent) => {
+  if (event.type === "error") return Effect.succeed(onError(state, event))
+  if (event.type === "message_stop" && state.ready)
+    return Effect.succeed<StepResult>([{ ...state, stopped: true }, NO_EVENTS])
+  if (
+    state.stopped &&
+    (event.type.startsWith("content_block_") || event.type === "message_start" || event.type === "message_delta")
+  )
+    return Effect.fail(ProviderShared.eventError(ADAPTER, "Unexpected Anthropic content after message_stop"))
   if (event.type === "message_start") return Effect.succeed(onMessageStart(state, event))
-  if (event.type === "content_block_start") return Effect.succeed(onContentBlockStart(state, event))
+  if (event.type === "content_block_start")
+    return Effect.succeed(onContentBlockStart({ ...state, open: [...(state.open ?? []), event.index ?? 0] }, event))
   if (event.type === "content_block_delta") return onContentBlockDelta(state, event)
   if (event.type === "content_block_stop") return onContentBlockStop(state, event)
   if (event.type === "message_delta") return Effect.succeed(onMessageDelta(state, event))
-  if (event.type === "error") return Effect.succeed(onError(state, event))
   return Effect.succeed<StepResult>([state, NO_EVENTS])
 }
 
@@ -977,7 +1006,8 @@ export const protocol = Protocol.make({
   },
   stream: {
     event: Protocol.jsonEvent(AnthropicEvent),
-    initial: () => ({ tools: ToolStream.empty<number>(), lifecycle: Lifecycle.initial() }),
+    initial: (): ParserState => ({ tools: ToolStream.empty<number>(), lifecycle: Lifecycle.initial() }),
+    drainAfter: (state, event) => event.type === "message_stop" && state.ready === true,
     step,
   },
 })

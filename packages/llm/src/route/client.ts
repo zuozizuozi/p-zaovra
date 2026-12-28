@@ -1,4 +1,4 @@
-import { Cause, Context, Effect, Layer, References, Schema, Stream } from "effect"
+import { Cause, Clock, Context, Effect, Layer, References, Schema, Stream } from "effect"
 import * as Option from "effect/Option"
 import { Auth, type Auth as AuthDef } from "./auth"
 import { Endpoint, type EndpointPatch } from "./endpoint"
@@ -226,6 +226,36 @@ const streamError = (route: string, message: string, cause: Cause.Cause<unknown>
   return ProviderShared.eventError(route, message, Cause.pretty(cause))
 }
 
+// Releasing the response immediately can discard a reusable HTTP/1.1 connection.
+// Bound the entire tail, including successive pings, without timing downstream work.
+function drainResponse<A>(frames: Stream.Stream<A, LLMError>, complete: () => boolean, id: string) {
+  return Stream.transformPull(frames, (pull) =>
+    Effect.sync(() => {
+      let deadline: number | undefined
+      const done = (reason: string) =>
+        Effect.logDebug("provider.response.tail", { id, reason }).pipe(Effect.andThen(Cause.done()))
+      return Effect.suspend(() => {
+        if (!complete()) return pull
+        return Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis
+          deadline ??= now + 1000
+          if (now >= deadline) return yield* done("timeout")
+          return yield* pull.pipe(
+            Effect.catchIf(
+              (error) =>
+                error instanceof LLMErrorClass &&
+                error.reason._tag === "Transport" &&
+                error.reason.kind === "StreamReadError",
+              () => done("reset"),
+            ),
+            Effect.timeoutOrElse({ duration: deadline - now, orElse: () => done("timeout") }),
+          )
+        })
+      })
+    }),
+  )
+}
+
 function makeFromTransport<Body, Prepared, Frame, Event, State>(
   input: MakeTransportInput<Body, Prepared, Frame, Event, State>,
 ): Route<Body, Prepared> {
@@ -281,13 +311,13 @@ function makeFromTransport<Body, Prepared, Frame, Event, State>(
         }),
       streamPrepared: (prepared: Prepared, request: LLMRequest, runtime: TransportRuntime) => {
         const route = `${request.model.provider}/${request.model.route.id}`
-        const parse = (frames: Stream.Stream<Frame, LLMError>) =>
+        const parse = (frames: Stream.Stream<Frame, LLMError>, step = protocol.stream.step) =>
           frames.pipe(
             Stream.mapEffect(decodeEvent(route)),
             protocol.stream.terminal ? Stream.takeUntil(protocol.stream.terminal) : (stream) => stream,
             Stream.mapAccumEffect(
               () => protocol.stream.initial(request),
-              protocol.stream.step,
+              step,
               protocol.stream.onHalt ? { onHalt: protocol.stream.onHalt } : undefined,
             ),
             Stream.catchCause((cause) => Stream.fail(streamError(route, `Failed to read ${route} stream`, cause))),
@@ -301,7 +331,18 @@ function makeFromTransport<Body, Prepared, Frame, Event, State>(
             let usage: Usage | undefined
             let finished = false
             let failed = false
-            return parse(attempt.frames).pipe(
+            const drainAfter = protocol.stream.drainAfter
+            let draining = false
+            const parsed = drainAfter
+              ? parse(
+                  drainResponse(attempt.frames, () => draining && !failed, attempt.id),
+                  (state, event) => {
+                    if (drainAfter(state, event)) draining = true
+                    return protocol.stream.step(state, event)
+                  },
+                )
+              : parse(attempt.frames)
+            return parsed.pipe(
               Stream.tap((event) =>
                 Effect.sync(() => {
                   if (event.type === "step-finish" || event.type === "finish") usage = event.usage ?? usage
