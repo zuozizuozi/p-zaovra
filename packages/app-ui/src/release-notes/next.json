@@ -1,14 +1,38 @@
 {
   "zh": [
     {
-      "title": "精简终端会说明命令失败原因",
-      "description": "在命令行使用 --mini 时，拒绝执行或执行失败的 Bash 命令曾被误报为已完成。现在终端会标明失败，并显示工具返回的原因。"
+      "title": "在 Windows 正式版接着聊",
+      "description": "退出 Beta 后首次打开正式版，若默认目录里还没有正式版数据，会自动复制本地会话和笔记。原件仍在 Beta，两边之后各自保存。模型账号需要重新连接。"
+    },
+    {
+      "title": "Windows 主目录规则生效",
+      "description": "使用反斜杠写的主目录规则现在能正确匹配读取、编辑和外部目录请求。设为拒绝的路径会按规则拦截。"
+    },
+    {
+      "title": "连接 MCP 时及时刷新工具",
+      "description": "服务器在首次连接期间发来工具变更通知时，造物会重新获取工具列表，无需手动断开再连接。"
+    },
+    {
+      "title": "更准确地判断模型的回答状态",
+      "description": "Claude 已完整回答后，连接迟迟不关也能正常收尾。Gemini 明确提示短期限流时会按重试规则处理。模型没有返回内容或有效工具调用时，造物会说明原因。"
     }
   ],
   "en": [
     {
-      "title": "Clearer Bash failures in the mini terminal",
-      "description": "In --mini mode, the terminal now shows when a Bash command was rejected or failed, along with any reason the tool provided. These commands previously appeared as completed."
+      "title": "Continue your conversations on Windows",
+      "description": "Quit Beta before opening Zaovra. On first launch, an empty default stable profile imports local conversations and notes. Beta keeps the originals. The two copies remain separate. Reconnect your model accounts to continue."
+    },
+    {
+      "title": "Windows home directory rules",
+      "description": "Home directory rules written with backslashes now apply to reads, edits and external directory requests. Denied paths stay blocked."
+    },
+    {
+      "title": "Up-to-date MCP tools on first connection",
+      "description": "Zaovra refreshes the tool list when a server announces changes during connection. You can use the new tools without reconnecting."
+    },
+    {
+      "title": "Clearer model responses",
+      "description": "Completed Claude replies no longer wait indefinitely for a connection to close. Explicit short-term Gemini limits follow the retry policy. Zaovra also explains when a model returns neither an answer nor a usable tool call."
     }
   ]
 }

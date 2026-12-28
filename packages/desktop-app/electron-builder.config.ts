@@ -77,7 +77,9 @@ const getBase = (appId: string): Configuration => ({
     desktopName: `${appId}.desktop`,
     ...(channel === "beta"
       ? { zaovraChannel: "beta", zaovraUnsignedBeta: unsignedBeta, zaovraSourceSHA: process.env.BETA_SOURCE_SHA }
-      : {}),
+      : channel === "prod"
+        ? { zaovraChannel: "prod", zaovraSourceSHA: process.env.ZAOVRA_SOURCE_SHA ?? process.env.GITHUB_SHA }
+        : {}),
   },
   files: ["out/**/*", "!out/**/notices-inputs.json", "resources/**/*", "!resources/bin/**/*"],
   extraResources:

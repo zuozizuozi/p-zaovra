@@ -3,6 +3,31 @@ import type { Configuration } from "electron-builder"
 
 const legacyDesktopEntry = "resources/linux/zaovra-desktop.desktop"
 
+test("stable Windows packaging keeps the production identity, signed update verification and source revision", async () => {
+  const sha = "a".repeat(40)
+  const child = Bun.spawn(
+    [process.execPath, "-e", 'const c = (await import("./electron-builder.config.ts")).default; console.log(JSON.stringify(c))'],
+    {
+      cwd: import.meta.dir,
+      env: { ...process.env, ZAOVRA_CHANNEL: "latest", ZAOVRA_SOURCE_SHA: sha, ZAOVRA_ALLOW_UNSIGNED_BETA: "false" },
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  )
+  const config = JSON.parse(await new Response(child.stdout).text())
+  expect(await child.exited).toBe(0)
+  expect(config.appId).toBe("ai.zaovra.desktop")
+  expect(config.extraMetadata.zaovraChannel).toBe("prod")
+  expect(config.extraMetadata.zaovraSourceSHA).toBe(sha)
+  expect(config.extraMetadata.zaovraUnsignedBeta).toBeUndefined()
+  expect(config.publish).toEqual({ provider: "github", owner: "zuozizuozi", repo: "p-zaovra", channel: "latest" })
+  expect(config.win.verifyUpdateCodeSignature).toBe(true)
+  if (process.platform === "win32") {
+    expect(config.productName).toBe("Zaovra")
+    expect(config.extraResources).toContainEqual({ from: "node_modules/.zaovra/history.db", to: "history.db" })
+  }
+})
+
 for (const channel of ["beta", "prod", "latest", "dev"]) {
   test(`572 explicit unsigned build is confined to beta, requested ${channel}`, async () => {
     const child = Bun.spawn(

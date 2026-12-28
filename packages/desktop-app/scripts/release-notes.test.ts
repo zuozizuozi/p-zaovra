@@ -9,6 +9,19 @@ const notes = {
   en: [{ title: "CI743 English fixture", description: "Test data, not release copy" }],
 }
 
+test("stable preparation binds a full version and refuses preview versions without overwriting it", async () => {
+  if (!Bun.env.ZAOVRA_BETA_TEST_DIR) throw new Error("Explicit isolated ZAOVRA_BETA_TEST_DIR required")
+  const folder = path.join(Bun.env.ZAOVRA_BETA_TEST_DIR, "stable")
+  const source = pathToFileURL(path.join(folder, "next.json"))
+  const target = pathToFileURL(path.join(folder, "current.json"))
+  await Bun.write(source, JSON.stringify(notes))
+  await prepareReleaseNotes("0.3.4", source, target, "prod")
+  for (const version of ["0.3.4-beta.1", "0.3.4-dev", "0.3", "latest", "0.3.04", "0.3.4+preview"]) {
+    await expect(prepareReleaseNotes(version, source, target, "prod")).rejects.toThrow("stable")
+  }
+  expect(await Bun.file(target).json()).toEqual({ version: "0.3.4", ...notes })
+})
+
 describe("743 every Beta has exact version release notes", () => {
   test("750 rejects the same published copy despite focus or whitespace changes", () => {
     expect(() => requireReleaseNotes(notes, notes)).toThrow("previous published release")

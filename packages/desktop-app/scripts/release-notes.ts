@@ -22,8 +22,11 @@ export function requireReleaseNotes(input: unknown, previous?: unknown) {
   return notes
 }
 
-export function versionReleaseNotes(version: string, input: unknown) {
-  if (!/^\d+\.\d+\.\d+-beta\.[1-9]\d*$/.test(version))
+export function versionReleaseNotes(version: string, input: unknown, channel: "beta" | "prod" = "beta") {
+  if (channel === "prod") {
+    if (!/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(version))
+      throw new Error("Release notes require an exact stable version")
+  } else if (!/^\d+\.\d+\.\d+-beta\.[1-9]\d*$/.test(version))
     throw new Error("Release notes require the actual CI Beta version")
   return { version, ...requireReleaseNotes(input) }
 }
@@ -32,8 +35,9 @@ export async function prepareReleaseNotes(
   version: string,
   source = new URL("../../app-ui/src/release-notes/next.json", import.meta.url),
   target = new URL("../../app-ui/src/release-notes/current.json", import.meta.url),
+  channel: "beta" | "prod" = "beta",
 ) {
-  const notes = versionReleaseNotes(version, await Bun.file(source).json())
+  const notes = versionReleaseNotes(version, await Bun.file(source).json(), channel)
   await Bun.write(target, JSON.stringify(notes, null, 2) + "\n")
   return notes
 }
