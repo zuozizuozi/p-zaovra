@@ -124,13 +124,13 @@ async function fixture() {
       content,
     },
   ])
-  const items = turnDeliverables({
+  const results = turnDeliverables({
     messages: rows.map((r) => r.message),
     parts: Object.fromEntries(rows.map((r) => [r.message.id, r.parts])),
     messageID: "user811",
     directory: root,
   })
-  return { root, started, items }
+  return { root, started, results, items: results.items }
 }
 
 test("script binary outputs are verified from actual safe FS metadata; old/missing/log paths are excluded", async () => {
@@ -172,7 +172,17 @@ test("actual Solid cards show binary/empty/modified outputs and hide unverified 
   document.body.append(host)
   cleanups.push(
     render(
-      () => <TurnDeliverables items={f.items} directory={state.directory} onPreview={() => {}} onOpenFile={() => {}} />,
+      () => (
+        <TurnDeliverables
+          results={f.results}
+          working={false}
+          available={true}
+          directory={state.directory}
+          onPreview={() => {}}
+          onAutomatic={() => {}}
+          onOpenFile={() => {}}
+        />
+      ),
       host,
     ),
   )
@@ -190,20 +200,30 @@ test("actual Solid cards show binary/empty/modified outputs and hide unverified 
 
 test("a new turn cannot reuse the prior turn's verification for the same path", async () => {
   const f = await fixture()
-  const [items, setItems] = createSignal(f.items)
+  const [results, setResults] = createSignal(f.results)
   setState("directory", f.root)
   const host = document.createElement("main")
   document.body.append(host)
   cleanups.push(
     render(
-      () => <TurnDeliverables items={items()} directory={state.directory} onPreview={() => {}} onOpenFile={() => {}} />,
+      () => (
+        <TurnDeliverables
+          results={results()}
+          working={false}
+          available={true}
+          directory={state.directory}
+          onPreview={() => {}}
+          onAutomatic={() => {}}
+          onOpenFile={() => {}}
+        />
+      ),
       host,
     ),
   )
   for (let n = 0; n < 60 && host.querySelectorAll("li").length !== 4; n++)
     await new Promise((resolve) => setTimeout(resolve, 5))
   expect(host.querySelectorAll("li")).toHaveLength(4)
-  setItems(f.items.map((item) => ({ ...item, after: Date.now() + 10_000 })))
+  setResults({ ...f.results, items: f.items.map((item) => ({ ...item, after: Date.now() + 10_000 })) })
   expect(host.querySelectorAll("li")).toHaveLength(0)
   await new Promise((resolve) => setTimeout(resolve, 30))
   expect(host.querySelector("section")).toBeNull()

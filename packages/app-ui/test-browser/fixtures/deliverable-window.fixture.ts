@@ -36,7 +36,7 @@ async function script(root: string) {
   return inspectArtifactFile({ target: "report.pdf", directory: root })
 }
 
-function declared(root: string, start: number, finish?: number, streaming = false) {
+function declared(root: string, start: number, finish?: number, multi = false) {
   const session: SessionV2Info = {
     id: "session815",
     projectID: "project",
@@ -55,29 +55,30 @@ function declared(root: string, start: number, finish?: number, streaming = fals
       type: "assistant",
       agent: "build",
       model: session.model!,
-      time: { created: start + 1, completed: streaming ? start + 2 : finish },
+      time: { created: start + 1, completed: multi ? start + 2 : finish },
       content: [{ id: "declaration", type: "text", text: "[Report](report.pdf)" }],
     },
   ]
-  if (streaming)
+  if (multi)
     messages.push({
       id: "stream815",
       type: "assistant",
       agent: "build",
       model: session.model!,
-      time: { created: start + 3 },
-      content: [{ id: "streaming", type: "text", text: "Generating report…" }],
+      time: { created: start + 3, completed: finish },
+      content: [{ id: "streaming", type: "text", text: finish ? "[Report](report.pdf)" : "Generating report…" }],
     })
   const rows = adaptSessionMessages(session, messages)
   return turnDeliverables({
     messages: rows.map((r) => r.message),
     parts: Object.fromEntries(rows.map((r) => [r.message.id, r.parts])),
     messageID: "user815",
+    working: finish === undefined,
     directory: root,
   })
 }
 
-const inspect = (root: string, items: ReturnType<typeof turnDeliverables>) =>
+const inspect = (root: string, { items }: ReturnType<typeof turnDeliverables>) =>
   inspectTurnDeliverables(items, (target) => inspectArtifactFile({ target, directory: root }))
 
 test("815 a closed turn cannot acquire its missing declaration when a script creates it later", async () => {
@@ -109,6 +110,13 @@ test("815 an active assistant keeps the turn open after an earlier provider mess
   const finish = Math.ceil(Math.max(info.created, info.modified)) + 1000
   const start = finish - 20_000
   const active = declared(root, start, undefined, true)
-  expect(await inspect(root, active)).toEqual({ "report.pdf": true })
+  // Intermediate text alone must not launch a preview. A file written after that
+  // reply and before the final one still belongs to the same execution window.
+  expect(active.previews).toEqual([])
+  const completed = declared(root, start, finish, true)
+  expect(completed.previews).toEqual(["report.pdf"])
+  expect(await inspect(root, completed)).toEqual({ "report.pdf": true })
   expect(await inspect(root, declared(root, start, finish))).toEqual({ "report.pdf": true })
+  await utimes(path.join(root, "report.pdf"), new Date(finish + 1000), new Date(finish + 1000))
+  expect(await inspect(root, completed)).toEqual({ "report.pdf": false })
 })
