@@ -79,6 +79,7 @@ import { useDialog } from "@zaovra-ai/ui/context/dialog"
 import { useLanguage } from "@/context/language"
 import { useSessionKey } from "@/pages/session/session-layout"
 import { useServerSDK } from "@/context/server-sdk"
+import { newestMessage } from "@/context/newest-message"
 import { usePlatform } from "@/context/platform"
 import { useSettings } from "@/context/settings"
 import { useLayout } from "@/context/layout"
@@ -387,8 +388,10 @@ export function MessageTimeline(props: {
     const session = serverSync().session
     // An ordered feed has the current turn even when older pages remain unloaded.
     if (session.ordered()) return session.history.recovery(id)
-    const last = sessionMessages().at(-1)
-    if (last?.role === "assistant" && session.history.complete(id)) return { visibleID: last.id, messageID: last.id }
+    if (!session.history.complete(id)) return
+    // Legacy pages are indexed by ID, which need not follow the conversation.
+    const last = newestMessage(sessionMessages())
+    if (last?.role === "assistant") return { visibleID: last.id, messageID: last.id }
   })
   const projection = createTimelineProjection({
     messages: sessionMessages,

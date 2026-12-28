@@ -34,6 +34,8 @@ test("a rejected Stop is visible and repeated clicks share the pending request",
 })
 
 test("a pending outcome request does not hide the conversation", async ({ page }) => {
+  // The assistant ID sorts before the user ID in this fixture. The reply
+  // still owns the outcome query because it came later in the transcript.
   const fixture = await setupTimelineBenchmark(page, { historyTurns: 0, newLayoutDesigns: true })
   let release = () => {}
   const gate = new Promise<void>((resolve) => {
@@ -51,6 +53,7 @@ test("a pending outcome request does not hide the conversation", async ({ page }
     await page.reload()
     await expect.poll(() => requests).toBeGreaterThan(0)
     await expect(fixture.scroller).toBeVisible()
+    await expect(fixture.scroller).toContainText("Please edit the file.")
     await expect(page.locator('[contenteditable="true"]').first()).toBeVisible()
   } finally {
     release()
