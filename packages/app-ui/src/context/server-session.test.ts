@@ -34,6 +34,7 @@ function setup(input: {
   pageWait?: () => Promise<void>
   getWait?: () => Promise<void>
   questions?: () => Promise<QuestionView[]>
+  permissions?: (sessionID: string) => Promise<{ id: string }[]>
 }) {
   const sessions = input.sessions ?? { ses_child: info("ses_child") }
   const pages = input.pages ?? [{ data: [] }]
@@ -48,6 +49,11 @@ function setup(input: {
       question: { request: { list: async () => ({ data: { data: (await input.questions?.()) ?? [] } }) } },
       permission: { request: { list: async () => ({ data: { data: [] } }) } },
       session: {
+        permission: {
+          list: async ({ sessionID }: { sessionID: string }) => ({
+            data: { data: (await input.permissions?.(sessionID)) ?? [] },
+          }),
+        },
         interrupt: input.interrupt ?? (() => Promise.resolve()),
         wait: input.wait ?? (() => Promise.resolve()),
         active: async () => ({ data: { data: input.active?.() ?? {} } }),
@@ -1227,6 +1233,90 @@ test("700 revert clear refresh does not join an older stale session snapshot", a
   await new Promise((resolve) => setTimeout(resolve, 0))
   expect(ctx.requests.get).toHaveLength(2)
   expect(ctx.store.get("ses_child")?.revert).toBeUndefined()
+})
+
+describe("permission prompts at the end of execution", () => {
+  const sessionID = "ses_child"
+  const prompt = (id: string, callID?: string) => ({
+    type: "permission.v2.asked",
+    properties: {
+      id,
+      sessionID,
+      action: "read",
+      resources: ["test.txt"],
+      source: callID ? { type: "tool", callID, messageID: "msg_" + callID } : undefined,
+    },
+  })
+  const status = (revision: number, active = false) => ({
+    type: "session.execution.status",
+    properties: { sessionID, active, epoch: 1, revision },
+  })
+
+  for (const ordered of [true, false]) {
+    test(`removes a stopped tool prompt only when the server confirms expiry, ordered=${ordered}`, async () => {
+      const queried: string[] = []
+      const { store } = setup({
+        permissions: async (id) => {
+          queried.push(id)
+          return [{ id: "per_live" }]
+        },
+      })
+      if (ordered) store.apply({ type: "server.connected", properties: { sync: 1 } })
+      await store.resolve(sessionID)
+      store.apply(prompt("per_stopped", "old"))
+      store.apply(prompt("per_live", "live"))
+      store.apply(prompt("per_manual"))
+      store.apply(ordered ? status(2) : { type: "session.status", properties: { sessionID, status: { type: "idle" } } })
+      await Bun.sleep(0)
+      expect(queried).toEqual([sessionID])
+      expect(store.data.permission[sessionID].map((item) => item.id)).toEqual(["per_live", "per_manual"])
+    })
+  }
+
+  test("a delayed idle lookup cannot remove the next turn or a replacement with the same ID", async () => {
+    const response = Promise.withResolvers<{ id: string }[]>()
+    let calls = 0
+    const { store } = setup({
+      permissions: () => {
+        calls++
+        return response.promise
+      },
+    })
+    store.apply({ type: "server.connected", properties: { sync: 1 } })
+    await store.resolve(sessionID)
+    store.apply(prompt("per_old", "old"))
+    store.apply(prompt("per_reused", "first"))
+    store.apply(status(2))
+    store.apply(status(3, true))
+    store.apply(prompt("per_reused", "second"))
+    store.apply(prompt("per_new", "new"))
+    store.apply(status(2))
+    response.resolve([])
+    await Bun.sleep(0)
+    expect(calls).toBe(1)
+    expect(store.data.permission[sessionID].map((item) => item.tool?.callID)).toEqual(["new", "second"])
+  })
+
+  test("keeps unresolved prompts on lookup failure and avoids lookups for ordinary idle turns", async () => {
+    const queried: string[] = []
+    const { store } = setup({
+      permissions: async (id) => {
+        queried.push(id)
+        throw new Error("Offline")
+      },
+    })
+    store.apply({ type: "server.connected", properties: { sync: 1 } })
+    await store.resolve(sessionID)
+    store.apply(status(1))
+    store.apply(prompt("per_manual"))
+    store.apply(status(2))
+    expect(queried).toEqual([])
+    store.apply(prompt("per_tool", "live"))
+    store.apply(status(3))
+    await Bun.sleep(0)
+    expect(queried).toEqual([sessionID])
+    expect(store.data.permission[sessionID].map((item) => item.id)).toEqual(["per_manual", "per_tool"])
+  })
 })
 
 test("701 silent current-view resync clears stale busy and stale permissions and reads the final answer", async () => {

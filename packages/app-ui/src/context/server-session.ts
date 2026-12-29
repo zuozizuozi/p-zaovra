@@ -231,6 +231,30 @@ export function createServerSession(
     generations.set(sessionID, created)
     return created
   }
+  // An interrupted tool drops its approval without a user reply. Check only
+  // prompts visible at idle and never let a late response clear the next turn.
+  const clearExpiredPermissions = async (sessionID: string) => {
+    const waiting = (data.permission[sessionID] ?? []).flatMap(({ id, tool }) =>
+      tool ? [{ id, messageID: tool.messageID, callID: tool.callID }] : [],
+    )
+    if (!waiting.length) return
+    const active = generation(sessionID)
+    const response = await client.v2.session.permission.list(
+      { sessionID },
+      { throwOnError: true, signal: AbortSignal.timeout(10_000) },
+    )
+    const current = data.permission[sessionID]
+    if (generations.get(sessionID) !== active || !current?.length) return
+    const live = new Set(response.data.data.map((request) => request.id))
+    const remaining = current.filter(
+      (item) =>
+        live.has(item.id) ||
+        !waiting.some(
+          (old) => old.id === item.id && old.messageID === item.tool?.messageID && old.callID === item.tool?.callID,
+        ),
+    )
+    if (remaining.length !== current.length) setData("permission", sessionID, remaining)
+  }
   const watchExecution = (sessionID: string) =>
     runInflight(executionWaits, sessionID, async () => {
       const active = generation(sessionID)
@@ -271,6 +295,7 @@ export function createServerSession(
           if ([...(admitted.get(sessionID)?.values() ?? [])].some(Boolean)) return
           setData("session_status", sessionID, { type: "idle" })
           setData("streaming_text", sessionID, undefined)
+          void clearExpiredPermissions(sessionID).catch(() => {})
           return
         }
         if (failure) throw failure
@@ -954,6 +979,7 @@ export function createServerSession(
     if (!active) {
       setData("session_status", sessionID, reconcile({ type: "idle" }))
       setData("streaming_text", sessionID, undefined)
+      void clearExpiredPermissions(sessionID).catch(() => {})
       return
     }
     const retrying = feeds.get(sessionID)?.retry
@@ -1859,7 +1885,10 @@ export function createServerSession(
       case "session.status": {
         const props = event.properties as { sessionID: string; status: SessionStatus }
         setData("session_status", props.sessionID, reconcile(props.status))
-        if (props.status.type === "idle") setData("streaming_text", props.sessionID, undefined)
+        if (props.status.type === "idle") {
+          setData("streaming_text", props.sessionID, undefined)
+          void clearExpiredPermissions(props.sessionID).catch(() => {})
+        }
         return
       }
       case "message.updated": {
