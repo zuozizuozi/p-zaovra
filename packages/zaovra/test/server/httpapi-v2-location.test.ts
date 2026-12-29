@@ -166,6 +166,48 @@ describe("v2 location HttpApi", () => {
     }
   })
 
+  test("only the winning HTTP permission reply can persist an approval", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await Bun.write(path.join(tmp.path, "zaovra.json"), JSON.stringify({ permission: { read: "ask" } }))
+    const post = (route: string, body: object) =>
+      request(route, tmp.path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      })
+    const create = async () => {
+      const response = await post("/api/session", { location: { directory: tmp.path } })
+      expect(response.status).toBe(200)
+      return (await response.json()).data.id as string
+    }
+    const session = await create()
+    const other = await create()
+    const route = `/api/session/${session}/permission`
+    for (const reply of ["reject", "once", "always"]) {
+      const resources = [`src/${reply}.txt`]
+      const input = { action: "read", resources, save: resources }
+      const asked = await post(route, input)
+      expect(asked.status).toBe(200)
+      const { id, effect } = (await asked.json()).data
+      expect(effect).toBe("ask")
+      expect((await post(`/api/session/${other}/permission/${id}/reply`, { reply: "always" })).status).toBe(404)
+      const submit = (reply: string) => post(`${route}/${id}/reply`, { reply })
+      const results = await Promise.all([submit(reply), submit("always")])
+      expect(results.map((response) => response.status).sort()).toEqual([204, 404])
+      expect((await submit("always")).status).toBe(404)
+      const permanent = reply === "always" || results[1].status === 204
+      const saved = await request("/api/permission/saved", tmp.path)
+      expect(saved.status).toBe(200)
+      const matches = (await saved.json()).data.filter((item: { resource: string }) => item.resource === resources[0])
+      expect(matches).toHaveLength(permanent ? 1 : 0)
+      if (permanent) expect(matches[0]).toMatchObject({ matchMode: "literal", origin: "api" })
+      const check = await post(route, input)
+      const next = (await check.json()).data
+      expect(next.effect).toBe(permanent ? "allow" : "ask")
+      if (!permanent) expect((await post(`${route}/${next.id}/reply`, { reply: "reject" })).status).toBe(204)
+    }
+  }, 30000)
+
   test("490 public approvals persist literal provenance despite forged tool metadata", async () => {
     await using tmp = await tmpdir({ git: true })
     await Bun.write(path.join(tmp.path, "zaovra.json"), JSON.stringify({ permission: { bash: "ask" } }))

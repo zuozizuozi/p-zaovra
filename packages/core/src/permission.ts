@@ -53,7 +53,10 @@ export const ReplyInput = Schema.Struct({
   reply: Reply,
   message: Schema.String.pipe(Schema.optional),
 }).annotate({ identifier: "PermissionV2.ReplyInput" })
-export type ReplyInput = typeof ReplyInput.Type
+export type ReplyInput = typeof ReplyInput.Type & {
+  /** Bound by the HTTP route, never inferred from client metadata. */
+  readonly sessionID?: SessionV2.ID
+}
 
 export const AskResult = Schema.Struct({
   id: ID,
@@ -137,6 +140,23 @@ interface Pending {
 // to the same Deferred so a UI reply can resume the owning tool fiber.
 const pending = new Map<ID, Pending>()
 
+// Shared across Location consumers, just like pending. A claimed ID is no
+// longer answerable, but cannot be reused while its outcome is being delivered.
+const settling = new Set<ID>()
+
+function forget(item: Pending) {
+  const id = item.request.id
+  return pending.get(id) === item && pending.delete(id)
+}
+
+// The identity check and the move must run in one synchronous turn. A Stop,
+// owner cleanup or another decision can win during the preceding rules lookup.
+function claim(item: Pending) {
+  if (!forget(item)) return false
+  settling.add(item.request.id)
+  return true
+}
+
 const layer = Layer.effect(
   Service,
   EffectRuntime.gen(function* () {
@@ -148,21 +168,13 @@ const layer = Layer.effect(
     const owner = Symbol()
     const locationID = `${location.project.id}\0${location.directory}\0${location.workspaceID ?? ""}`
 
-    yield* EffectRuntime.addFinalizer(() =>
-      EffectRuntime.forEach(
-        Array.from(pending.values()).filter((item) => item.owner === owner),
-        (item) => Deferred.fail(item.deferred, new DeclinedError()),
-        {
-          discard: true,
-        },
-      ).pipe(
-        EffectRuntime.ensuring(
-          EffectRuntime.sync(() => {
-            for (const [id, item] of pending) if (item.owner === owner) pending.delete(id)
-          }),
-        ),
-      ),
-    )
+    yield* EffectRuntime.addFinalizer(() => {
+      const owned = Array.from(pending.values()).filter((item) => item.owner === owner)
+      for (const item of owned) forget(item)
+      return EffectRuntime.forEach(owned, (item) => Deferred.fail(item.deferred, new DeclinedError()), {
+        discard: true,
+      })
+    })
 
     const savedRules = EffectRuntime.fnUntraced(function* () {
       // Old records cannot prove whether a glob came from a command, API or a
@@ -249,11 +261,12 @@ const layer = Layer.effect(
         EffectRuntime.gen(function* () {
           const deferred = yield* Deferred.make<void, DeclinedError | CorrectedError>()
           const item = { request, agent, deferred, locationID, owner, origin, requireConfirmation }
-          if (pending.has(request.id)) return yield* EffectRuntime.die(`Duplicate pending permission ID: ${request.id}`)
+          if (pending.has(request.id) || settling.has(request.id))
+            return yield* EffectRuntime.die(`Duplicate pending permission ID: ${request.id}`)
           pending.set(request.id, item)
           yield* events
             .publish(Event.Asked, request)
-            .pipe(EffectRuntime.onError(() => EffectRuntime.sync(() => pending.delete(request.id))))
+            .pipe(EffectRuntime.onError(() => EffectRuntime.sync(() => forget(item))))
           return item
         }),
       )
@@ -283,99 +296,112 @@ const layer = Layer.effect(
           const item = yield* create(request(input), input.agent, input.origin, input.requireConfirmation)
           return yield* restore(Deferred.await(item.deferred)).pipe(
             EffectRuntime.catchTag("PermissionV2.DeclinedError", (error) => EffectRuntime.die(error)),
-            EffectRuntime.ensuring(
-              EffectRuntime.sync(() => {
-                pending.delete(item.request.id)
-              }),
-            ),
+            EffectRuntime.ensuring(EffectRuntime.sync(() => forget(item))),
           )
         }),
       ),
     )
 
+    // A reply reports a decision already taken. A broken notification consumer
+    // cannot revoke a committed grant, turn a rejection into an approval or
+    // strand the waiting tool. Never send "always" before persistence succeeds.
+    const finish = EffectRuntime.fnUntraced(function* (
+      item: Pending,
+      outcome: "once" | "always" | DeclinedError | CorrectedError,
+    ) {
+      const requestID = item.request.id
+      yield* EffectRuntime.suspend(() =>
+        events.publish(
+          Event.Replied,
+          { sessionID: item.request.sessionID, requestID, reply: typeof outcome === "string" ? outcome : "reject" },
+          { isolateListeners: true },
+        ),
+      ).pipe(
+        EffectRuntime.catchCause(() => EffectRuntime.logError("Permission reply notification failed", { requestID })),
+        EffectRuntime.ensuring(
+          typeof outcome === "string"
+            ? Deferred.succeed(item.deferred, undefined)
+            : Deferred.fail(item.deferred, outcome),
+        ),
+        EffectRuntime.ensuring(EffectRuntime.sync(() => settling.delete(requestID))),
+      )
+    })
+
     const reply = EffectRuntime.fn("PermissionV2.reply")((input: ReplyInput) =>
       EffectRuntime.uninterruptible(
         EffectRuntime.gen(function* () {
           const existing = pending.get(input.requestID)
-          if (existing?.locationID !== locationID) return yield* new NotFoundError({ requestID: input.requestID })
-          if (input.reply !== "reject") {
-            const rules = yield* configured(existing.request.sessionID, existing.agent).pipe(
-              EffectRuntime.catchTag("Session.NotFoundError", () => EffectRuntime.succeed(undefined)),
-            )
-            if (
-              !rules ||
-              decision({ ...existing.request, requireConfirmation: existing.requireConfirmation }, rules, []).effect ===
-                "deny"
-            ) {
-              yield* events.publish(Event.Replied, {
-                sessionID: existing.request.sessionID,
-                requestID: existing.request.id,
-                reply: "reject",
-              })
-              yield* Deferred.fail(
-                existing.deferred,
-                new CorrectedError({
-                  feedback:
-                    "This approval is no longer valid: the Session is unavailable or its permission rules now deny the action.",
-                }),
-              )
-              pending.delete(input.requestID)
-              return
-            }
-          }
-          yield* events.publish(Event.Replied, {
-            sessionID: existing.request.sessionID,
-            requestID: existing.request.id,
-            reply: input.reply,
-          })
+          if (
+            existing?.locationID !== locationID ||
+            (input.sessionID !== undefined && input.sessionID !== existing.request.sessionID)
+          )
+            return yield* new NotFoundError({ requestID: input.requestID })
 
           if (input.reply === "reject") {
-            yield* Deferred.fail(
-              existing.deferred,
-              input.message ? new CorrectedError({ feedback: input.message }) : new DeclinedError(),
-            )
-            pending.delete(input.requestID)
-            for (const [id, item] of pending) {
-              if (item.request.sessionID !== existing.request.sessionID) continue
-              yield* events.publish(Event.Replied, {
-                sessionID: item.request.sessionID,
-                requestID: item.request.id,
-                reply: "reject",
-              })
-              yield* Deferred.fail(item.deferred, new DeclinedError())
-              pending.delete(id)
+            // Claim the whole batch before a listener can answer one of its siblings.
+            const batch = [existing]
+            if (!claim(existing)) return yield* new NotFoundError({ requestID: input.requestID })
+            for (const item of pending.values()) {
+              if (item.locationID !== locationID || item.request.sessionID !== existing.request.sessionID) continue
+              if (claim(item)) batch.push(item)
+            }
+            for (const item of batch) {
+              const feedback = item === existing && input.message
+              yield* finish(item, feedback ? new CorrectedError({ feedback }) : new DeclinedError())
             }
             return
           }
 
-          if (input.reply === "always" && existing.request.save?.length) {
-            yield* saved.add({
-              projectID: location.project.id,
-              action: existing.request.action,
-              resources: existing.request.save,
-              matchMode: existing.request.saveMode ?? "literal",
-              origin: existing.origin,
-            })
+          const rules = yield* configured(existing.request.sessionID, existing.agent).pipe(
+            EffectRuntime.catchTag("Session.NotFoundError", () => EffectRuntime.succeed(undefined)),
+          )
+          if (!claim(existing)) return yield* new NotFoundError({ requestID: input.requestID })
+          if (
+            !rules ||
+            decision({ ...existing.request, requireConfirmation: existing.requireConfirmation }, rules, []).effect ===
+              "deny"
+          ) {
+            return yield* finish(
+              existing,
+              new CorrectedError({
+                feedback:
+                  "This approval is no longer valid: the Session is unavailable or its permission rules now deny the action.",
+              }),
+            )
           }
-          yield* Deferred.succeed(existing.deferred, undefined)
-          pending.delete(input.requestID)
-          if (input.reply !== "always" || !existing.request.save?.length) return
 
-          for (const [id, item] of pending) {
+          const resources = existing.request.save
+          if (input.reply !== "always" || !resources?.length) return yield* finish(existing, input.reply)
+
+          // Once claimed, explicit consent owns the save even if the tool stops later.
+          const result = yield* EffectRuntime.exit(
+            EffectRuntime.suspend(() =>
+              saved.add({
+                projectID: location.project.id,
+                action: existing.request.action,
+                resources,
+                matchMode: existing.request.saveMode ?? "literal",
+                origin: existing.origin,
+              }),
+            ),
+          )
+          if (result._tag === "Failure") {
+            yield* finish(
+              existing,
+              new CorrectedError({ feedback: "Saving permission failed. This action was not approved." }),
+            )
+            return yield* EffectRuntime.failCause(result.cause)
+          }
+          yield* finish(existing, "always")
+
+          for (const item of Array.from(pending.values())) {
             if (item.locationID !== locationID) continue
             const result = yield* evaluateInput({
               ...item.request,
               agent: item.agent,
               requireConfirmation: item.requireConfirmation,
             }).pipe(EffectRuntime.catchTag("Session.NotFoundError", () => EffectRuntime.succeed(undefined)))
-            if (result?.effect !== "allow") continue
-            yield* events.publish(Event.Replied, {
-              sessionID: item.request.sessionID,
-              requestID: item.request.id,
-              reply: "always",
-            })
-            yield* Deferred.succeed(item.deferred, undefined)
-            pending.delete(id)
+            if (result?.effect === "allow" && claim(item)) yield* finish(item, "always")
           }
         }),
       ),

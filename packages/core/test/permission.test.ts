@@ -104,6 +104,342 @@ function waitForRequest(input: Partial<PermissionV2.AssertInput> = {}) {
   })
 }
 
+// Hold exactly one control-plane lookup without delaying the owning service.
+// This uses a second Location consumer, the shared queue and the real database.
+function gatedReply(input: PermissionV2.ReplyInput, lookup = 1) {
+  return Effect.gen(function* () {
+    const sessions = yield* SessionStore.Service
+    const entered = yield* Deferred.make<void, Error>()
+    const release = yield* Deferred.make<void>()
+    const reply = yield* Effect.gen(function* () {
+      yield* setRules([])
+      const control = yield* PermissionV2.Service
+      return yield* control.reply(input)
+    }).pipe(
+      Effect.provide(Layer.fresh(PermissionV2.locationLayer)),
+      Effect.provide(current),
+      Effect.provideService(
+        SessionStore.Service,
+        SessionStore.Service.of({
+          ...sessions,
+          get: (id) =>
+            Effect.gen(function* () {
+              if (--lookup === 0) {
+                yield* Deferred.succeed(entered, undefined)
+                yield* Deferred.await(release)
+              }
+              return yield* sessions.get(id)
+            }),
+        }),
+      ),
+      Effect.onExit(() => Deferred.fail(entered, new Error("Control did not reach the requested session lookup"))),
+      Effect.exit,
+      Effect.forkScoped,
+    )
+    yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined))
+    yield* Deferred.await(entered)
+    return Effect.gen(function* () {
+      yield* Deferred.succeed(release, undefined)
+      return yield* Fiber.join(reply)
+    })
+  })
+}
+
+function trackReplies() {
+  return Effect.gen(function* () {
+    const log: { requestID: string; reply: string }[] = []
+    const events = yield* EventV2.Service
+    const unsubscribe = yield* events.listen((event) =>
+      Effect.sync(() => {
+        if (event.type !== PermissionV2.Event.Replied.type) return
+        const { requestID, reply } = event.data as { requestID: string; reply: string }
+        log.push({ requestID, reply })
+      }),
+    )
+    yield* Effect.addFinalizer(() => unsubscribe)
+    return log
+  })
+}
+
+describe("PermissionV2 concurrent replies", () => {
+  for (const winner of ["reject", "once", "stop", "always"] as const) {
+    it.effect(`discards a delayed always reply after ${winner} wins`, () =>
+      Effect.gen(function* () {
+        yield* setup()
+        const log = yield* trackReplies()
+        const { service, request, fiber } = yield* waitForRequest({ save: ["src/*"] })
+        const resume = yield* gatedReply({ requestID: request.id, reply: "always" })
+        if (winner === "stop") yield* Fiber.interrupt(fiber)
+        else yield* service.reply({ requestID: request.id, reply: winner })
+        const terminal = yield* Fiber.await(fiber)
+        const stale = yield* resume
+        const store = yield* PermissionSaved.Service
+        expect({
+          events: log.map((item) => item.reply),
+          grants: (yield* store.list()).map((item) => item.resource),
+        }).toEqual({ events: winner === "stop" ? [] : [winner], grants: winner === "always" ? ["src/*"] : [] })
+        expect(stale._tag).toBe("Failure")
+        if (stale._tag === "Failure") expect(Cause.squash(stale.cause)).toBeInstanceOf(PermissionV2.NotFoundError)
+        expect(terminal._tag).toBe(winner === "once" || winner === "always" ? "Success" : "Failure")
+        expect(log).toEqual(winner === "stop" ? [] : [{ requestID: request.id, reply: winner }])
+        expect(yield* store.list()).toHaveLength(winner === "always" ? 1 : 0)
+        expect((yield* service.ask(assertion())).effect).toBe(winner === "always" ? "allow" : "ask")
+      }),
+    )
+  }
+
+  it.effect("a prior owner closing cannot let a stale reply settle a replacement with the same ID", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const service = yield* PermissionV2.Service
+      const request = yield* Effect.gen(function* () {
+        yield* setRules([])
+        const other = yield* PermissionV2.Service
+        const first = yield* other.ask(assertion({ save: ["src/*"] }))
+        return { id: first.id, resume: yield* gatedReply({ requestID: first.id, reply: "always" }) }
+      }).pipe(Effect.provide(Layer.fresh(PermissionV2.locationLayer)), Effect.provide(current))
+      expect(yield* service.get(request.id)).toBeUndefined()
+      const replacement = assertion({ id: request.id, resources: ["new.md"] })
+      yield* service.ask(replacement)
+      const stale = yield* request.resume
+      expect(stale._tag).toBe("Failure")
+      expect(yield* service.get(request.id)).toMatchObject(replacement)
+      const saved = yield* PermissionSaved.Service
+      expect(yield* saved.list()).toEqual([])
+    }),
+  )
+
+  it.effect("checks the HTTP session binding at lookup even if the request ID is valid", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const { service, request, fiber } = yield* waitForRequest({ save: ["src/*"] })
+      const reply = { sessionID: SessionV2.ID.make("ses_other"), requestID: request.id, reply: "always" } as const
+      const result = yield* service.reply(reply).pipe(Effect.exit)
+      expect(result._tag).toBe("Failure")
+      expect(yield* service.get(request.id)).toEqual(request)
+      const saved = yield* PermissionSaved.Service
+      expect(yield* saved.list()).toEqual([])
+      yield* service.reply({ requestID: request.id, reply: "once" })
+      yield* Fiber.join(fiber)
+    }),
+  )
+
+  it.effect("claims the entire same-session rejection before notifying, including sibling requests", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const log = yield* trackReplies()
+      const service = yield* PermissionV2.Service
+      const first = yield* service.ask(assertion())
+      const sibling = yield* service.ask(assertion({ id: PermissionV2.ID.create(), save: ["src/*"] }))
+      const events = yield* EventV2.Service
+      const unsubscribe = yield* events.listen((event) =>
+        Effect.gen(function* () {
+          if (event.type !== PermissionV2.Event.Replied.type) return
+          if ((event.data as { requestID: string }).requestID !== first.id) return
+          yield* service.reply({ requestID: sibling.id, reply: "always" }).pipe(Effect.exit)
+        }),
+      )
+      yield* Effect.addFinalizer(() => unsubscribe)
+      yield* service.reply({ requestID: first.id, reply: "reject" })
+      expect(log).toEqual([
+        { requestID: first.id, reply: "reject" },
+        { requestID: sibling.id, reply: "reject" },
+      ])
+      const saved = yield* PermissionSaved.Service
+      expect(yield* saved.list()).toEqual([])
+      expect(yield* service.list()).toEqual([])
+    }),
+  )
+
+  it.effect("leaves another Location's matching session alone when rejecting a batch", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const service = yield* PermissionV2.Service
+      const first = yield* service.ask(assertion())
+      yield* Effect.gen(function* () {
+        yield* setRules([])
+        const other = yield* PermissionV2.Service
+        const second = yield* other.ask(assertion({ id: PermissionV2.ID.create() }))
+        yield* service.reply({ requestID: first.id, reply: "reject" })
+        expect(yield* other.get(second.id)).toBeDefined()
+      }).pipe(
+        Effect.provide(Layer.fresh(PermissionV2.locationLayer)),
+        Effect.provideService(
+          Location.Service,
+          Location.Service.of(location({ directory: AbsolutePath.make("/other") })),
+        ),
+      )
+    }),
+  )
+
+  it.effect("skips stale siblings after asynchronous re-evaluation of saved permissions", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const service = yield* PermissionV2.Service
+      const first = yield* service.ask(assertion({ save: ["src/*"] }))
+      const sibling = yield* service.ask(assertion({ id: PermissionV2.ID.create() }))
+      const log = yield* trackReplies()
+      const resume = yield* gatedReply({ requestID: first.id, reply: "always" }, 2)
+      yield* service.reply({ requestID: sibling.id, reply: "reject" })
+      yield* service.ask(assertion({ id: sibling.id, resources: ["new.md"] }))
+      expect((yield* resume)._tag).toBe("Success")
+      expect(log).toEqual([
+        { requestID: first.id, reply: "always" },
+        { requestID: sibling.id, reply: "reject" },
+      ])
+      expect(yield* service.get(sibling.id)).toMatchObject({ resources: ["new.md"] })
+    }),
+  )
+
+  it.effect("reserves the request ID and refuses a second reply while once is being published", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const log = yield* trackReplies()
+      const { service, request, fiber } = yield* waitForRequest({ save: ["src/*"] })
+      const events = yield* EventV2.Service
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const unsubscribe = yield* events.listen((event) =>
+        Effect.gen(function* () {
+          if (event.type !== PermissionV2.Event.Replied.type) return
+          if ((event.data as { reply: string }).reply !== "once") return
+          yield* Deferred.succeed(entered, undefined)
+          yield* Deferred.await(release)
+        }),
+      )
+      yield* Effect.addFinalizer(() => unsubscribe)
+      const once = yield* service.reply({ requestID: request.id, reply: "once" }).pipe(Effect.forkScoped)
+      yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined))
+      yield* Deferred.await(entered)
+      const visible = yield* service.list()
+      const reuse = yield* service.ask(assertion()).pipe(Effect.exit)
+      const duplicate = yield* service.reply({ requestID: request.id, reply: "always" }).pipe(Effect.exit)
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(once)
+      yield* Fiber.join(fiber)
+      expect(visible).toEqual([])
+      expect(reuse._tag).toBe("Failure")
+      expect(duplicate._tag).toBe("Failure")
+      if (duplicate._tag === "Failure") expect(Cause.squash(duplicate.cause)).toBeInstanceOf(PermissionV2.NotFoundError)
+      expect(log).toEqual([{ requestID: request.id, reply: "once" }])
+      const saved = yield* PermissionSaved.Service
+      expect(yield* saved.list()).toEqual([])
+      expect((yield* service.ask(assertion())).effect).toBe("ask")
+    }),
+  )
+
+  it.effect("reports a failed save as a rejection and releases the waiter and ID", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const log = yield* trackReplies()
+      const saved = yield* PermissionSaved.Service
+      const { service, request, fiber } = yield* waitForRequest({ save: ["src/*"] })
+      const result = yield* Effect.gen(function* () {
+        yield* setRules([])
+        const control = yield* PermissionV2.Service
+        yield* control.reply({ requestID: request.id, reply: "always" })
+      }).pipe(
+        Effect.provide(Layer.fresh(PermissionV2.locationLayer)),
+        Effect.provide(current),
+        Effect.provideService(
+          PermissionSaved.Service,
+          PermissionSaved.Service.of({ ...saved, add: () => Effect.die(new Error("storage unavailable")) }),
+        ),
+        Effect.exit,
+      )
+      expect(result._tag).toBe("Failure")
+      expect(log).toEqual([{ requestID: request.id, reply: "reject" }])
+      expect(yield* saved.list()).toEqual([])
+      expect(yield* service.list()).toEqual([])
+      const terminal = yield* Fiber.await(fiber)
+      expect(terminal._tag).toBe("Failure")
+      if (terminal._tag === "Failure") expect(Cause.squash(terminal.cause)).toBeInstanceOf(PermissionV2.CorrectedError)
+      expect((yield* service.ask(assertion())).effect).toBe("ask")
+    }),
+  )
+
+  it.effect("stopping after a committed always decision cannot reopen the ID or change consent", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const { service, request, fiber } = yield* waitForRequest({ save: ["src/*"] })
+      const events = yield* EventV2.Service
+      const saved = yield* PermissionSaved.Service
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const unsubscribe = yield* events.listen((event) =>
+        Effect.gen(function* () {
+          if (event.type !== PermissionV2.Event.Replied.type) return
+          if ((event.data as { reply: string }).reply !== "always") return
+          yield* Deferred.succeed(entered, undefined)
+          yield* Deferred.await(release)
+        }),
+      )
+      yield* Effect.addFinalizer(() => unsubscribe)
+      const accepted = yield* service.reply({ requestID: request.id, reply: "always" }).pipe(Effect.forkScoped)
+      yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined))
+      yield* Deferred.await(entered)
+      yield* Fiber.interrupt(fiber)
+      const committed = yield* saved.list()
+      const duplicate = yield* service.reply({ requestID: request.id, reply: "reject" }).pipe(Effect.exit)
+      const reuse = yield* service.ask(assertion({ resources: ["other.md"] })).pipe(Effect.exit)
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(accepted)
+      expect(committed).toHaveLength(1)
+      expect(duplicate._tag).toBe("Failure")
+      expect(reuse._tag).toBe("Failure")
+      expect(yield* saved.list()).toEqual(committed)
+      expect((yield* service.ask(assertion({ resources: ["other.md"] }))).effect).toBe("ask")
+    }),
+  )
+
+  it.effect("a failed notification cannot strand a waiter after a rejection", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const { service, request, fiber } = yield* waitForRequest({ save: ["src/*"] })
+      const events = yield* EventV2.Service
+      yield* Effect.gen(function* () {
+        const control = yield* PermissionV2.Service
+        yield* control.reply({ requestID: request.id, reply: "reject", message: "Try a narrower read" })
+      }).pipe(
+        Effect.provide(Layer.fresh(PermissionV2.locationLayer)),
+        Effect.provide(current),
+        Effect.provideService(
+          EventV2.Service,
+          EventV2.Service.of({ ...events, publish: () => Effect.die(new Error("notification unavailable")) }),
+        ),
+      )
+      expect(yield* service.get(request.id)).toBeUndefined()
+      const terminal = yield* Fiber.await(fiber)
+      expect(terminal._tag).toBe("Failure")
+      if (terminal._tag === "Failure")
+        expect(Cause.squash(terminal.cause)).toMatchObject({ feedback: "Try a narrower read" })
+      const saved = yield* PermissionSaved.Service
+      expect(yield* saved.list()).toEqual([])
+      expect((yield* service.ask(assertion())).effect).toBe("ask")
+    }),
+  )
+
+  it.effect("a failing reply observer cannot hide a committed decision from other consumers", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const events = yield* EventV2.Service
+      const unsubscribe = yield* events.listen((event) =>
+        event.type === PermissionV2.Event.Replied.type ? Effect.die("observer unavailable") : Effect.void,
+      )
+      yield* Effect.addFinalizer(() => unsubscribe)
+      const log = yield* trackReplies()
+      const { service, request, fiber } = yield* waitForRequest({ save: ["src/*"] })
+      yield* service.reply({ requestID: request.id, reply: "always" })
+      expect(log).toEqual([{ requestID: request.id, reply: "always" }])
+      const saved = yield* PermissionSaved.Service
+      expect(yield* saved.list()).toHaveLength(1)
+      expect(yield* service.list()).toEqual([])
+      yield* Fiber.join(fiber)
+      expect((yield* service.ask(assertion())).effect).toBe("allow")
+    }),
+  )
+})
+
 describe("PermissionV2", () => {
   for (const effect of ["ask", "deny"] as const) {
     for (const broad of [false, true]) {

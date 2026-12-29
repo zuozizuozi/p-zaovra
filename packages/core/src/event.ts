@@ -121,6 +121,8 @@ export interface PublishOptions {
   readonly location?: Location.Ref
   /** Local operational projection committed atomically with a new durable event. Not replayed or serialized. */
   readonly commit?: (seq: number) => Effect.Effect<void>
+  /** A committed outcome must reach other consumers even if a local observer fails. */
+  readonly isolateListeners?: boolean
 }
 
 export interface Interface {
@@ -372,7 +374,8 @@ export const layerWith = (options?: LayerOptions) =>
         })
       }
 
-      function publishEvent<D extends Definition>(definition: D, event: Payload<D>, commit?: PublishOptions["commit"]) {
+      function publishEvent<D extends Definition>(definition: D, event: Payload<D>, options?: PublishOptions) {
+        const commit = options?.commit
         return Effect.gen(function* () {
           if (!definition?.durable && commit)
             return yield* Effect.die(
@@ -396,7 +399,7 @@ export const layerWith = (options?: LayerOptions) =>
               return event
             }
           }
-          yield* notify(event as Payload, false)
+          yield* notify(event as Payload, options?.isolateListeners === true)
           return event
         })
       }
@@ -442,7 +445,7 @@ export const layerWith = (options?: LayerOptions) =>
               ...(location ? { location } : {}),
               data,
             } as Payload<D>,
-            options?.commit,
+            options,
           )
         })
       }
