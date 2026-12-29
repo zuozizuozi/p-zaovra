@@ -176,6 +176,9 @@ const desktopOwner = Effect.fn("lifecycle.desktopOwner")(function* (home: string
   yield* Effect.promise(() =>
     Bun.write(path.join(build, "package.json"), JSON.stringify({ main: "owner.js", type: "module" })),
   )
+  // The desktop sidecar deliberately ignores inherited config overrides.
+  // Use its isolated profile, just as an installed desktop provider would.
+  yield* Effect.promise(() => Bun.write(path.join(home, "backend", "config", "zaovra", "zaovra.json"), config))
   const ready = path.join(home, "desktop-ready.json")
   const port = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })
   const selected = port.port
@@ -201,7 +204,6 @@ const desktopOwner = Effect.fn("lifecycle.desktopOwner")(function* (home: string
             XDG_DATA_HOME: path.join(home, "data"),
             XDG_CACHE_HOME: path.join(home, "cache"),
             XDG_STATE_HOME: path.join(home, "state"),
-            ZAOVRA_CONFIG_CONTENT: config,
             ZAOVRA_AUTH_CONTENT: "{}",
             ZAOVRA_PURE: "1",
             ZAOVRA_DISABLE_PROJECT_CONFIG: "1",
