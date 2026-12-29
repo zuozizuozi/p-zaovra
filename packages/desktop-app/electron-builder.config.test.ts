@@ -20,12 +20,32 @@ test("stable Windows packaging keeps the production identity, signed update veri
   expect(config.extraMetadata.zaovraChannel).toBe("prod")
   expect(config.extraMetadata.zaovraSourceSHA).toBe(sha)
   expect(config.extraMetadata.zaovraUnsignedBeta).toBeUndefined()
-  expect(config.publish).toEqual({ provider: "github", owner: "zuozizuozi", repo: "p-zaovra", channel: "latest" })
+  expect(config.publish).toEqual(
+    process.platform === "win32"
+      ? { provider: "generic", url: "https://updates.zaovra.com/stable/", channel: "latest" }
+      : { provider: "github", owner: "zuozizuozi", repo: "p-zaovra", channel: "latest" },
+  )
   expect(config.win.verifyUpdateCodeSignature).toBe(true)
   if (process.platform === "win32") {
     expect(config.productName).toBe("Zaovra")
     expect(config.extraResources).toContainEqual({ from: "node_modules/.zaovra/history.db", to: "history.db" })
   }
+})
+
+test("Windows stable feed stays separate from Beta and does not redirect macOS or Linux", async () => {
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "-e",
+      'const {getConfig}=await import("./electron-builder.config.ts"); console.log(JSON.stringify(["win32","linux","darwin"].map(p=>getConfig(p).publish)))',
+    ],
+    { cwd: import.meta.dir, env: { ...process.env, ZAOVRA_CHANNEL: "prod" }, stdout: "pipe" },
+  )
+  const feeds = JSON.parse(await new Response(child.stdout).text())
+  expect(await child.exited).toBe(0)
+  expect(feeds[0]).toEqual({ provider: "generic", url: "https://updates.zaovra.com/stable/", channel: "latest" })
+  for (const feed of feeds.slice(1))
+    expect(feed).toEqual({ provider: "github", owner: "zuozizuozi", repo: "p-zaovra", channel: "latest" })
 })
 
 for (const channel of ["beta", "prod", "latest", "dev"]) {

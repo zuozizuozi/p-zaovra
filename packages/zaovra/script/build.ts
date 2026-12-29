@@ -183,7 +183,15 @@ for (const item of targets) {
       target: name.replace(pkg.name, "bun") as any,
       outfile: `dist/${name}/bin/zaovra`,
       execArgv: [`--user-agent=zaovra/${Script.version}`, "--use-system-ca", "--"],
-      windows: {},
+      windows:
+        item.os === "win32" && Script.channel === "latest" && /^\d+\.\d+\.\d+$/.test(Script.version)
+          ? {
+              title: "Zaovra CLI",
+              description: "Zaovra Command Line",
+              publisher: "Guangzhou Guangzhan Intelligent Technology Co., Ltd.",
+              version: `${Script.version}.0`,
+            }
+          : {},
     },
     files: embeddedFileMap ? { "zaovra-web-ui.gen.ts": embeddedFileMap } : {},
     entrypoints: ["./src/index.ts", parserWorker, workerPath, ...(embeddedFileMap ? ["zaovra-web-ui.gen.ts"] : [])],
@@ -206,6 +214,7 @@ for (const item of targets) {
     console.log(`Running smoke test: ${binaryPath} --version`)
     try {
       const versionOutput = await $`${binaryPath} --version`.text()
+      if (versionOutput.trim() !== Script.version) throw new Error(`Expected version ${Script.version}`)
       console.log(`Smoke test passed: ${versionOutput.trim()}`)
     } catch (e) {
       console.error(`Smoke test failed for ${name}:`, e)

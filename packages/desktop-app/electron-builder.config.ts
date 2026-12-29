@@ -179,7 +179,10 @@ export function getConfig(platform: NodeJS.Platform = process.platform) {
         appId,
         productName,
         protocols: { name: "Zaovra", schemes: [DEEP_LINK_PROTOCOLS[channel]] },
-        publish: { provider: "github", owner: "zuozizuozi", repo: "p-zaovra", channel: "latest" },
+        publish:
+          platform === "win32"
+            ? { provider: "generic", url: "https://updates.zaovra.com/stable/", channel: "latest" }
+            : { provider: "github", owner: "zuozizuozi", repo: "p-zaovra", channel: "latest" },
         deb: { fpm: [legacyDesktopEntryFpm] },
         rpm: { packageName: "zaovra", fpm: [legacyDesktopEntryFpm] },
       }
