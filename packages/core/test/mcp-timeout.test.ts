@@ -126,6 +126,13 @@ test("initial tools/list coalesces early changes for its own successful connecti
         expect(yield* names()).toContain("mcp_early_original")
         expect(yield* names()).not.toContain("mcp_early_obsolete")
         expect((yield* mcp.status()).broken.status).toBe("failed")
+        const result = yield* executeTool(registry, {
+          sessionID: SessionV2.ID.make("ses_early"),
+          ...toolIdentity,
+          call: { type: "tool-call", id: "call-early", name: "mcp_early_original", input: {} },
+        })
+        expect(result.type).toBe("text")
+        expect(fixture.calls).toEqual(["early/original"])
         yield* mcp.disconnect("early")
         expect(yield* names()).not.toContain("mcp_early_original")
         expect(Object.fromEntries(fixture.lists)).toEqual({ early: 2, broken: 1, healthy: 1 })
@@ -134,7 +141,7 @@ test("initial tools/list coalesces early changes for its own successful connecti
         expect(yield* names()).toContain("mcp_early_replacement")
         expect(yield* names()).not.toContain("mcp_early_original")
         expect(fixture.lists.get("early")).toBe(3)
-        expect(fixture.calls).toEqual([])
+        expect(fixture.calls).toEqual(["early/original"])
       }).pipe(Effect.provide(layer(fixture.config("early", "broken", "healthy"))), Effect.scoped),
     )
   } finally {
