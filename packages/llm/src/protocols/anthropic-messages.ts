@@ -925,21 +925,27 @@ const onContentBlockStop = Effect.fn("AnthropicMessages.onContentBlockStop")(fun
   return [{ ...state, lifecycle, tools: result.tools, open, toolCall }, events] satisfies StepResult
 })
 
+// Check the raw blocks before Lifecycle.finish can close implicit text, and
+// again at message_stop before tolerating a broken HTTP tail.
+const complete = (state: ParserState, input: number | undefined, output: number | undefined) =>
+  !state.open?.length &&
+  !state.hosted?.length &&
+  !state.lifecycle.text.size &&
+  !state.lifecycle.reasoning.size &&
+  !Object.keys(state.tools).length &&
+  [input, output].every((n) => n !== undefined && Number.isSafeInteger(n) && n >= 0)
+
+const canDrain = (state: ParserState) =>
+  state.ready === true && complete(state, state.usage?.inputTokens, state.usage?.outputTokens)
+
 const onMessageDelta = (state: ParserState, event: AnthropicEvent): StepResult => {
   const usage = mergeUsage(state.usage, mapUsage(event.usage))
   const events: LLMEvent[] = []
   const reason = mapFinishReason(event.delta?.stop_reason)
-  // Lifecycle.finish closes implicit text blocks. Only trust an abnormal HTTP
-  // tail if the provider actually closed its blocks and supplied final counts.
   const ready =
     reason !== "unknown" &&
     (reason !== "tool-calls" || !!state.toolCall) &&
-    !state.open?.length &&
-    !state.hosted?.length &&
-    !state.lifecycle.text.size &&
-    !state.lifecycle.reasoning.size &&
-    !Object.keys(state.tools).length &&
-    [usage?.inputTokens, event.usage?.output_tokens].every((n) => n !== undefined && Number.isSafeInteger(n) && n >= 0)
+    complete(state, usage?.inputTokens, event.usage?.output_tokens)
   const lifecycle = Lifecycle.finish(state.lifecycle, events, {
     reason,
     usage,
@@ -974,13 +980,18 @@ const onError = (state: ParserState, event: AnthropicEvent): StepResult => [
 
 const step = (state: ParserState, event: AnthropicEvent) => {
   if (event.type === "error") return Effect.succeed(onError(state, event))
-  if (event.type === "message_stop" && state.ready)
+  if (event.type === "message_stop" && state.ready) {
+    if (!canDrain(state))
+      return Effect.fail(ProviderShared.eventError(ADAPTER, "Incomplete Anthropic response at message_stop"))
     return Effect.succeed<StepResult>([{ ...state, stopped: true }, NO_EVENTS])
+  }
   if (
-    state.stopped &&
+    state.ready &&
     (event.type.startsWith("content_block_") || event.type === "message_start" || event.type === "message_delta")
-  )
-    return Effect.fail(ProviderShared.eventError(ADAPTER, "Unexpected Anthropic content after message_stop"))
+  ) {
+    const after = state.stopped ? "message_stop" : "final message_delta"
+    return Effect.fail(ProviderShared.eventError(ADAPTER, `Unexpected Anthropic content after ${after}`))
+  }
   if (event.type === "message_start") return Effect.succeed(onMessageStart(state, event))
   if (event.type === "content_block_start")
     return Effect.succeed(onContentBlockStart({ ...state, open: [...(state.open ?? []), event.index ?? 0] }, event))
@@ -1007,7 +1018,7 @@ export const protocol = Protocol.make({
   stream: {
     event: Protocol.jsonEvent(AnthropicEvent),
     initial: (): ParserState => ({ tools: ToolStream.empty<number>(), lifecycle: Lifecycle.initial() }),
-    drainAfter: (state, event) => event.type === "message_stop" && state.ready === true,
+    drainAfter: (state, event) => event.type === "message_stop" && canDrain(state),
     step,
   },
 })

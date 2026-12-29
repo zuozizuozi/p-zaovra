@@ -1,5 +1,5 @@
 import { expect } from "bun:test"
-import { Deferred, Effect, Exit, Fiber, Stream } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Stream } from "effect"
 import { FetchHttpClient } from "effect/unstable/http"
 import { LLM } from "../src"
 import { configure } from "../src/providers/anthropic"
@@ -35,12 +35,15 @@ const hosted = frame({
   content_block: { type: "server_tool_use", id: "web1", name: "web_search", input: {} },
 })
 const full = answer + finish + stop
+const empty = frame({ type: "content_block_start", index: 2, content_block: { type: "text", text: "" } })
 const sample = request("https://fixture.test")
 function recorded() {
   const sent: string[] = []
   const receipts: RequestExecutor.CompletedAttempt[] = []
+  const seen: string[] = []
   const run = (input = sample) =>
     LLM.stream(input).pipe(
+      Stream.tap((event) => Effect.sync(() => seen.push(event.type))),
       Stream.runCollect,
       Effect.provideService(RequestExecutor.RequestAdmission, ({ id }) =>
         Effect.sync(() => {
@@ -53,7 +56,7 @@ function recorded() {
         }),
       ),
     )
-  return { sent, receipts, run }
+  return { sent, receipts, seen, run }
 }
 
 for (const mode of ["reuse", "stall", "pings", "stop"] as const) {
@@ -154,10 +157,19 @@ for (const mode of ["reuse", "stall", "pings", "stop"] as const) {
   )
 }
 
-for (const complete of [false, true]) {
-  http.live("HTTP/1.1 truncated chunked response, stop delivered=" + complete, () =>
+for (const [name, tail, complete, stall] of [
+  ["before stop", "", false],
+  ["after stop", stop, true],
+  ["ping before stop", frame({ type: "ping" }) + stop, true],
+  ["empty block before stop", empty + stop, false],
+  ["hosted tool before stop", hosted + stop, false],
+  ["local tool before stop", tool + stop, false],
+  ["hosted tool before stop with stalled connection", hosted + stop, false, true],
+] as const) {
+  http.live("HTTP/1.1 unfinished chunked response: " + name, () =>
     Effect.gen(function* () {
-      const content = answer + finish + (complete ? stop : "")
+      const content = answer + finish + tail
+      const requests: string[] = []
       const listener = yield* Effect.acquireRelease(
         Effect.sync(() =>
           Bun.listen<{ sent?: boolean }>({
@@ -170,6 +182,7 @@ for (const complete of [false, true]) {
               data(socket) {
                 if (socket.data.sent) return
                 socket.data.sent = true
+                requests.push(socket.remoteAddress)
                 // No final zero-length chunk. This is a transport failure, not a normal EOF.
                 socket.write(
                   "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n" +
@@ -178,7 +191,7 @@ for (const complete of [false, true]) {
                     content +
                     "\r\n",
                 )
-                setTimeout(() => socket.end(), 60)
+                if (!stall) setTimeout(() => socket.end(), 60)
               },
             },
           }),
@@ -186,12 +199,18 @@ for (const complete of [false, true]) {
         (listener) => Effect.sync(() => listener.stop(true)),
       )
       const run = recorded()
-      const exit = yield* run
-        .run(request("http://127.0.0.1:" + listener.port))
-        .pipe(Effect.provideService(RequestExecutor.AutomaticRetries, false), Effect.timeout(2500), Effect.exit)
+      const exit = yield* run.run(request("http://127.0.0.1:" + listener.port)).pipe(Effect.timeout(2500), Effect.exit)
       expect(Exit.isSuccess(exit)).toBe(complete)
       expect(run.sent).toHaveLength(1)
+      expect(requests).toHaveLength(1)
       expect(run.receipts.map((item) => item.id)).toEqual(complete ? run.sent : [])
+      if (!complete && tail && Exit.isFailure(exit)) {
+        expect(exit.cause.reasons.find(Cause.isFailReason)?.error).toMatchObject({
+          reason: { _tag: "InvalidProviderOutput" },
+        })
+        expect(run.seen).toContain("text-delta")
+        expect(run.seen.filter((type) => type.startsWith("tool-"))).toEqual([])
+      }
     }),
   )
 }
@@ -207,14 +226,10 @@ for (const [name, body, success] of [
   ["tool finish without a tool", answer + toolFinish + stop, false],
   ["pending hosted result", answer + hosted + toolStop + finish + stop, false],
   ["late content", full + tool, false],
-  [
-    "unclosed empty block",
-    answer +
-      frame({ type: "content_block_start", index: 2, content_block: { type: "text", text: "" } }) +
-      finish +
-      stop,
-    false,
-  ],
+  ["unclosed empty block", answer + empty + finish + stop, false],
+  ["second message before stop", answer + finish + start + stop, false],
+  ["second final delta before stop", answer + finish + finish + stop, false],
+  ["closed late tool before stop", answer + finish + tool + toolStop + stop, false],
   ["pending text", start + text + finish + stop, false],
   ["invalid tail", full + "data: {\n\n", false],
 ] as const) {
