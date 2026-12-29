@@ -72,6 +72,8 @@ import { AgentV2 } from "@zaovra-ai/core/agent"
 import { AgentPlugin } from "@zaovra-ai/core/plugin/agent"
 import { agentHost, host } from "./plugin/host"
 import { Config } from "@zaovra-ai/core/config"
+import { ConfigAgentPlugin } from "@zaovra-ai/core/config/plugin/agent"
+import { Global } from "@zaovra-ai/core/global"
 import { ConfigCompaction } from "@zaovra-ai/core/config/compaction"
 import { ConfigExperimental } from "@zaovra-ai/core/config/experimental"
 import { Tool } from "@zaovra-ai/core/tool/tool"
@@ -4740,6 +4742,37 @@ describe("SessionRunnerLLM", () => {
       expect(yield* session.messages({ sessionID })).toHaveLength(3)
     }),
   )
+
+  for (const header of ["description: Local build", "temperature: 0.5\nmodel: fake/fake-model"]) {
+    it.live(`preserves the built-in first system part with metadata-only ${header.split(":")[0]}`, () =>
+      Effect.gen(function* () {
+        yield* setup
+        const agents = yield* AgentV2.Service
+        const context = host({ agent: agentHost(agents) })
+        yield* AgentPlugin.Plugin.effect(context)
+        const expected = (yield* agents.get(AgentV2.defaultID))?.system
+        if (!expected) throw new Error("Missing built-in system instructions")
+        const fs = yield* FSUtil.Service
+        const dir = yield* Effect.acquireRelease(
+          Effect.promise(() => tmpdir()),
+          (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+        )
+        yield* fs.makeDirectory(path.join(dir.path, "agents"), { recursive: true })
+        yield* fs.writeFileString(path.join(dir.path, "agents", "build.md"), `---\n${header}\n---\n`)
+        const directory = new Config.Directory({ type: "directory", path: AbsolutePath.make(dir.path) })
+        yield* ConfigAgentPlugin.Plugin.effect(context).pipe(
+          Effect.provideService(Config.Service, Config.Service.of({ entries: () => Effect.succeed([directory]) })),
+          Effect.provide(Global.layerWith({ home: dir.path })),
+        )
+        const session = yield* SessionV2.Service
+        yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "First" }), resume: false })
+        requests.length = 0
+        response = fragmentFixture("text", "text-metadata", ["Done"]).completeEvents
+        yield* session.resume(sessionID)
+        expect(requests[0].system[0].text).toBe(expected)
+      }),
+    )
+  }
 
   it.effect("includes the effective default agent system before durable context", () =>
     Effect.gen(function* () {

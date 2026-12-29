@@ -244,6 +244,60 @@ describe("ConfigAgentPlugin.Plugin", () => {
     }),
   )
 
+  for (const legacy of [false, true]) {
+    it.live(`preserves system instructions in ${legacy ? "legacy" : "native"} frontmatter-only agents`, () =>
+      Effect.acquireRelease(
+        Effect.promise(() => tmpdir()),
+        (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+      ).pipe(
+        Effect.flatMap((tmp) =>
+          Effect.gen(function* () {
+            const dir = path.join(tmp.path, "agents")
+            yield* Effect.promise(async () => {
+              await fs.mkdir(dir, { recursive: true })
+              const field = legacy ? "prompt" : "system"
+              const header = legacy ? "temperature: 0.5\n" : ""
+              const write = (id: string, fields: string, body = "") =>
+                fs.writeFile(path.join(dir, id + ".md"), `---\n${header}${fields}\n---\n${body}`)
+              await write("build", "model: local/changed", " \r\n\t")
+              await write("explore", "description: Updated description")
+              await write("custom", "description: New agent")
+              await write("explicit", field + ": Explicit instruction")
+              await write("clear", field + ': ""')
+              await write("body", field + ": Ignored instruction", "  Replacement instruction.\n")
+            })
+            const agents = yield* AgentV2.Service
+            const previous = { system: "Keep this instruction." }
+            const config = Config.Service.of({
+              entries: () =>
+                Effect.succeed([
+                  new Config.Document({
+                    type: "document",
+                    info: decode({
+                      agents: { build: previous, explore: previous, clear: previous, explicit: previous },
+                    }),
+                  }),
+                  new Config.Directory({ type: "directory", path: AbsolutePath.make(tmp.path) }),
+                ]),
+            })
+            yield* ConfigAgentPlugin.Plugin.effect(host({ agent: agentHost(agents) })).pipe(
+              Effect.provideService(Config.Service, config),
+            )
+            const get = (id: string) => agents.get(AgentV2.ID.make(id))
+            expect(yield* get("build")).toMatchObject({ ...previous, model: { providerID: "local", id: "changed" } })
+            expect(yield* get("explore")).toMatchObject({ ...previous, description: "Updated description" })
+            const custom = yield* get("custom")
+            expect(custom?.description).toBe("New agent")
+            expect(custom?.system).toBeUndefined()
+            expect((yield* get("explicit"))?.system).toBe("Explicit instruction")
+            expect((yield* get("clear"))?.system).toBe("")
+            expect((yield* get("body"))?.system).toBe("Replacement instruction.")
+          }),
+        ),
+      ),
+    )
+  }
+
   it.live("loads legacy file-based agents from config directories", () =>
     Effect.acquireRelease(
       Effect.promise(() => tmpdir()),

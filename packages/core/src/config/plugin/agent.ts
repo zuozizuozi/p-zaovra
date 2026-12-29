@@ -161,13 +161,15 @@ function decode(file: { directory: string; filepath: string; primary: boolean },
     .replace(/\.md$/, "")
   const body = markdown.content.trim()
   const legacy = Object.keys(markdown.data).some((key) => !agentKeys.has(key))
+  // An absent body leaves inherited instructions and explicit frontmatter (including "") intact.
+  const data = body ? { ...markdown.data, [legacy ? "prompt" : "system"]: body } : markdown.data
   const agent = Option.getOrUndefined(
     legacy
       ? Option.map(
-          decodeLegacyAgent({ name, ...markdown.data, prompt: body }, { errors: "all", propertyOrder: "original" }),
+          decodeLegacyAgent({ name, ...data }, { errors: "all", propertyOrder: "original" }),
           ConfigMigrateV1.migrateAgent,
         )
-      : decodeAgent({ ...markdown.data, system: body }, { errors: "all", propertyOrder: "original" }),
+      : decodeAgent(data, { errors: "all", propertyOrder: "original" }),
   )
   if (!agent) return
   const info = Option.getOrUndefined(
