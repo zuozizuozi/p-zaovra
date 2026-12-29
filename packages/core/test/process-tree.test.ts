@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { scheduler } from "node:timers/promises"
 import { ProcessTree } from "../src/process-tree"
+import { tmpdir as createTestDir } from "./fixture/tmpdir"
 
 async function ready(file: string) {
   const until = Date.now() + 10000
@@ -137,7 +138,9 @@ test.skipIf(process.platform === "win32")(
 test.skipIf(process.platform !== "win32")(
   "a Windows task shell ends its running command and detached leaf when its host dies abruptly",
   async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), "zaovra-shell-crash-"))
+    // Windows can report EBUSY briefly after the shell and both children have exited.
+    await using fixture = await createTestDir()
+    const dir = fixture.path
     const host = spawn(process.execPath, [path.join(import.meta.dir, "fixture/tool-tree-cli.ts"), dir, "crash-shell"], {
       stdio: "ignore",
       windowsHide: true,
@@ -158,7 +161,6 @@ test.skipIf(process.platform !== "win32")(
     } finally {
       if (host.exitCode === null && host.signalCode === null) host.kill("SIGKILL")
       await exit
-      await rm(dir, { recursive: true, force: true })
     }
   },
   20000,
