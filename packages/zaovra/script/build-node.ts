@@ -3,6 +3,7 @@
 import fs from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import path from "node:path"
+import { bundlePaths } from "./bundle-paths"
 
 const root = path.resolve(import.meta.dir, "..")
 const outdir = path.join(root, "dist", "node")
@@ -42,7 +43,9 @@ const result = await Bun.build({
     chunk: "[name]-[hash].[ext]",
     asset: "[name]-[hash].[ext]",
   },
+  banner: bundlePaths.banner,
   define: {
+    ...bundlePaths.define,
     ZAOVRA_MODELS_DEV: modelsSnapshot,
     ZAOVRA_VERSION: JSON.stringify(version),
     ZAOVRA_CHANNEL: JSON.stringify(channel),

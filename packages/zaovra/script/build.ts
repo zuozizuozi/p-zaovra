@@ -5,6 +5,7 @@ import fs from "fs"
 import path from "path"
 import { fileURLToPath } from "url"
 import { createSolidTransformPlugin } from "@opentui/solid/bun-plugin"
+import { bundlePaths } from "./bundle-paths"
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -195,7 +196,9 @@ for (const item of targets) {
     },
     files: embeddedFileMap ? { "zaovra-web-ui.gen.ts": embeddedFileMap } : {},
     entrypoints: ["./src/index.ts", parserWorker, workerPath, ...(embeddedFileMap ? ["zaovra-web-ui.gen.ts"] : [])],
+    banner: bundlePaths.banner,
     define: {
+      ...bundlePaths.define,
       FFF_LIBC: JSON.stringify(item.abi === "musl" ? "musl" : "gnu"),
       ZAOVRA_VERSION: `'${Script.version}'`,
       ZAOVRA_MODELS_DEV: generated.modelsData,
