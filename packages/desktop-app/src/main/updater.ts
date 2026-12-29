@@ -33,6 +33,7 @@ export function setupAutoUpdater() {
   const store = getStore("zaovra.updater")
   return createUpdaterController({
     enabled: UPDATER_ENABLED,
+    channel: CHANNEL,
     currentVersion: app.getVersion(),
     automatic: {
       get: () => store.get("autoCheck") !== false,

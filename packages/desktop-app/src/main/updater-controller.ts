@@ -18,6 +18,7 @@ type UpdaterPersistence = {
 
 export function createUpdaterController(input: {
   enabled: boolean
+  channel: "prod" | "beta" | "dev"
   currentVersion: string
   backend: UpdaterBackend
   persistence: UpdaterPersistence
@@ -59,6 +60,15 @@ export function createUpdaterController(input: {
         return transition({ status: "up-to-date" })
       }
 
+      // Generic feeds compare SemVer even when allowPrerelease is false.
+      // Only expose an offer after verifying that it belongs to this installation.
+      const matches =
+        (input.channel === "prod" && /^\d+\.\d+\.\d+$/.test(version)) ||
+        (input.channel === "beta" && /^\d+\.\d+\.\d+-beta\.[1-9]\d*$/.test(version))
+      if (!matches) {
+        await input.persistence.clear()
+        return transition({ status: "error", message: "Update channel mismatch" })
+      }
       return transition({ status: "available", version })
     })()
       .catch((error) =>

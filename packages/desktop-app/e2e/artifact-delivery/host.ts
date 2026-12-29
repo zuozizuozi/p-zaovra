@@ -31,6 +31,7 @@ registerIpcHandlers({
   resolveAppPath: async () => null,
   updater: createUpdaterController({
     enabled: false,
+    channel: "dev",
     currentVersion: "0.0.0",
     backend: { checkForUpdates: async () => null, downloadUpdate: async () => {}, quitAndInstall: () => {} },
     persistence: { get: () => undefined, set: () => {}, clear: () => {} },

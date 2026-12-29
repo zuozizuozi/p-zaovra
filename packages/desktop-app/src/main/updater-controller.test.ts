@@ -18,6 +18,7 @@ function setup(input?: { currentVersion?: string; ready?: UpdaterReadyRecord }) 
   let ready = input?.ready
   const controller = createUpdaterController({
     enabled: true,
+    channel: "prod",
     currentVersion: input?.currentVersion ?? "1.0.0",
     backend,
     persistence: {
@@ -50,6 +51,7 @@ describe("updater controller", () => {
     const calls: string[] = []
     const controller = createUpdaterController({
       enabled: true,
+      channel: "prod",
       currentVersion: "1.0.0",
       backend: {
         async checkForUpdates() {
@@ -149,6 +151,7 @@ describe("updater controller", () => {
 
     const failed = createUpdaterController({
       enabled: true,
+      channel: "prod",
       currentVersion: "1.0.0",
       backend: {
         checkForUpdates: async () => ({ isUpdateAvailable: true, updateInfo: { version: "2.0.0" } }),
@@ -175,6 +178,7 @@ test("automatic metadata checks respect opt-out, persisted daily limit and never
   const calls: string[] = []
   const input = {
     enabled: true,
+    channel: "prod" as const,
     currentVersion: "1.0.0",
     now: () => time,
     automatic: {
