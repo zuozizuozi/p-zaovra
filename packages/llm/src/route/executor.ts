@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { Cause, Context, Effect, Layer, Option, Random, Schema, Stream } from "effect"
+import { Cause, Clock, Context, Effect, Layer, Option, Random, Schema, Stream } from "effect"
 import {
   FetchHttpClient,
   Headers,
@@ -20,7 +20,8 @@ import {
   type LLMRequest,
   type Usage,
 } from "../schema"
-import { isQuotaExceeded, reasoningParameterConstraint, providerFailure } from "../provider-error"
+import { anthropicSpendCap, isQuotaExceeded, reasoningParameterConstraint, providerFailure } from "../provider-error"
+import { retryAfterMs } from "./retry-after"
 import { geminiQuota } from "../protocols/utils/gemini-quota"
 import { isRecord } from "../utils/record"
 
@@ -175,23 +176,6 @@ const requestId = (headers: Record<string, string>) => {
     headers["x-goog-request-id"] ??
     headers["cf-ray"]
   )
-}
-
-const retryableStatus = (status: number) => status === 429 || status === 503 || status === 504 || status === 529
-
-const retryAfterMs = (headers: Record<string, string>) => {
-  const millis = Number(headers["retry-after-ms"])
-  if (Number.isFinite(millis)) return Math.max(0, millis)
-
-  const value = headers["retry-after"]
-  if (!value) return undefined
-
-  const seconds = Number(value)
-  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000)
-
-  const date = Date.parse(value)
-  if (!Number.isNaN(date)) return Math.max(0, date - Date.now())
-  return undefined
 }
 
 const addRateLimitValue = (target: Record<string, string>, key: string, value: string) => {
@@ -402,7 +386,11 @@ const statusError =
       const gemini = response.status === 429 && protocol === "gemini"
       const fields = providerFields(body, gemini)
       const quota = gemini ? geminiQuota(fields.error) : undefined
-      const retryAfter = retryAfterMs(headers) ?? quota?.retryAfterMs
+      const cap =
+        protocol === "anthropic-messages" && response.status === 429
+          ? anthropicSpendCap(fields.error.details)
+          : undefined
+      const retryAfter = retryAfterMs(headers, yield* Clock.currentTimeMillis) ?? quota?.retryAfterMs
       const rateLimit = rateLimitDetails(headers, retryAfter)
       const evidence = providerEvidence(body, fields)
       const diagnostic = providerMessage(response.status, body, request, fields)
@@ -414,7 +402,8 @@ const statusError =
           ...evidence,
           status: response.status,
           ...diagnostic,
-          quota: quota ? !quota.short : evidence.quota,
+          code: cap ?? evidence.code,
+          quota: quota ? !quota.short : evidence.quota || !!cap,
           message: quota?.short
             ? `Gemini 暂时限流（HTTP 429），请${retryAfter ? Math.ceil(retryAfter / 1000) + " 秒" : "稍"}后重试。`
             : diagnostic.message,

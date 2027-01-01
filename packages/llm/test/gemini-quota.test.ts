@@ -91,6 +91,28 @@ for (const [name, body, tag, delay, header] of [
   )
 }
 
+it.effect("invalid Retry-After headers leave Gemini RetryInfo in control", () =>
+  Effect.gen(function* () {
+    const error = yield* LLM.stream(request).pipe(
+      Stream.runDrain,
+      Effect.flip,
+      Effect.provideService(RequestExecutor.AutomaticRetries, false),
+      Effect.provide(
+        dynamicResponse((input) =>
+          Effect.succeed(
+            input.respond(JSON.stringify(limit), {
+              status: 429,
+              headers: { "Retry-After-Ms": "  ", "Retry-After": "-5" },
+            }),
+          ),
+        ),
+      ),
+    )
+    expect(error.reason._tag).toBe("RateLimit")
+    expect(error.retryAfterMs).toBe(23000)
+  }),
+)
+
 it.effect("a non-Gemini route must not promote quota failures to retries", () =>
   Effect.gen(function* () {
     const model = route.model({ id: "other-test", provider: "other" })

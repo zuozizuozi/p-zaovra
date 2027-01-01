@@ -91,5 +91,11 @@ export function decide(input: Input) {
   )
   if (input.remainingMs !== undefined && delayMs >= input.remainingMs)
     return { action: "stop" as const, category: "budget", message: "下次重试超过剩余墙钟预算，已按预算停止。" }
+  if (input.error.retryAfterMs !== undefined && !input.error.retryable)
+    return {
+      action: "stop" as const,
+      category: "no-retry",
+      message: "服务要求的等待时间过长，已停止自动重试。请稍后再试。",
+    }
   return { action: "retry" as const, category: reason._tag, delayMs, committed: input.committed }
 }

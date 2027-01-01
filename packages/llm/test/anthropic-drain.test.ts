@@ -35,6 +35,26 @@ const hosted = frame({
   content_block: { type: "server_tool_use", id: "web1", name: "web_search", input: {} },
 })
 const full = answer + finish + stop
+
+for (const [code, tag] of [
+  ["enforced_spend_limit_reached", "QuotaExceeded"],
+  ["contract_spend_limit_reached", "QuotaExceeded"],
+  ["ramp_limit_exceeded", "RateLimit"],
+] as const) {
+  it.effect("Anthropic SSE after content does not replay: " + code, () =>
+    Effect.gen(function* () {
+      const run = recorded()
+      const failure = frame({
+        type: "error",
+        error: { type: "rate_limit_error", message: "Usage limit", details: { error_code: code } },
+      })
+      const events = yield* run.run().pipe(Effect.provide(fixedResponse(answer + failure + stop)))
+      expect(events.find((event) => event.type === "provider-error")?.reason?._tag).toBe(tag)
+      expect(run.sent).toHaveLength(1)
+      expect(run.receipts).toHaveLength(0)
+    }),
+  )
+}
 const empty = frame({ type: "content_block_start", index: 2, content_block: { type: "text", text: "" } })
 const sample = request("https://fixture.test")
 function recorded() {

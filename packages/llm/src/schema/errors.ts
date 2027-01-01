@@ -71,6 +71,11 @@ export class AuthenticationReason extends Schema.Class<AuthenticationReason>("LL
   }
 }
 
+// Runtime timers may overflow to an immediate callback above signed 32-bit milliseconds.
+function canSchedule(delay?: number) {
+  return delay === undefined || (Number.isSafeInteger(delay) && delay >= 0 && delay <= 2_147_483_647)
+}
+
 export class RateLimitReason extends Schema.Class<RateLimitReason>("LLM.Error.RateLimit")({
   _tag: Schema.tag("RateLimit"),
   message: Schema.String,
@@ -80,7 +85,7 @@ export class RateLimitReason extends Schema.Class<RateLimitReason>("LLM.Error.Ra
   http: Schema.optional(HttpContext),
 }) {
   get retryable() {
-    return true
+    return canSchedule(this.retryAfterMs)
   }
 }
 
@@ -115,7 +120,7 @@ export class ProviderInternalReason extends Schema.Class<ProviderInternalReason>
   http: Schema.optional(HttpContext),
 }) {
   get retryable() {
-    return true
+    return canSchedule(this.retryAfterMs)
   }
 }
 

@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { isRecord } from "./utils/record"
 import {
   AuthenticationReason,
   ContentPolicyReason,
@@ -11,6 +12,13 @@ import {
   RateLimitReason,
   UnknownProviderReason,
 } from "./schema"
+
+// Anthropic reports billing caps and temporary throttles under the same rate_limit_error.
+export function anthropicSpendCap(details: unknown) {
+  if (!isRecord(details)) return
+  const code = details.error_code
+  if (code === "contract_spend_limit_reached" || code === "enforced_spend_limit_reached") return code
+}
 
 /** Use provider codes before HTTP fallbacks; generic messages must not imply transience. */
 export function providerFailure(input: {

@@ -112,9 +112,48 @@ for (const sample of [
     }),
   )
 
-function providerError(body: unknown, status: number) {
+for (const [code, category] of [
+  ["enforced_spend_limit_reached", "QuotaExceeded"],
+  ["contract_spend_limit_reached", "QuotaExceeded"],
+  ["ramp_limit_exceeded", "RateLimit"],
+  ["schema_compilation_rate_limit_exceeded", "RateLimit"],
+] as const)
+  it.effect("session recovery respects Anthropic " + code, () =>
+    Effect.gen(function* () {
+      const error = yield* providerError(
+        { error: { type: "rate_limit_error", message: "Usage limit", details: { error_code: code } } },
+        429,
+        { "retry-after-ms": "-1", "retry-after": "60" },
+        "anthropic-messages",
+      )
+      const input = { error, attempt: 0, committed: false, operations: "settled" as const, cancelled: false }
+      expect(SessionRetry.decide(input)).toMatchObject(
+        category === "RateLimit" ? { action: "retry", category, delayMs: 60000 } : { action: "stop", category },
+      )
+      expect(SessionRetry.decide({ ...input, remainingMs: 59999 }).action).toBe("stop")
+      expect(SessionRetry.decide({ ...input, operations: "unknown" }).action).toBe("stop")
+    }),
+  )
+
+for (const seconds of ["2147484", "9".repeat(308)]) {
+  it.effect("session never shortens an out-of-range Retry-After (" + seconds.length + " digits)", () =>
+    Effect.gen(function* () {
+      const error = yield* providerError({ error: { type: "rate_limit_error" } }, 429, { "retry-after": seconds })
+      const input = { error, attempt: 0, committed: false, operations: "settled" as const, cancelled: false }
+      expect(SessionRetry.decide(input).action).toBe("stop")
+      expect(SessionRetry.decide({ ...input, remainingMs: 120000 }).action).toBe("stop")
+    }),
+  )
+}
+
+function providerError(
+  body: unknown,
+  status: number,
+  headers: Record<string, string> = { "retry-after": "60" },
+  protocol?: string,
+) {
   return RequestExecutor.Service.use((executor) =>
-    executor.execute(HttpClientRequest.post("https://provider.test/v1/chat/completions")),
+    executor.executeAttempt(HttpClientRequest.post("https://provider.test/v1/chat/completions"), protocol),
   ).pipe(
     Effect.provide(
       RequestExecutor.layer.pipe(
@@ -123,10 +162,7 @@ function providerError(body: unknown, status: number) {
             HttpClient.HttpClient,
             HttpClient.make((request) =>
               Effect.succeed(
-                HttpClientResponse.fromWeb(
-                  request,
-                  new Response(JSON.stringify(body), { status, headers: { "retry-after": "60" } }),
-                ),
+                HttpClientResponse.fromWeb(request, new Response(JSON.stringify(body), { status, headers })),
               ),
             ),
           ),

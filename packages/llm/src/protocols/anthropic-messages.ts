@@ -20,7 +20,7 @@ import {
   type ToolResultPart,
 } from "../schema"
 import { JsonObject, optionalArray, optionalNull, ProviderShared } from "./shared"
-import { isContextOverflow, providerFailure } from "../provider-error"
+import { anthropicSpendCap, isContextOverflow, providerFailure } from "../provider-error"
 import * as Cache from "./utils/cache"
 import { Lifecycle } from "./utils/lifecycle"
 import { ToolSchemaProjection } from "./utils/tool-schema"
@@ -242,7 +242,11 @@ const AnthropicEvent = Schema.Struct({
   // or the other; mark them optional so a partial payload still parses and
   // the parser can fall back to whichever field is populated.
   error: Schema.optional(
-    Schema.Struct({ type: Schema.optional(Schema.String), message: Schema.optional(Schema.String) }),
+    Schema.Struct({
+      type: Schema.optional(Schema.String),
+      message: Schema.optional(Schema.String),
+      details: Schema.optional(Schema.Unknown),
+    }),
   ),
 })
 type AnthropicEvent = Schema.Schema.Type<typeof AnthropicEvent>
@@ -966,17 +970,22 @@ const providerErrorMessage = (event: AnthropicEvent): string => {
   return message || type || "Anthropic Messages stream error"
 }
 
-const onError = (state: ParserState, event: AnthropicEvent): StepResult => [
-  state,
-  [
-    LLMEvent.providerError({
-      message: providerErrorMessage(event),
-      code: event.error?.type,
-      reason: providerFailure({ message: providerErrorMessage(event), code: event.error?.type }),
-      classification: isContextOverflow(event.error?.message ?? "") ? "context-overflow" : undefined,
-    }),
-  ],
-]
+const onError = (state: ParserState, event: AnthropicEvent): StepResult => {
+  const cap = event.error?.type === "rate_limit_error" ? anthropicSpendCap(event.error.details) : undefined
+  const message = providerErrorMessage(event)
+  const code = cap ?? event.error?.type
+  return [
+    state,
+    [
+      LLMEvent.providerError({
+        message,
+        code,
+        reason: providerFailure({ message, code, quota: !!cap }),
+        classification: !cap && isContextOverflow(event.error?.message ?? "") ? "context-overflow" : undefined,
+      }),
+    ],
+  ]
+}
 
 const step = (state: ParserState, event: AnthropicEvent) => {
   if (event.type === "error") return Effect.succeed(onError(state, event))
