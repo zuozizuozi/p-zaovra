@@ -22,6 +22,7 @@ const directory = AbsolutePath.make(path.resolve(import.meta.dirname, "fixture")
 function remoteFixture() {
   const attempts = new Map<string, number>()
   const lists = new Map<string, number>()
+  const probes: string[] = []
   const calls: string[] = []
   const clients: Client[] = []
   const version = { value: "original" }
@@ -37,6 +38,7 @@ function remoteFixture() {
       const name = new URL(request.url).pathname.slice(1)
       if (request.method !== "POST") {
         if (name.startsWith("auth")) calls.push("auth-fallback")
+        if (!lists.has(name)) probes.push(name)
         return new Response(null, { status: 405 })
       }
       const input = (await request.json()) as {
@@ -48,6 +50,10 @@ function remoteFixture() {
       if (input.method === "initialize") {
         const count = (attempts.get(name) ?? 0) + 1
         attempts.set(name, count)
+        if (count === 1 && name === "timeout") return new Response("timed out", { status: 408 })
+        if (count === 1 && name === "limited") return new Response("too many requests", { status: 429 })
+        if (count === 1 && name === "backoff")
+          return new Response("try later", { status: 429, headers: { "Retry-After": "2" } })
         if (name === "auth") return new Response("access denied", { status: 403 })
         if (name === "auth401") return new Response("invalid credential", { status: 401 })
         if (name === "slow") await Bun.sleep(1250)
@@ -89,6 +95,7 @@ function remoteFixture() {
   })
   return {
     attempts,
+    probes,
     lists,
     calls,
     clients,
@@ -143,6 +150,37 @@ test("initial tools/list coalesces early changes for its own successful connecti
         expect(fixture.lists.get("early")).toBe(3)
         expect(fixture.calls).toEqual(["early/original"])
       }).pipe(Effect.provide(layer(fixture.config("early", "broken", "healthy"))), Effect.scoped),
+    )
+  } finally {
+    await fixture.close()
+  }
+})
+
+test("408 and 429 retain the original handshake status without probing SSE or retrying a tool", async () => {
+  const fixture = remoteFixture()
+  const names = ["timeout", "limited", "backoff"]
+  try {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const mcp = yield* MCP.Service
+        yield* Effect.sleep(475)
+        const statuses = yield* mcp.status()
+        expect(statuses.healthy.status).toBe("connected")
+        for (const name of names) {
+          expect(fixture.attempts.get(name)).toBe(1)
+          expect(fixture.probes).not.toContain(name)
+          expect(statuses[name]).toMatchObject({
+            status: "failed",
+            error: expect.stringContaining(name === "timeout" ? "408" : "429"),
+          })
+          expect(JSON.stringify(statuses[name])).not.toContain("405")
+          yield* mcp.reconnect(name)
+          expect((yield* mcp.status())[name].status).toBe("connected")
+          expect(fixture.attempts.get(name)).toBe(2)
+          expect(fixture.lists.get(name)).toBe(1)
+        }
+        expect(fixture.calls).toEqual([])
+      }).pipe(Effect.provide(layer(fixture.config("healthy", ...names))), Effect.scoped),
     )
   } finally {
     await fixture.close()

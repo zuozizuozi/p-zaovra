@@ -1,5 +1,7 @@
 export * as ConfigMigrateV1 from "./migrate"
 
+import { Option, Schema } from "effect"
+import { ConfigMCP } from "../../config/mcp"
 import { ModelV2 } from "../../model"
 import { ConfigV1 } from "./config"
 import { ConfigAgentV1 } from "./agent"
@@ -33,6 +35,42 @@ export function isV1(input: unknown) {
   return Object.keys(input).some((key) => keys.has(key))
 }
 
+// MCP can retain its old layout independently of other V1 fields.
+export function legacyMcpLayout(input: unknown) {
+  if (typeof input !== "object" || !input || !("mcp" in input)) return isV1(input)
+  return Option.isNone(Schema.decodeUnknownOption(ConfigMCP.Info, { onExcessProperty: "error" })(input.mcp))
+}
+
+export function legacyMcpConfig(config: typeof ConfigMCP.Server.Type) {
+  if (config.type === "local") {
+    return {
+      type: config.type,
+      command: config.command,
+      cwd: config.cwd,
+      environment: config.environment,
+      enabled: config.disabled === undefined ? undefined : !config.disabled,
+      timeout: config.timeout?.request,
+    }
+  }
+  return {
+    type: config.type,
+    url: config.url,
+    headers: config.headers,
+    oauth: config.oauth && {
+      clientId: config.oauth.client_id,
+      clientSecret: config.oauth.client_secret,
+      scope: config.oauth.scope,
+      callbackPort: config.oauth.callback_port,
+      redirectUri: config.oauth.redirect_uri,
+    },
+    enabled: config.disabled === undefined ? undefined : !config.disabled,
+    timeout: config.timeout?.request,
+  }
+}
+
+// Carry legacy intent between config layers without exposing a new writable JSON field.
+export const mcpSwitches = Symbol("ConfigV1.mcpSwitches")
+
 export function migrate(info: typeof ConfigV1.Info.Type) {
   return {
     session_token_budget: info.session_token_budget,
@@ -54,7 +92,7 @@ export function migrate(info: typeof ConfigV1.Info.Type) {
     lsp: info.lsp,
     attachments: info.attachment,
     tool_output: info.tool_output,
-    mcp: mcp(info),
+    ...mcp(info),
     compaction: info.compaction && {
       auto: info.compaction.auto,
       prune: info.compaction.prune,
@@ -133,14 +171,17 @@ export function migrateAgent(info: ConfigAgentV1.Info) {
 }
 
 function mcp(info: typeof ConfigV1.Info.Type) {
-  const servers = Object.fromEntries(
-    Object.entries(info.mcp ?? {}).flatMap(([name, server]) =>
-      "type" in server ? [[name, migrateMcp(server)] as const] : [],
-    ),
-  )
+  const entries = Object.entries(info.mcp ?? {})
   const timeout = info.experimental?.mcp_timeout
-  if (!timeout && !Object.keys(servers).length) return undefined
-  return { timeout: timeout === undefined ? undefined : { request: timeout }, servers }
+  if (!timeout && !entries.length) return { mcp: undefined }
+  const servers = Object.fromEntries(
+    entries.flatMap(([name, server]) => ("type" in server ? [[name, migrateMcp(server)] as const] : [])),
+  )
+  const switches = entries.flatMap(([name, server]) => ("type" in server ? [] : [[name, server.enabled] as const]))
+  return {
+    mcp: { timeout: timeout === undefined ? undefined : { request: timeout }, servers },
+    ...(switches.length ? { [mcpSwitches]: Object.fromEntries(switches) } : {}),
+  }
 }
 
 function migrateMcp(info: ConfigMCPV1.Info) {

@@ -2,15 +2,15 @@ export * as ConfigCustomization from "./customization"
 
 import path from "path"
 import { applyEdits, modify, parse, type ParseError } from "jsonc-parser"
-import { Effect, Option, Schema } from "effect"
+import { Effect, Option } from "effect"
 import { Customization } from "@zaovra-ai/schema/customization"
 import { Config } from "../config"
+import { ConfigMigrateV1 } from "../v1/config/migrate"
 import { Global } from "../global"
 import { FSUtil } from "../fs-util"
 import { MCP } from "../mcp"
 import { SkillV2 } from "../skill"
 import { ConfigFile } from "./file"
-import { ConfigMCP } from "./mcp"
 
 export const list = Effect.fn("ConfigCustomization.list")(function* () {
   const config = yield* Config.Service
@@ -53,30 +53,52 @@ export const updateMCP = Effect.fn("ConfigCustomization.updateMCP")(function* (
     (!URL.canParse(entry.url) || !["http:", "https:"].includes(new URL(entry.url).protocol))
   )
     return yield* new Customization.Error({ message: "Enter an HTTP or HTTPS MCP address." })
-  return yield* update("mcp", (text, info, raw) => {
-    if (entry && Object.hasOwn(info.mcp?.servers ?? {}, name))
+  return yield* update("mcp", (text, info, raw, earlier) => {
+    const switches = info[ConfigMigrateV1.mcpSwitches]
+    const servers = info.mcp?.servers ?? {}
+    if (entry && (Object.hasOwn(servers, name) || Object.hasOwn(switches ?? {}, name)))
       throw new Customization.Error({ message: "This MCP name already exists. Choose another name." })
-    const native = Option.isSome(
-      Schema.decodeUnknownOption(ConfigMCP.Info, { onExcessProperty: "error" })(raw.mcp ?? {}),
-    )
-    if (native) return edit(text, ["mcp", "servers", name], entry)
+    if (switches) {
+      // A layer with a full definition replaces the parent list. Crossing that
+      // boundary must not silently hide or start unrelated inherited servers.
+      if (!entry && !Object.hasOwn(servers, name))
+        throw new Customization.Error({
+          message: "This server is inherited. Disable it here or remove it in its original configuration.",
+        })
+      if (entry?.timeout?.startup !== undefined)
+        throw new Customization.Error({ message: "This legacy MCP file cannot store per-server startup timeouts." })
+      if (Object.keys(servers).length === (entry ? 0 : 1)) {
+        const inherited = Config.latest(earlier, "mcp")?.servers ?? {}
+        if (Object.keys(inherited).some((key) => !Object.hasOwn(switches, key)))
+          throw new Customization.Error({
+            message: "This change would also affect inherited MCP servers. Edit the MCP configuration file directly.",
+          })
+      }
+      return edit(text, ["mcp", name], entry && ConfigMigrateV1.legacyMcpConfig(entry))
+    }
+    if (raw.mcp === undefined || !ConfigMigrateV1.legacyMcpLayout(raw))
+      return edit(text, ["mcp", "servers", name], entry)
     // Upgrade only this legacy MCP field. Other configuration and comments stay untouched.
-    const servers = entry ? { ...info.mcp?.servers, [name]: entry } : { ...info.mcp?.servers }
-    if (!entry) delete servers[name]
-    return edit(text, ["mcp"], { ...info.mcp, servers })
+    const next = { ...servers }
+    if (entry) next[name] = entry
+    else delete next[name]
+    return edit(text, ["mcp"], { ...info.mcp, servers: next })
   })
 })
 
 export const toggleMCP = Effect.fn("ConfigCustomization.toggleMCP")(function* (name: string, enabled: boolean) {
-  return yield* update("mcp", (text, info, raw) => {
+  return yield* update("mcp", (text, info, raw, earlier) => {
+    if (info[ConfigMigrateV1.mcpSwitches]) {
+      const config = Config.latest([...earlier, new Config.Document({ type: "document", info })], "mcp")
+      if (!Object.hasOwn(config?.servers ?? {}, name))
+        throw new Customization.Error({ message: "This MCP server no longer exists. Refresh the list." })
+      return edit(text, ["mcp", name, "enabled"], enabled)
+    }
     const servers = info.mcp?.servers
     const current = servers && Object.hasOwn(servers, name) ? servers[name] : undefined
     if (!current) throw new Customization.Error({ message: "This MCP server no longer exists. Refresh the list." })
     const entry = { ...current, disabled: !enabled }
-    const native = Option.isSome(
-      Schema.decodeUnknownOption(ConfigMCP.Info, { onExcessProperty: "error" })(raw.mcp ?? {}),
-    )
-    return native
+    return !ConfigMigrateV1.legacyMcpLayout(raw)
       ? edit(text, ["mcp", "servers", name, "disabled"], !enabled)
       : edit(text, ["mcp"], { ...info.mcp, servers: { ...info.mcp?.servers, [name]: entry } })
   })
@@ -104,7 +126,7 @@ function editable(entries: Config.Entry[], key: "mcp" | "disabled_skills") {
 
 const update = Effect.fn("ConfigCustomization.update")(function* (
   key: "mcp" | "disabled_skills",
-  change: (text: string, info: Config.Info, raw: Record<string, unknown>) => string,
+  change: (text: string, info: Config.Info, raw: Record<string, unknown>, earlier: Config.Entry[]) => string,
 ) {
   const config = yield* Config.Service
   const fs = yield* FSUtil.Service
@@ -135,7 +157,12 @@ const update = Effect.fn("ConfigCustomization.update")(function* (
         const info = Option.getOrUndefined(Config.decode(raw))
         if (errors.length || !info || !raw || typeof raw !== "object" || Array.isArray(raw))
           throw new Customization.Error({ message: "The configuration contains an error. Correct it before saving." })
-        const next = change(text, info, raw as Record<string, unknown>)
+        const next = change(
+          text,
+          info,
+          raw as Record<string, unknown>,
+          document ? entries.slice(0, entries.indexOf(document)) : [],
+        )
         const valid = Option.isSome(Config.decode(parse(next)))
         if (!valid)
           throw new Customization.Error({ message: "The updated configuration is invalid. Nothing was saved." })

@@ -140,8 +140,9 @@ const layer = Layer.effect(
     const locks = KeyedMutex.makeUnsafe<string>()
     const registrations = Semaphore.makeUnsafe(1)
     const entries = yield* config.entries()
-    const configured = Config.latest(entries, "mcp")?.servers ?? {}
-    const defaults = Config.latest(entries, "mcp")?.timeout
+    const settings = Config.latest(entries, "mcp")
+    const configured = settings?.servers ?? {}
+    const defaults = settings?.timeout
     const statuses: Record<string, Status> = {}
     const active = new Map<string, Active>()
     const lastRecovery = new Map<string, number>()
@@ -355,6 +356,11 @@ const layer = Layer.effect(
       const authentication = server.type === "remote" && server.oauth !== false
       const failed = (cause: Cause.Cause<unknown>) => {
         const error = normalizeError(Cause.squash(cause))
+        const transient = handshakeFailure(error)
+        if (transient) {
+          statuses[name] = { status: "failed", error: transient }
+          return Effect.void
+        }
         statuses[name] =
           authentication && authFailure(error)
             ? authStatus(name, error.message)
@@ -538,6 +544,14 @@ function authFailure(error: Error) {
   )
 }
 
+// A temporarily rejected initialize request tells us nothing about protocol support.
+// Do not turn it into a second request or lose the HTTP code if the response body is empty.
+function handshakeFailure(error: Error) {
+  if (!(error instanceof StreamableHTTPError)) return
+  if (error.code === 408) return "HTTP 408 · MCP 请求超时，请稍后重试连接。"
+  if (error.code === 429) return "HTTP 429 · MCP 服务暂时限流，请稍后重试连接。"
+}
+
 function temporaryGateway(error: Error) {
   return error instanceof StreamableHTTPError && (error.code === 502 || error.code === 503 || error.code === 504)
 }
@@ -583,7 +597,7 @@ function connectServer(
   }
   return connectTransport(location, new StreamableHTTPClientTransport(url, options), startup).pipe(
     Effect.catch((first) => {
-      if (authFailure(first) || temporaryGateway(first)) return Effect.fail(first)
+      if (handshakeFailure(first) || authFailure(first) || temporaryGateway(first)) return Effect.fail(first)
       return connectTransport(location, new SSEClientTransport(url, options), startup)
     }),
   )

@@ -453,8 +453,8 @@ async function addMcpToConfig(name: string, mcpConfig: McpConfigured, configPath
     }
 
     const document: unknown = parse(text)
-    const legacy = ConfigMigrateV1.isV1(document)
-    const value = legacy ? legacyMcpConfig(mcpConfig) : mcpConfig
+    const legacy = ConfigMigrateV1.legacyMcpLayout(document)
+    const value = legacy ? ConfigMigrateV1.legacyMcpConfig(mcpConfig) : mcpConfig
     const edits = modify(text, legacy ? ["mcp", name] : ["mcp", "servers", name], value, {
       formattingOptions: { tabSize: 2, insertSpaces: true },
     })
@@ -466,33 +466,6 @@ async function addMcpToConfig(name: string, mcpConfig: McpConfigured, configPath
 
     return configPath
   })
-}
-
-function legacyMcpConfig(config: McpConfigured) {
-  if (config.type === "local") {
-    return {
-      type: config.type,
-      command: config.command,
-      cwd: config.cwd,
-      environment: config.environment,
-      enabled: config.disabled === undefined ? undefined : !config.disabled,
-      timeout: config.timeout?.request,
-    }
-  }
-  return {
-    type: config.type,
-    url: config.url,
-    headers: config.headers,
-    oauth: config.oauth && {
-      clientId: config.oauth.client_id,
-      clientSecret: config.oauth.client_secret,
-      scope: config.oauth.scope,
-      callbackPort: config.oauth.callback_port,
-      redirectUri: config.oauth.redirect_uri,
-    },
-    enabled: config.disabled === undefined ? undefined : !config.disabled,
-    timeout: config.timeout?.request,
-  }
 }
 
 export const McpAddCommand = effectCmd({

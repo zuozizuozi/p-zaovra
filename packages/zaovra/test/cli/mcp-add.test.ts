@@ -5,6 +5,21 @@ import { cliIt } from "../lib/cli-process"
 
 describe("zaovra mcp add (non-interactive subprocess)", () => {
   cliIt.concurrent(
+    "keeps existing switch-only MCP files readable when adding a server",
+    ({ profile, zaovra }) =>
+      Effect.gen(function* () {
+        const file = path.join(profile, ".config", "zaovra", "zaovra.json")
+        const current = { old: { enabled: false } }
+        yield* Effect.promise(() => Bun.write(file, JSON.stringify({ mcp: current })))
+        const result = yield* zaovra.spawn(["mcp", "add", "new", "--url", "https://fixture.invalid/mcp"])
+        zaovra.expectExit(result, 0)
+        const config = yield* Effect.promise(() => Bun.file(file).json())
+        expect(config.mcp).toEqual({ ...current, new: { type: "remote", url: "https://fixture.invalid/mcp" } })
+      }),
+    60_000,
+  )
+
+  cliIt.concurrent(
     "adds a remote server with HTTP headers",
     ({ profile, zaovra }) =>
       Effect.gen(function* () {

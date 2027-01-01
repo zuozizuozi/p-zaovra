@@ -117,7 +117,14 @@ export const Info = Schema.Struct({
     description: "Custom provider configurations and model overrides",
   }),
   mcp: Schema.optional(
-    Schema.Record(Schema.String, Schema.Union([ConfigMCPV1.Info, Schema.Struct({ enabled: Schema.Boolean })])),
+    Schema.Record(
+      Schema.String,
+      Schema.Union([
+        ConfigMCPV1.Info,
+        // A broken full definition must never be reinterpreted as permission to start an inherited server.
+        Schema.Struct({ enabled: Schema.Boolean }).annotate({ parseOptions: { onExcessProperty: "error" } }),
+      ]),
+    ),
   ).annotate({ description: "MCP (Model Context Protocol) server configurations" }),
   formatter: Schema.optional(ConfigFormatterV1.Info).annotate({
     description:

@@ -114,6 +114,7 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   tool_output: ConfigToolOutput.Info.pipe(Schema.optional).annotate({
     description: "Tool output truncation thresholds",
   }),
+  [ConfigMigrateV1.mcpSwitches]: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
   mcp: ConfigMCP.Info.pipe(Schema.optional).annotate({
     description: "MCP server configuration",
   }),
@@ -160,6 +161,7 @@ export class Directory extends Schema.Class<Directory>("Config.Directory")({
 export type Entry = Document | Directory
 
 export function latest<K extends keyof Info>(entries: readonly Entry[], key: K): Info[K] | undefined {
+  if (key === "mcp") return latestMCP(entries) as Info[K]
   // The first directory marker closes the host's global configuration.
   // Project files may narrow consent, but cannot undo an explicit global off.
   if (key === "memory") {
@@ -174,6 +176,38 @@ export function latest<K extends keyof Info>(entries: readonly Entry[], key: K):
   return entries
     .filter((entry): entry is Document => entry.type === "document")
     .findLast((entry) => entry.info[key] !== undefined)?.info[key]
+}
+
+function latestMCP(entries: readonly Entry[]) {
+  return entries.reduce<ConfigMCP.Info | undefined>((previous, entry) => {
+    if (entry.type !== "document" || !entry.info.mcp) return previous
+    const next = entry.info.mcp
+    const switches = entry.info[ConfigMigrateV1.mcpSwitches]
+    if (!switches) return next
+    // Full lists replace previous lists. A switch-only layer edits the current list in place
+    // conceptually, but must never change the parent document or persist its secrets.
+    const inherited = previous?.servers ?? {}
+    const replace = Object.keys(next.servers ?? {}).length > 0
+    const overrides = Object.entries(switches).flatMap(([name, enabled]) => {
+      if (!Object.hasOwn(inherited, name)) return []
+      const server = inherited[name]
+      const disabled = !enabled
+      return [
+        [
+          name,
+          server.type === "local"
+            ? new ConfigMCP.Local({ ...server, disabled })
+            : new ConfigMCP.Remote({ ...server, disabled }),
+        ] as const,
+      ]
+    })
+    const timeout =
+      replace || !previous?.timeout ? next.timeout : new ConfigMCP.Timeout({ ...previous.timeout, ...next.timeout })
+    return new ConfigMCP.Info({
+      servers: { ...(replace ? next.servers : inherited), ...Object.fromEntries(overrides) },
+      timeout,
+    })
+  }, undefined)
 }
 
 const decodeOptions = { errors: "all", onExcessProperty: "ignore", propertyOrder: "original" } as const
