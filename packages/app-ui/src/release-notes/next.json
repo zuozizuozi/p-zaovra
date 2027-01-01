@@ -1,38 +1,38 @@
 {
   "zh": [
     {
-      "title": "在 Windows 正式版接着聊",
-      "description": "退出 Beta 后首次打开正式版，若默认目录里还没有正式版数据，会自动复制本地会话和笔记。原件仍在 Beta，两边之后各自保存。模型账号需要重新连接。"
+      "title": "按项目启用或关闭 MCP 服务",
+      "description": "现在能识别旧版项目配置中的单独开关。在项目里关闭继承的服务后，打开项目时不会为它启动本地进程或发起远程连接。"
     },
     {
-      "title": "Windows 主目录规则和权限审批",
-      "description": "用反斜杠写的主目录规则现在能拦截被禁止的读取、编辑和外部目录访问。每次审批只接受一个决定。拒绝、仅允许一次或停止生效后，迟到的回复不会留下长期授权。"
+      "title": "看清 MCP 连接失败的原因",
+      "description": "远程服务超时或限流时，会保留原始的 408 或 429 提示。稍后可在服务列表中手动重连。"
     },
     {
-      "title": "连接 MCP 时及时刷新工具",
-      "description": "服务器在首次连接期间发来工具变更通知时，造物会重新获取工具列表，无需手动断开再连接。"
+      "title": "区分 Claude 支出上限与临时限流",
+      "description": "Claude 明确报告已达到合同或账户支出上限时，造物会停止自动重试。临时限流仍按等待策略处理。"
     },
     {
-      "title": "保留 Agent 指令，准确识别回答状态",
-      "description": "只改 Agent 的模型或描述会保留原有指令。Claude 回答完整后无需等待连接关闭。Gemini 明确提示短期限流时会按规则重试。模型没有返回内容或有效工具调用时，造物会说明原因。"
+      "title": "按服务商给出的有效时间重试",
+      "description": "服务商返回的毫秒数无效时，会继续检查秒数或日期。若等待时间超过可用预算，造物会停止重试，避免提前重复请求。"
     }
   ],
   "en": [
     {
-      "title": "Continue your conversations on Windows",
-      "description": "Quit Beta before opening Zaovra. On first launch, an empty default stable profile imports local conversations and notes. Beta keeps the originals. The two copies remain separate. Reconnect your model accounts to continue."
+      "title": "Control MCP connections per project",
+      "description": "Zaovra now honors individual switches in older project configurations. Turning off an inherited server prevents its local process or remote connection from starting for that project."
     },
     {
-      "title": "Windows home directory rules and approvals",
-      "description": "Home directory rules with backslashes now block denied reads, edits and external directory requests. Each approval accepts one decision. A late reply can no longer save a grant after a rejection, a one-time approval or a stop takes effect."
+      "title": "See why an MCP connection failed",
+      "description": "Remote timeouts and rate limits retain the original 408 or 429 status. You can reconnect manually from the server list."
     },
     {
-      "title": "Up-to-date MCP tools on first connection",
-      "description": "Zaovra refreshes the tool list when a server announces changes during connection. You can use the new tools without reconnecting."
+      "title": "Distinguish Claude spending caps from temporary limits",
+      "description": "Automatic retries stop when Claude reports a contract or account spending limit. Temporary rate limits still follow the retry policy."
     },
     {
-      "title": "Agent instructions and model responses",
-      "description": "Changing only an agent’s model or description preserves its instructions. Completed Claude replies no longer wait for the connection to close. Explicit short-term Gemini limits follow the retry policy. Zaovra explains when a model returns neither an answer nor a usable tool call."
+      "title": "Respect valid retry delays",
+      "description": "If a provider returns an invalid delay in milliseconds, Zaovra checks for seconds or an HTTP date. When the wait exceeds the available budget, retries stop so the request is never sent early."
     }
   ]
 }
