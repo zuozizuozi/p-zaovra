@@ -3,6 +3,7 @@ import { CliError, effectCmd, fail } from "../effect-cmd"
 import * as prompts from "@clack/prompts"
 import { UI } from "../ui"
 import { Config } from "@zaovra-ai/core/config"
+import { AppNodeBuilder } from "@zaovra-ai/core/effect/app-node-builder"
 import { ConfigMCP } from "@zaovra-ai/core/config/mcp"
 import { ConfigMigrateV1 } from "@zaovra-ai/core/v1/config/migrate"
 import { Integration } from "@zaovra-ai/core/integration"
@@ -13,7 +14,7 @@ import { integrationID } from "@zaovra-ai/core/mcp/oauth"
 import { AbsolutePath } from "@zaovra-ai/core/schema"
 import path from "path"
 import { Global } from "@zaovra-ai/core/global"
-import { modify, applyEdits, parse } from "jsonc-parser"
+import { modify, applyEdits, parse, type ParseError } from "jsonc-parser"
 import { Filesystem } from "@/util/filesystem"
 import { ConfigFile } from "@zaovra-ai/core/config/file"
 import { Effect, Exit } from "effect"
@@ -445,6 +446,25 @@ async function resolveConfigPath(baseDir: string, global = false) {
   return candidates[0]
 }
 
+async function checkMcpAddition(info: Config.Info, name: string, configPath: string) {
+  const switches = info[ConfigMigrateV1.mcpSwitches]
+  if (!switches) return
+  if (Object.hasOwn(switches, name))
+    throw new CliError({ message: "This MCP name already exists. Choose another name." })
+  if (Object.keys(info.mcp?.servers ?? {}).length || path.dirname(configPath) === Global.Path.config) return
+
+  // Read the same ordered layers as Settings without starting any MCP clients.
+  const layer = AppNodeBuilder.build(Config.node, [[Location.node, Location.boundNode(currentLocation)]])
+  const entries = await Effect.runPromise(Config.Service.use((config) => config.entries()).pipe(Effect.provide(layer)))
+  const index = entries.findIndex(
+    (entry) => entry.type === "document" && entry.path && path.relative(entry.path, configPath) === "",
+  )
+  if (index < 0)
+    throw new CliError({ message: "Cannot verify inherited MCP servers. Check the project configuration." })
+  const message = Config.mcpInheritanceError(info, entries.slice(0, index), "add")
+  if (message) throw new CliError({ message })
+}
+
 async function addMcpToConfig(name: string, mcpConfig: McpConfigured, configPath: string) {
   return ConfigFile.withLockPromise(configPath, async () => {
     let text = "{}"
@@ -452,8 +472,16 @@ async function addMcpToConfig(name: string, mcpConfig: McpConfigured, configPath
       text = await Filesystem.readText(configPath)
     }
 
-    const document: unknown = parse(text)
+    const errors: ParseError[] = []
+    const document: unknown = parse(text, errors, { allowTrailingComma: true })
     const legacy = ConfigMigrateV1.legacyMcpLayout(document)
+    if (errors.length) throw new CliError({ message: "Correct the configuration JSON before adding an MCP server." })
+    if (legacy) {
+      const info = Config.decode(document)
+      if (info._tag === "None")
+        throw new CliError({ message: "Correct the configuration before adding an MCP server." })
+      await checkMcpAddition(info.value, name, configPath)
+    }
     const value = legacy ? ConfigMigrateV1.legacyMcpConfig(mcpConfig) : mcpConfig
     const edits = modify(text, legacy ? ["mcp", name] : ["mcp", "servers", name], value, {
       formattingOptions: { tabSize: 2, insertSpaces: true },

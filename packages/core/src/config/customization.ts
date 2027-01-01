@@ -59,21 +59,14 @@ export const updateMCP = Effect.fn("ConfigCustomization.updateMCP")(function* (
     if (entry && (Object.hasOwn(servers, name) || Object.hasOwn(switches ?? {}, name)))
       throw new Customization.Error({ message: "This MCP name already exists. Choose another name." })
     if (switches) {
-      // A layer with a full definition replaces the parent list. Crossing that
-      // boundary must not silently hide or start unrelated inherited servers.
       if (!entry && !Object.hasOwn(servers, name))
         throw new Customization.Error({
           message: "This server is inherited. Disable it here or remove it in its original configuration.",
         })
       if (entry?.timeout?.startup !== undefined)
         throw new Customization.Error({ message: "This legacy MCP file cannot store per-server startup timeouts." })
-      if (Object.keys(servers).length === (entry ? 0 : 1)) {
-        const inherited = Config.latest(earlier, "mcp")?.servers ?? {}
-        if (Object.keys(inherited).some((key) => !Object.hasOwn(switches, key)))
-          throw new Customization.Error({
-            message: "This change would also affect inherited MCP servers. Edit the MCP configuration file directly.",
-          })
-      }
+      const message = Config.mcpInheritanceError(info, earlier, entry ? "add" : "remove")
+      if (message) throw new Customization.Error({ message })
       return edit(text, ["mcp", name], entry && ConfigMigrateV1.legacyMcpConfig(entry))
     }
     if (raw.mcp === undefined || !ConfigMigrateV1.legacyMcpLayout(raw))

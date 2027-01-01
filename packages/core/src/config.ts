@@ -178,6 +178,16 @@ export function latest<K extends keyof Info>(entries: readonly Entry[], key: K):
     .findLast((entry) => entry.info[key] !== undefined)?.info[key]
 }
 
+// A first full definition replaces the parent list. Removing the last one
+// restores it. Neither edit may silently hide or start unrelated servers.
+export function mcpInheritanceError(info: Info, earlier: readonly Entry[], change: "add" | "remove") {
+  const switches = info[ConfigMigrateV1.mcpSwitches]
+  if (!switches || Object.keys(info.mcp?.servers ?? {}).length !== (change === "add" ? 0 : 1)) return
+  const inherited = latest(earlier, "mcp")?.servers ?? {}
+  if (Object.keys(inherited).some((key) => !Object.hasOwn(switches, key)))
+    return "This change would also affect inherited MCP servers. Edit the MCP configuration file directly."
+}
+
 function latestMCP(entries: readonly Entry[]) {
   return entries.reduce<ConfigMCP.Info | undefined>((previous, entry) => {
     if (entry.type !== "document" || !entry.info.mcp) return previous
