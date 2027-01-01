@@ -2,7 +2,7 @@
   "zh": [
     {
       "title": "按项目启用或关闭 MCP 服务",
-      "description": "现在能识别旧版项目配置中的单独开关。在项目里关闭继承的服务后，打开项目时不会为它启动本地进程或发起远程连接。"
+      "description": "旧版项目配置中的开关现在会生效。已关闭的服务不会随项目启动或连接。若在仅含开关的配置中新增服务会隐藏其他继承服务，命令行和设置页都会提示并保留原文件。"
     },
     {
       "title": "看清 MCP 连接失败的原因",
@@ -20,7 +20,7 @@
   "en": [
     {
       "title": "Control MCP connections per project",
-      "description": "Zaovra now honors individual switches in older project configurations. Turning off an inherited server prevents its local process or remote connection from starting for that project."
+      "description": "Disabled servers in older project settings no longer start or connect when you open the project. If adding a server to a file with only switches would hide other inherited servers, both the CLI and Settings warn you and leave the file unchanged."
     },
     {
       "title": "See why an MCP connection failed",
